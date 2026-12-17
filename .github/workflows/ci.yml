@@ -2,7 +2,7 @@
 #
 #   setup    on a tag, checks that it matches the project version
 #   lint     coding standards (cmake/lint.cmake) on Linux and Windows
-#   build    Release builds: Windows MSVC, Linux GCC, Linux Clang; runs only if lint passes
+#   build    Release builds and tests: Windows MSVC, Linux GCC, Linux Clang; runs only if lint passes
 #   CI       one result for branch protection to require
 #   deploy   master pushes update the 'latest' prerelease; vX.Y.Z tags create a draft Release
 #   docker   pushes the image to Docker Hub: 'latest' from master, vX.Y.Z from tags
@@ -166,6 +166,23 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      # Not a service container, because those work only on Linux and this job also runs on Windows.
+      # pg_isready goes over TCP, which the image's temporary setup server does not listen on.
+      - name: Start Postgres
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --detach --name postgres --env POSTGRES_PASSWORD=postgres --publish 127.0.0.1:5432:5432 postgres:16
+          timeout 60 bash -c 'until docker exec postgres pg_isready --quiet --host 127.0.0.1; do sleep 1; done'
+
+      # Without QUIKPUSH_TEST_PG_HOST, so on Windows, the database tests are skipped.
+      - name: Test
+        env:
+          QUIKPUSH_TEST_PG_HOST: ${{ runner.os == 'Linux' && '127.0.0.1' || '' }}
+          QUIKPUSH_TEST_PG_PASSWORD: postgres
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
       # Packaged here, not in the deploy job, because artifact uploads drop the executable bit.
       - name: Package (Windows)
         if: matrix.asset != '' && runner.os == 'Windows'
@@ -175,7 +192,7 @@ jobs:
         run: |
           $staging = Join-Path $env:RUNNER_TEMP "package"
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item bin/Release/pushserver.exe, LICENSE, NOTICE, README.md -Destination $staging
+          Copy-Item bin/Release/pushserver.exe, config/server.toml, LICENSE, NOTICE, README.md -Destination $staging
           Compress-Archive -Path (Join-Path $staging "*") -DestinationPath (Join-Path $env:RUNNER_TEMP $env:ASSET)
 
       - name: Package (Linux)
@@ -187,7 +204,7 @@ jobs:
           set -euo pipefail
           staging="$RUNNER_TEMP/package"
           mkdir -p "$staging"
-          cp bin/pushserver LICENSE NOTICE README.md "$staging/"
+          cp bin/pushserver config/server.toml LICENSE NOTICE README.md "$staging/"
           tar -czf "$RUNNER_TEMP/$ASSET" -C "$staging" .
 
       - name: Upload release asset

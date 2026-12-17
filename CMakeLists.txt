@@ -17,32 +17,116 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 
+find_package(Catch2 CONFIG REQUIRED)
+find_package(CLI11 CONFIG REQUIRED)
+find_package(Drogon CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(OpenSSL REQUIRED)
+find_package(stduuid CONFIG REQUIRED)
+find_package(toml11 CONFIG REQUIRED)
 
-source_group("" FILES
-    src/pushserver/main.cpp
-    vcpkg.json
+set(PUSHSERVER_FILES
+    src/pushserver/auth/httpsessionvalidator.cpp
+    src/pushserver/auth/httpsessionvalidator.hpp
+    src/pushserver/auth/isessionvalidator.hpp
+    src/pushserver/auth/sessionidentity.cpp
+    src/pushserver/auth/sessionidentity.hpp
+    src/pushserver/data/ipushdevicestore.hpp
+    src/pushserver/data/pushdevicerepository.cpp
+    src/pushserver/data/pushdevicerepository.hpp
+    src/pushserver/http/httpapi.cpp
+    src/pushserver/http/httpapi.hpp
+    src/pushserver/http/requests.cpp
+    src/pushserver/http/requests.hpp
+    src/pushserver/net/httpclientpool.cpp
+    src/pushserver/net/httpclientpool.hpp
+    src/pushserver/net/url.cpp
+    src/pushserver/net/url.hpp
+    src/pushserver/options.cpp
+    src/pushserver/options.hpp
+    src/pushserver/push/devicetokenhash.cpp
+    src/pushserver/push/devicetokenhash.hpp
+    src/pushserver/push/httpfcmtransport.cpp
+    src/pushserver/push/httpfcmtransport.hpp
+    src/pushserver/push/ifcmtransport.hpp
+    src/pushserver/push/pushserver.cpp
+    src/pushserver/push/pushserver.hpp
+    src/pushserver/push/serviceaccountjwt.cpp
+    src/pushserver/push/serviceaccountjwt.hpp
+    src/pushserver/utils/base64.cpp
+    src/pushserver/utils/base64.hpp
+    src/pushserver/utils/error.hpp
+    src/pushserver/utils/json.cpp
+    src/pushserver/utils/json.hpp
+    src/pushserver/utils/logger.cpp
+    src/pushserver/utils/logger.hpp
+    src/pushserver/utils/operationlimiter.cpp
+    src/pushserver/utils/operationlimiter.hpp
+    src/pushserver/utils/secret.cpp
+    src/pushserver/utils/secret.hpp
+)
+
+set(PUSHSERVER_TEST_FILES
+    src/tests/support/fakefcmtransport.cpp
+    src/tests/support/fakefcmtransport.hpp
+    src/tests/support/fakepushdevicestore.cpp
+    src/tests/support/fakepushdevicestore.hpp
+    src/tests/support/fakesessionvalidator.cpp
+    src/tests/support/fakesessionvalidator.hpp
+    src/tests/support/gate.cpp
+    src/tests/support/gate.hpp
+    src/tests/support/signingkey.cpp
+    src/tests/support/signingkey.hpp
+    src/tests/test_devicetokenhash.cpp
+    src/tests/test_httpapi.cpp
+    src/tests/test_httpserver.cpp
+    src/tests/test_options.cpp
+    src/tests/test_pushdevicerepository.cpp
+    src/tests/test_pushserver.cpp
+    src/tests/test_requests.cpp
+    src/tests/test_sessionidentity.cpp
+    src/tests/test_utils.cpp
+)
+
+source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/src FILES ${PUSHSERVER_FILES} ${PUSHSERVER_TEST_FILES})
+
+# Everything but main.cpp, so the tests link the same code as the executable
+add_library(pushserver-core STATIC ${PUSHSERVER_FILES})
+target_include_directories(pushserver-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(pushserver-core PUBLIC
+    Drogon::Drogon
+    nlohmann_json::nlohmann_json
+    OpenSSL::Crypto
+    stduuid
+    toml11::toml11
 )
 
 add_executable(pushserver
     src/pushserver/main.cpp
     vcpkg.json
 )
+target_link_libraries(pushserver PRIVATE pushserver-core CLI11::CLI11)
 
-target_include_directories(pushserver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(pushserver PRIVATE nlohmann_json::nlohmann_json)
+add_executable(pushserver-tests ${PUSHSERVER_TEST_FILES})
+target_link_libraries(pushserver-tests PRIVATE pushserver-core Catch2::Catch2WithMain)
+target_compile_definitions(pushserver-tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>) # for std::getenv
 
-if(MSVC)
-    target_compile_options(pushserver PRIVATE /W4 /permissive- /utf-8)
-else()
-    target_compile_options(pushserver PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+foreach(target IN ITEMS pushserver-core pushserver pushserver-tests)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endforeach()
+
+enable_testing()
+add_test(NAME pushserver-tests COMMAND pushserver-tests)
 
 # The Visual Studio generator writes no compile_commands.json, so lint.cmake reads the include
 # directories and definitions from this file instead
 file(GENERATE
     OUTPUT "${CMAKE_BINARY_DIR}/lint-flags.cmake"
-    CONTENT "set(LINT_INCLUDE_DIRS \"$<TARGET_PROPERTY:pushserver,INCLUDE_DIRECTORIES>\")\nset(LINT_DEFINITIONS \"$<TARGET_PROPERTY:pushserver,COMPILE_DEFINITIONS>\")\n"
+    CONTENT "set(LINT_INCLUDE_DIRS \"$<TARGET_PROPERTY:pushserver,INCLUDE_DIRECTORIES>;$<TARGET_PROPERTY:pushserver-tests,INCLUDE_DIRECTORIES>\")\nset(LINT_DEFINITIONS \"$<TARGET_PROPERTY:pushserver,COMPILE_DEFINITIONS>;$<TARGET_PROPERTY:pushserver-tests,COMPILE_DEFINITIONS>\")\n"
 )
 
 # Coding standard checks (docs/CodingStandards.md): cmake --build build --target lint

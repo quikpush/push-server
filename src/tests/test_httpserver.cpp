@@ -1,0 +1,290 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Runs the real HTTP server and clients against each other on a local port. The same server also plays the auth
+// service, Google's OAuth server and FCM.
+
+#include <pushserver/auth/httpsessionvalidator.hpp>
+#include <pushserver/http/httpapi.hpp>
+#include <pushserver/net/httpclientpool.hpp>
+#include <pushserver/push/httpfcmtransport.hpp>
+#include <pushserver/utils/logger.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <drogon/HttpAppFramework.h>
+#include <nlohmann/json.hpp>
+#include <tests/support/fakepushdevicestore.hpp>
+#include <tests/support/signingkey.hpp>
+#include <trantor/net/EventLoop.h>
+#include <trantor/net/EventLoopThreadPool.h>
+#include <trantor/net/TcpServer.h>
+#include <trantor/utils/Logger.h>
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace QuikPush::Tests
+{
+
+namespace
+{
+
+constexpr const char* API_KEY = "0123456789abcdef0123456789abcdef";
+constexpr const char* ALICE = "3d10043a-7658-4eac-aed6-f72fd0067f4b";
+constexpr const char* ALICE_TOKEN = "alice-session";
+constexpr const char* ACCESS_TOKEN = "mock-access-token";
+
+using ResponseCallback = std::function<void(const drogon::HttpResponsePtr&)>;
+
+drogon::HttpResponsePtr CreateMockResponse(drogon::HttpStatusCode status, const std::string& body)
+{
+    drogon::HttpResponsePtr response = drogon::HttpResponse::newHttpResponse(status, drogon::CT_APPLICATION_JSON);
+    response->setBody(body);
+    return response;
+}
+
+void AnswerSession(const drogon::HttpRequestPtr& request, ResponseCallback&& callback)
+{
+    const std::string& authorization = request->getHeader("authorization");
+    if (authorization == "Bearer alice-session")
+    {
+        callback(CreateMockResponse(drogon::k200OK, R"({"identity_id":"3d10043a-7658-4eac-aed6-f72fd0067f4b"})"));
+    }
+    else if (authorization == "Bearer broken-session")
+    {
+        callback(CreateMockResponse(drogon::k500InternalServerError, "{}"));
+    }
+    else if (authorization == "Bearer odd-session")
+    {
+        callback(CreateMockResponse(drogon::k200OK, "{}"));
+    }
+    else
+    {
+        callback(CreateMockResponse(drogon::k403Forbidden, "{}"));
+    }
+}
+
+void AnswerTokenRequest(const drogon::HttpRequestPtr& request, ResponseCallback&& callback)
+{
+    const bool isValid = request->getParameter("grant_type") == "urn:ietf:params:oauth:grant-type:jwt-bearer" && !request->getParameter("assertion").empty();
+    callback(isValid ? CreateMockResponse(drogon::k200OK, R"({"access_token":"mock-access-token"})") : CreateMockResponse(drogon::k400BadRequest, "{}"));
+}
+
+void AnswerFcmSend(const drogon::HttpRequestPtr& request, ResponseCallback&& callback, const std::string& projectId)
+{
+    if (request->getHeader("authorization") != std::string("Bearer ") + ACCESS_TOKEN)
+    {
+        callback(CreateMockResponse(drogon::k401Unauthorized, "{}"));
+        return;
+    }
+
+    const bool isValid = projectId == "quikpush-test" && nlohmann::json::parse(request->getBody()).at("message").contains("token");
+    callback(CreateMockResponse(isValid ? drogon::k200OK : drogon::k400BadRequest, "{}"));
+}
+
+/**
+ * @brief Finds a port nothing listens on.
+ */
+uint16_t FindFreePort()
+{
+    // A socket may be used only on its own loop's thread, and Drogon may already have a loop on this one
+    uint16_t port = 0;
+    std::jthread([&port]() {
+        trantor::EventLoop loop;
+        const trantor::TcpServer probe(&loop, trantor::InetAddress("127.0.0.1", 0), "PortProbe");
+        port = probe.address().toPort();
+    }).join();
+    return port;
+}
+
+/**
+ * @brief The server, started once for the whole test run because Drogon cannot run twice in a process.
+ */
+class TestServer final
+{
+public:
+    static TestServer& Instance()
+    {
+        static TestServer server;
+        return server;
+    }
+
+    TestServer(const TestServer&) = delete;
+    TestServer& operator=(const TestServer&) = delete;
+    TestServer(TestServer&&) = delete;
+    TestServer& operator=(TestServer&&) = delete;
+
+    ~TestServer()
+    {
+        drogon::app().quit();
+        m_Thread.join();
+    }
+
+    [[nodiscard]] const std::string& Origin() const { return m_Origin; }
+    [[nodiscard]] trantor::EventLoopThreadPool& Loops() { return m_Loops; }
+    [[nodiscard]] Logger& TestLogger() { return m_Logger; }
+    [[nodiscard]] FakePushDeviceStore& Store() { return *m_Store; }
+
+private:
+    TestServer()
+        : m_Loops(2, "TestOutbound")
+        , m_Logger(LogLevel::Fatal)
+        , m_Store(std::make_shared<FakePushDeviceStore>())
+    {
+        trantor::Logger::setLogLevel(trantor::Logger::kFatal);
+        m_Loops.start();
+        const uint16_t port = FindFreePort();
+        m_Origin = "http://127.0.0.1:" + std::to_string(port);
+
+        Options::PushConfig options;
+        options.ProjectId = "quikpush-test";
+        options.ClientEmail = "push@example.com";
+        options.FcmPrivateKeyPath = SharedSigningKey().Path();
+        const std::shared_ptr<HttpFcmTransport> transport = std::make_shared<HttpFcmTransport>(m_Origin, m_Origin, m_Loops);
+        const std::shared_ptr<HttpSessionValidator> sessions = std::make_shared<HttpSessionValidator>(Url{ .Origin = m_Origin, .Path = "/mock/session" }, m_Loops, m_Logger);
+        m_Api = std::make_unique<HttpApi>(std::make_shared<PushServer>(options, transport, sessions, m_Store, m_Logger), API_KEY, 100, m_Logger);
+
+        drogon::HttpAppFramework& app = drogon::app();
+        m_Api->Register(app);
+        app.registerHandler("/mock/session", &AnswerSession, { drogon::Post });
+        app.registerHandler("/mock/silent", [this](const drogon::HttpRequestPtr& /*request*/, ResponseCallback&& callback) { m_UnansweredRequests.push_back(std::move(callback)); }, { drogon::Post });
+        app.registerHandler("/token", &AnswerTokenRequest, { drogon::Post });
+        app.registerHandler("/v1/projects/{project-id}/messages:send", &AnswerFcmSend, { drogon::Post });
+        app.addListener("127.0.0.1", port);
+        app.setThreadNum(1);
+        app.setUploadPath((std::filesystem::temp_directory_path() / "quikpush-tests").string());
+
+        m_Thread = std::thread([&app]() { app.run(); });
+        WaitUntilListening();
+    }
+
+    void WaitUntilListening()
+    {
+        HttpClientPool clients(m_Origin, 1, m_Loops);
+        for (int attempt = 0; attempt < 100; ++attempt)
+        {
+            const drogon::HttpRequestPtr request = drogon::HttpRequest::newHttpRequest();
+            request->setPath("/health");
+            if (drogon::sync_wait(clients.Send(request, 5.0)).Status == 200)
+            {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        throw std::runtime_error("the test server did not start");
+    }
+
+    trantor::EventLoopThreadPool m_Loops; // first, so it outlives the clients that run on it
+    Logger m_Logger;
+    std::string m_Origin;
+    std::shared_ptr<FakePushDeviceStore> m_Store;
+    std::unique_ptr<HttpApi> m_Api;
+    std::vector<ResponseCallback> m_UnansweredRequests; // used only on the server's one I/O thread
+    std::thread m_Thread;
+};
+
+HttpResult SendRequestTo(const std::string& path, drogon::HttpMethod method, const std::string& body, const std::string& bearerToken)
+{
+    HttpClientPool clients(TestServer::Instance().Origin(), 1, TestServer::Instance().Loops());
+    const drogon::HttpRequestPtr request = drogon::HttpRequest::newHttpRequest();
+    request->setMethod(method);
+    request->setPath(path);
+    request->setBody(body);
+    if (!bearerToken.empty())
+    {
+        request->addHeader("Authorization", "Bearer " + bearerToken);
+    }
+    return drogon::sync_wait(clients.Send(request, 10.0));
+}
+
+bool IsErrorJson(const std::string& body)
+{
+    const nlohmann::json json = nlohmann::json::parse(body, nullptr, false);
+    return json.is_object() && json.contains("error");
+}
+
+} // namespace
+
+TEST_CASE("A device registers, gets a push and unregisters over HTTP", "[server]")
+{
+    const uuids::uuid alice = uuids::uuid::from_string(ALICE).value();
+    const std::string messagesPath = std::string("/v1/users/") + ALICE + "/messages";
+    const std::string sendBody = R"({"data":{"type":"ping"},"wait":true})";
+
+    CHECK(SendRequestTo("/v1/devices", drogon::Put, R"({"device_token":"phone","platform":"android"})", ALICE_TOKEN).Status == 204);
+    CHECK(TestServer::Instance().Store().FindDevice(alice, "phone").has_value());
+
+    // The first send has no access token yet, so this covers the OAuth exchange too
+    const HttpResult sent = SendRequestTo(messagesPath, drogon::Post, sendBody, API_KEY);
+    CHECK(sent.Status == 200);
+    CHECK(nlohmann::json::parse(sent.Body).at("sent") == 1);
+
+    CHECK(SendRequestTo("/v1/devices", drogon::Delete, R"({"device_token":"phone","session_token":"alice-session"})", "").Status == 204);
+    CHECK_FALSE(TestServer::Instance().Store().FindDevice(alice, "phone").has_value());
+    CHECK(SendRequestTo("/v1/devices", drogon::Delete, R"({"device_token":"phone"})", ALICE_TOKEN).Status == 404);
+}
+
+TEST_CASE("Errors raised before a handler runs are JSON too", "[server]")
+{
+    const HttpResult notFound = SendRequestTo("/nope", drogon::Get, "", "");
+    CHECK(notFound.Status == 404);
+    CHECK(IsErrorJson(notFound.Body));
+
+    const HttpResult wrongMethod = SendRequestTo("/v1/devices", drogon::Post, "{}", "");
+    CHECK(wrongMethod.Status == 405);
+    CHECK(IsErrorJson(wrongMethod.Body));
+}
+
+TEST_CASE("A body over 64 KB is refused", "[server]")
+{
+    CHECK(SendRequestTo("/v1/devices", drogon::Put, std::string(70000, 'a'), ALICE_TOKEN).Status == 413);
+}
+
+TEST_CASE("HttpSessionValidator maps the auth service's answers", "[server]")
+{
+    TestServer& server = TestServer::Instance();
+    HttpSessionValidator validator(Url{ .Origin = server.Origin(), .Path = "/mock/session" }, server.Loops(), server.TestLogger());
+
+    const std::expected<uuids::uuid, SessionError> alice = drogon::sync_wait(validator.ResolveUserId(ALICE_TOKEN));
+    REQUIRE(alice.has_value());
+    CHECK(uuids::to_string(*alice) == ALICE);
+
+    CHECK(drogon::sync_wait(validator.ResolveUserId("expired-session")) == std::unexpected(SessionError::Invalid));
+    CHECK(drogon::sync_wait(validator.ResolveUserId("broken-session")) == std::unexpected(SessionError::Unavailable));
+    CHECK(drogon::sync_wait(validator.ResolveUserId("odd-session")) == std::unexpected(SessionError::Unavailable));
+}
+
+TEST_CASE("HttpSessionValidator reports an auth service that is down as unavailable", "[server]")
+{
+    TestServer& server = TestServer::Instance();
+    const uint16_t closedPort = FindFreePort();
+    HttpSessionValidator validator(Url{ .Origin = "http://127.0.0.1:" + std::to_string(closedPort), .Path = "/" }, server.Loops(), server.TestLogger());
+
+    CHECK(drogon::sync_wait(validator.ResolveUserId(ALICE_TOKEN)) == std::unexpected(SessionError::Unavailable));
+}
+
+TEST_CASE("HttpClientPool replaces a client whose request timed out", "[server]")
+{
+    TestServer& server = TestServer::Instance();
+    HttpClientPool clients(server.Origin(), 1, server.Loops());
+
+    const drogon::HttpRequestPtr silent = drogon::HttpRequest::newHttpRequest();
+    silent->setMethod(drogon::Post);
+    silent->setPath("/mock/silent");
+    CHECK(drogon::sync_wait(clients.Send(silent, 0.3)).Status == 0);
+
+    const drogon::HttpRequestPtr health = drogon::HttpRequest::newHttpRequest();
+    health->setPath("/health");
+    CHECK(drogon::sync_wait(clients.Send(health, 5.0)).Status == 200);
+}
+
+} // namespace QuikPush::Tests

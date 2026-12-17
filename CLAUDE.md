@@ -1,5 +1,5 @@
 ## Project
-The QuikPush push server is the core server that receives push messages as JSON. It is currently a scaffold: an empty `pushserver` executable; the JSON format is not defined yet. C++23, CMake, vcpkg (nlohmann-json, Catch2). Licensed under AGPL-3.0-only with an attribution term in NOTICE. Coding standards in docs/CodingStandards.md.
+The QuikPush push server is the core server that receives push messages as JSON. Apps register devices over HTTP, backends send pushes to all devices of a user through Firebase Cloud Messaging (FCM), and devices are stored in Postgres; the API is in README.md and the design in docs/adr/0002-push-server.md. C++23, CMake, vcpkg (Drogon, nlohmann-json, OpenSSL, toml11, CLI11, stduuid, Catch2). Licensed under AGPL-3.0-only with an attribution term in NOTICE. Coding standards in docs/CodingStandards.md.
 
 ## Approach
 - Read existing files before writing. Don't re-read unless changed.
@@ -28,6 +28,8 @@ The QuikPush push server is the core server that receives push messages as JSON.
 ## Build
 - `bootstrap.bat` (Windows) or `bootstrap.sh` (Linux), then `cmake --build build`. Uses `VCPKG_ROOT` if it points at a vcpkg checkout, else clones vcpkg into `vcpkg/` (gitignored). Output goes to `bin/`.
 - Lint with `cmake -P cmake/lint.cmake` (or `cmake --build build --target lint`) before asking for a review; `cmake --build build --target format` applies clang-format. Needs LLVM 20+ on `PATH`.
+
+- Test with `ctest --test-dir build -C Debug --output-on-failure`. The Postgres tests are skipped unless `QUIKPUSH_TEST_PG_HOST` is set (see README.md).
 
 ## Git
 - Branches: `feat/<topic>`, `fix/<topic>`, `hotfix/<topic>`, `docs/<topic>` (documentation only), created from `master`.

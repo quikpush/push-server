@@ -1,0 +1,44 @@
+# QuikPush push server configuration. Copy this file, replace the example values and pass it with --config.
+# It holds secrets, so only the server's user should be able to read it.
+
+[server]
+# Plain HTTP. Keep it on a private address and let a reverse proxy handle TLS.
+bind_address = "127.0.0.1"
+port = 8080
+
+# Threads that handle requests; 0 means one per CPU core.
+threads = 0
+
+# The key backends send pushes with, as "Authorization: Bearer <key>". At least 32 characters, for example from
+# "openssl rand -hex 32".
+api_key = "replace-this-with-a-long-random-key"
+
+# Sends in progress beyond this number are refused with 503.
+max_pending_sends = 1000
+
+[auth]
+# Checks app session tokens. The server sends an empty POST with "Authorization: Bearer <session token>" and expects
+# 200 with {"identity_id": "<user uuid>"} for a valid session, or 401 or 403 for an invalid one.
+url = "https://auth.example.com/session"
+
+[push]
+# From the Firebase service account: project_id, client_email, and private_key saved as a PEM file.
+project_id = "example-project"
+client_email = "firebase-adminsdk@example-project.iam.gserviceaccount.com"
+fcm_private_key = "/etc/quikpush/fcm-key.pem"
+
+# Devices that have not registered again for this many days are removed.
+device_expiry_days = 30
+
+[database]
+# Postgres. The database must exist; the server creates its table.
+host = "localhost"
+port = 5432
+username = "quikpush"
+password = ""
+name = "quikpush"
+connections = 4
+
+[logging]
+# trace, debug, info, warning, error or fatal
+level = "info"
