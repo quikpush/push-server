@@ -43,7 +43,7 @@ enum class LogLevel : uint8_t
 class Logger final
 {
 public:
-    explicit Logger(LogLevel level);
+    explicit Logger(LogLevel level) noexcept;
 
     void SetLevel(LogLevel level);
 

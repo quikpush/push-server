@@ -142,18 +142,19 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger)
 
 } // namespace
 
-int main(int argc, char* argv[])
+int main(int argc, char* argv[]) noexcept
 {
-    CLI::App app{ "QuikPush push server" };
-    std::string configPath = DEFAULT_CONFIG_PATH;
-    app.add_option("-c,--config", configPath, "Path to the configuration file")->capture_default_str();
-    CLI11_PARSE(app, argc, argv);
-
     QuikPush::Logger logger(QuikPush::LogLevel::Info);
-    trantor::Logger::setLogLevel(trantor::Logger::kWarn); // at trace level Drogon logs whole requests, tokens included
 
     try
     {
+        CLI::App app{ "QuikPush push server" };
+        std::string configPath = DEFAULT_CONFIG_PATH; // NOLINT(bugprone-unused-local-non-trivial-variable)
+        app.add_option("-c,--config", configPath, "Path to the configuration file")->capture_default_str();
+        CLI11_PARSE(app, argc, argv);
+
+        trantor::Logger::setLogLevel(trantor::Logger::kWarn); // at trace level Drogon logs whole requests, tokens included
+
         return RunServer(configPath, logger);
     }
     catch (const std::exception& e)

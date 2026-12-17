@@ -58,7 +58,7 @@ std::optional<LogLevel> ParseLogLevel(std::string_view name)
     return std::nullopt;
 }
 
-Logger::Logger(LogLevel level)
+Logger::Logger(LogLevel level) noexcept
     : m_Level(level)
 {
 }

@@ -23,7 +23,7 @@ struct PushDevice
 {
     std::string DeviceToken;
     std::string Platform;
-    std::chrono::system_clock::time_point LastSeen;
+    std::chrono::system_clock::time_point LastSeen{};
 };
 
 /**

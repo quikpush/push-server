@@ -40,9 +40,9 @@ struct UnsubscribeRequest
 // Moving a std::map may throw with Visual Studio's standard library, and so may moving this struct
 struct SendRequest // NOLINT(bugprone-exception-escape)
 {
-    PushData Data;
+    PushData Data{};
     std::string ExcludeDeviceToken; // empty when nothing is excluded
-    bool Wait = false;              // answer after sending instead of right away
+    bool Wait{ false };              // answer after sending instead of right away
 };
 
 /**

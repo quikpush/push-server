@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace trantor
+namespace trantor // NOLINT
 {
 class EventLoopThreadPool;
 } // namespace trantor
