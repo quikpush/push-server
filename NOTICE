@@ -1,0 +1,19 @@
+QuikPush Push Server
+Copyright (C) 2026 Michael Filion and contributors
+https://github.com/quikpush/push-server
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License, version 3, as published by
+the Free Software Foundation.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the LICENSE file for the full license text.
+
+ADDITIONAL TERM UNDER SECTION 7(b) OF THE GNU AGPL, VERSION 3
+
+You must preserve the following author attribution in this NOTICE file, and in
+the Appropriate Legal Notices displayed by any work containing this material:
+
+    Based on QuikPush Push Server by Michael Filion
+    https://github.com/quikpush/push-server

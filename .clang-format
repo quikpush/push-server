@@ -1,0 +1,109 @@
+# clang-format configuration for the QuikPush push server.
+# Encodes the layout rules of docs/CodingStandards.md (sections 3.2, 4 and 5.2).
+# Requires clang-format 20 or newer.
+---
+Language: Cpp
+Standard: Latest
+BasedOnStyle: LLVM
+
+# 4.6: 4 spaces, no tabs.
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ContinuationIndentWidth: 4
+
+# 4.2: no column limit; lines are broken by hand at logical boundaries only.
+ColumnLimit: 0
+
+# 4.1: Allman braces, always present on control flow.
+# Custom is Allman except that a lambda body opens on the lambda's line, so short lambdas stay whole.
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: true
+  AfterClass: true
+  AfterControlStatement: Always
+  AfterEnum: true
+  AfterExternBlock: true
+  AfterFunction: true
+  AfterNamespace: true
+  AfterStruct: true
+  AfterUnion: true
+  BeforeCatch: true
+  BeforeElse: true
+  BeforeLambdaBody: false
+  BeforeWhile: false
+  IndentBraces: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: true
+  SplitEmptyNamespace: true
+InsertBraces: true
+AllowShortBlocksOnASingleLine: Never
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+# 4.1: trivial inline accessors and short lambdas may stay on one line.
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortLambdasOnASingleLine: All
+
+# 4.4: case labels at the switch brace level, one statement per line.
+IndentCaseLabels: false
+AllowShortCaseLabelsOnASingleLine: false
+
+# 3.2: namespace contents are not indented; the closing brace names the namespace.
+NamespaceIndentation: None
+FixNamespaceComments: true
+ShortNamespaceLines: 0
+CompactNamespaces: false
+
+# 4.6: access specifiers at the class indentation level.
+AccessModifierOffset: -4
+
+# 4.6: pointers and references bind to the type.
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Pointer
+
+# 4.6: brace initialisers have inner spaces: Error{ code, message }.
+Cpp11BracedListStyle: false
+SpaceBeforeCpp11BracedList: false
+
+# 6.2: constructor initialiser list, one member per line, leading commas.
+BreakConstructorInitializers: BeforeComma
+PackConstructorInitializers: Never
+ConstructorInitializerIndentWidth: 4
+
+# 4.3: at most one blank line in a row.
+MaxEmptyLinesToKeep: 1
+KeepEmptyLines:
+  AtEndOfFile: false
+  AtStartOfBlock: false
+  AtStartOfFile: false
+
+# 4.7: keep the repository's CRLF line endings (.gitattributes).
+LineEnding: CRLF
+InsertNewlineAtEOF: true
+
+# 5.2: include groups, each sorted, separated by a blank line.
+# Priority 0 is the file's own header; MainIncludeChar lets it use angle brackets.
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+MainIncludeChar: Any
+IncludeIsMainRegex: '$'
+IncludeCategories:
+  # 2. Project headers.
+  - Regex: '^<pushserver/'
+    Priority: 2
+  # 5. Platform headers.
+  - Regex: '^<(windows|winsock2|ws2tcpip|unistd|fcntl|dlfcn|pthread|sys/.*)\.h>$'
+    Priority: 5
+  # 4. Standard library headers (no extension, plus the C compatibility headers).
+  - Regex: '^<[a-z_]+>$'
+    Priority: 4
+  # 3. Third-party headers.
+  - Regex: '.*'
+    Priority: 3
+
+# 4.2: trailing comments keep their hand-set column.
+AlignTrailingComments:
+  Kind: Leave
+...

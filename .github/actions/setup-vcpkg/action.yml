@@ -1,0 +1,55 @@
+# Checks out vcpkg at the builtin-baseline commit of vcpkg.json, bootstraps it and points
+# vcpkg's binary cache at the project's HTTP cache.
+name: Set up vcpkg
+description: Checks out vcpkg at the manifest baseline, bootstraps it and configures the binary cache.
+
+inputs:
+  cache-url:
+    description: vcpkg http provider URL template for the binary cache.
+    required: false
+    default: "https://vcpkg.mikefilion.com/{triplet}/{name}/{version}/{sha}"
+  cache-token:
+    description: Bearer token that allows writing to the binary cache. Empty means read-only.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check out and bootstrap vcpkg
+      shell: pwsh
+      run: |
+        $baseline = (Get-Content -Raw vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+        if (-not $baseline) { throw "vcpkg.json has no builtin-baseline." }
+
+        $vcpkgRoot = Join-Path $env:RUNNER_TEMP "vcpkg"
+        git init --quiet "$vcpkgRoot"
+        git -C "$vcpkgRoot" fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git "$baseline"
+        if ($LASTEXITCODE -ne 0) { throw "Could not fetch vcpkg commit $baseline." }
+        git -C "$vcpkgRoot" checkout --quiet FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) { throw "Could not check out vcpkg commit $baseline." }
+
+        if ($IsWindows) {
+            & (Join-Path $vcpkgRoot "bootstrap-vcpkg.bat") -disableMetrics
+        } else {
+            & (Join-Path $vcpkgRoot "bootstrap-vcpkg.sh") -disableMetrics
+        }
+        if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed." }
+
+        Add-Content -Path $env:GITHUB_ENV -Value "VCPKG_ROOT=$vcpkgRoot"
+
+    - name: Configure the vcpkg binary cache
+      shell: pwsh
+      env:
+        CACHE_URL: ${{ inputs.cache-url }}
+        CACHE_TOKEN: ${{ inputs.cache-token }}
+      run: |
+        # Builds without the token (pull requests from forks get no secrets) only read the cache.
+        if ($env:CACHE_TOKEN) {
+            $sources = "clear;http,$env:CACHE_URL,readwrite,Authorization: Bearer $env:CACHE_TOKEN"
+            Write-Host "vcpkg binary cache: read and write"
+        } else {
+            $sources = "clear;http,$env:CACHE_URL,read"
+            Write-Host "vcpkg binary cache: read only (no cache token)"
+        }
+        Add-Content -Path $env:GITHUB_ENV -Value "VCPKG_BINARY_SOURCES=$sources"

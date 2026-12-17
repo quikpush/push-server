@@ -1,0 +1,93 @@
+# clang-tidy configuration for the QuikPush push server.
+# Encodes the coding standard rules that need the AST (docs/CodingStandards.md).
+# Requires clang-tidy 20 or newer.
+---
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  clang-analyzer-*,
+  cppcoreguidelines-prefer-member-initializer,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  google-build-using-namespace,
+  google-explicit-constructor,
+  google-readability-casting,
+  misc-const-correctness,
+  misc-definitions-in-headers,
+  misc-unused-using-decls,
+  modernize-use-override,
+  performance-*,
+  -performance-enum-size,
+  readability-avoid-nested-conditional-operator,
+  readability-braces-around-statements,
+  readability-identifier-naming,
+  readability-make-member-function-const,
+  readability-non-const-parameter
+
+WarningsAsErrors: '*'
+
+# Only project headers are reported; vcpkg and standard headers are not.
+HeaderFilterRegex: '.*[/\\](include|src)[/\\].*\.hpp$'
+
+FormatStyle: file
+
+CheckOptions:
+  # 2.2: const on locals, and on the pointer itself (T* const).
+  misc-const-correctness.AnalyzeValues: true
+  misc-const-correctness.AnalyzeReferences: true
+  misc-const-correctness.WarnPointersAsValues: true
+
+  # 6.1: exactly one of virtual, override, final.
+  modernize-use-override.AllowOverrideAndFinal: false
+  modernize-use-override.IgnoreDestructors: false
+
+  # 1.1 naming. Precedence in clang-tidy: the most specific kind that has a style set wins.
+  # Namespaces, types, functions: PascalCase.
+  readability-identifier-naming.NamespaceCase: CamelCase
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.UnionCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.TypeAliasCase: CamelCase
+  readability-identifier-naming.TypedefCase: CamelCase
+  readability-identifier-naming.ConceptCase: CamelCase
+  readability-identifier-naming.TemplateParameterCase: CamelCase
+  readability-identifier-naming.FunctionCase: CamelCase
+  readability-identifier-naming.MethodCase: CamelCase
+  readability-identifier-naming.EnumConstantCase: CamelCase
+  # Class members: m_PascalCase (private and protected). Public fields of plain structs: PascalCase.
+  readability-identifier-naming.PrivateMemberCase: CamelCase
+  readability-identifier-naming.PrivateMemberPrefix: m_
+  readability-identifier-naming.ProtectedMemberCase: CamelCase
+  readability-identifier-naming.ProtectedMemberPrefix: m_
+  readability-identifier-naming.PublicMemberCase: CamelCase
+  # Static data members: s_PascalCase; class-scope constants: UPPER_SNAKE_CASE.
+  readability-identifier-naming.ClassMemberCase: CamelCase
+  readability-identifier-naming.ClassMemberPrefix: s_
+  readability-identifier-naming.ClassConstantCase: UPPER_CASE
+  # Globals: g_PascalCase; namespace-scope constants: UPPER_SNAKE_CASE.
+  readability-identifier-naming.GlobalVariableCase: CamelCase
+  readability-identifier-naming.GlobalVariablePrefix: g_
+  readability-identifier-naming.GlobalConstantCase: UPPER_CASE
+  readability-identifier-naming.GlobalConstantPointerCase: UPPER_CASE
+  readability-identifier-naming.StaticConstantCase: UPPER_CASE
+  # Locals and parameters: camelCase, including local const and constexpr.
+  readability-identifier-naming.LocalVariableCase: camelBack
+  readability-identifier-naming.LocalConstantCase: camelBack
+  readability-identifier-naming.LocalPointerCase: camelBack
+  readability-identifier-naming.LocalConstantPointerCase: camelBack
+  readability-identifier-naming.StaticVariableCase: camelBack
+  readability-identifier-naming.ParameterCase: camelBack
+  readability-identifier-naming.ConstantParameterCase: camelBack
+  readability-identifier-naming.PointerParameterCase: camelBack
+  readability-identifier-naming.ConstantPointerParameterCase: camelBack
+  readability-identifier-naming.ParameterPackCase: camelBack
+  # Macros: UPPER_SNAKE_CASE.
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  # main() keeps its required name.
+  readability-identifier-naming.IgnoreMainLikeFunctions: true
+...

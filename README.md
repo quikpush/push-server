@@ -4,12 +4,26 @@ The core push server for QuikPush. It receives push messages as JSON.
 
 ## Status
 
-Early development. There is no runnable code yet, and the JSON format has not
+Early development. The executable does nothing yet, and the JSON format has not
 been defined.
+
+## Build
+
+Needs Git, CMake 3.20 or newer and a C++23 compiler. Dependencies come from
+[vcpkg](https://vcpkg.io/), which the script sets up if `VCPKG_ROOT` is not set.
+
+```
+bootstrap.bat          (Windows)
+./bootstrap.sh         (Linux)
+cmake --build build
+```
+
+The executable goes to `bin/`. See [CONTRIBUTING.md](CONTRIBUTING.md) before you
+make a change, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 
-Copyright (C) 2026 The QuikPush Authors
+Copyright (C) 2026 Michael Filion and contributors
 
 Licensed under the [GNU Affero General Public License v3.0](LICENSE)
 (`AGPL-3.0-only`), with an additional attribution term in [NOTICE](NOTICE).

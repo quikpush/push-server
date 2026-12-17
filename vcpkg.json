@@ -1,0 +1,11 @@
+{
+    "name": "pushserver",
+    "version": "0.1.0",
+    "description": "Core QuikPush push server that receives push messages as JSON",
+    "license": "AGPL-3.0-only",
+    "builtin-baseline": "2e873fa0a7685804126a8de40866dc8643f5a4aa",
+    "dependencies": [
+        "catch2",
+        "nlohmann-json"
+    ]
+}
