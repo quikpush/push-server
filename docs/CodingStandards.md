@@ -737,5 +737,5 @@ Before opening a pull request:
 - **Layout**: see section 5.1.
 - **Targets**: `pushserver-core` (static library with everything but `main.cpp`), `pushserver` (executable) and `pushserver-tests` (Catch2 tests).
 - **Compilers**: MSVC (Visual Studio 2022 or newer) on Windows; GCC or Clang on Linux. CI builds with MSVC, GCC 14 and Clang 20. A C++23 feature is used only when all of them support it.
-- **Linting**: `cmake -P cmake/lint.cmake` checks most of this document with clang-format, clang-tidy and text checks. It needs CMake 3.21 and LLVM 20 or newer; on Windows, Visual Studio's standard library can need a newer LLVM (error STL1000 names the version). Everything it does not cover is left to review.
+- **Linting**: `cmake -P cmake/lint.cmake` checks most of this document with clang-format, clang-tidy and text checks. It needs CMake 3.21, Python 3 and LLVM 20 or newer; on Windows, Visual Studio's standard library can need a newer LLVM (error STL1000 names the version). Everything it does not cover is left to review.
 - **Dependencies**: listed in `vcpkg.json`: `drogon` (HTTP server, HTTP client and Postgres client), `nlohmann-json`, `openssl` (signing and hashing), `toml11` (configuration), `cli11` (command line), `stduuid` and `catch2` (tests). A pull request that adds one says why it is needed.

@@ -43,7 +43,7 @@ formatting, language use and the review checklist. Read them before your first c
    (section 10 of the coding standards).
 3. Build it: `bootstrap.bat` or `bootstrap.sh`, then `cmake --build build`. Run the tests as the
    [README](README.md#tests) describes.
-4. Lint it with `cmake -P cmake/lint.cmake` (needs CMake 3.21 and LLVM 20 or newer on `PATH`) and
+4. Lint it with `cmake -P cmake/lint.cmake` (needs CMake 3.21, Python 3, and LLVM 20 or newer on `PATH`) and
    fix every finding; `cmake --build build --target format` applies clang-format. On Windows,
    Visual Studio's standard library can need a newer LLVM: error STL1000 names the version.
 5. Review everything yourself before you ask anyone else to: read the whole diff, including

@@ -27,7 +27,7 @@ The QuikPush push server is the core server that receives push messages as JSON.
 
 ## Build
 - `bootstrap.bat` (Windows) or `bootstrap.sh` (Linux), then `cmake --build build`. Uses `VCPKG_ROOT` if it points at a vcpkg checkout, else clones vcpkg into `vcpkg/` (gitignored). Output goes to `bin/`.
-- Lint with `cmake -P cmake/lint.cmake` (or `cmake --build build --target lint`) before asking for a review; `cmake --build build --target format` applies clang-format. Needs LLVM 20+ on `PATH`.
+- Lint with `cmake -P cmake/lint.cmake` (or `cmake --build build --target lint`) before asking for a review; `cmake --build build --target format` applies clang-format. Needs Python 3 and LLVM 20+ on `PATH`.
 
 - Test with `ctest --test-dir build -C Debug --output-on-failure`. The Postgres tests are skipped unless `QUIKPUSH_TEST_PG_HOST` is set (see README.md).
 

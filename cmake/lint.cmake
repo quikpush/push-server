@@ -5,12 +5,14 @@
 #   cmake -DFIX=ON -P cmake/lint.cmake        reformat files with clang-format first
 #   cmake -DSTEPS=text;format -P cmake/lint.cmake
 #                                             run only some steps (text, format, tidy)
+#   cmake -DJOBS=4 -P cmake/lint.cmake        limit parallel clang-tidy processes (default: all cores)
 #
 # Steps:
 #   text    rules no clang tool covers: copyright header, #pragma once, file names, plain enum,
 #           postfix ++/--, /// comments, em-dashes and emojis
 #   format  clang-format (.clang-format)
-#   tidy    clang-tidy (.clang-tidy), using build/compile_commands.json when it exists
+#   tidy    clang-tidy (.clang-tidy) on every file in parallel, through LLVM's run-clang-tidy (needs
+#           Python 3), using build/compile_commands.json when it exists
 
 cmake_minimum_required(VERSION 3.21)
 
@@ -21,6 +23,9 @@ if(NOT DEFINED STEPS)
 endif()
 if(NOT DEFINED BUILD_DIR)
     set(BUILD_DIR "${ROOT}/build")
+endif()
+if(NOT DEFINED JOBS)
+    set(JOBS 0) # run-clang-tidy: one process per logical core
 endif()
 
 set(MIN_LLVM_VERSION 20)
@@ -64,6 +69,23 @@ function(find_llvm_tool outVar name error)
         message(FATAL_ERROR "${name} ${CMAKE_MATCH_1} is too old; version ${MIN_LLVM_VERSION} or newer is required.")
     endif()
     set(${outVar} "${tool}" PARENT_SCOPE)
+endfunction()
+
+# Writes a compilation database that compiles every file with the same arguments.
+function(write_compilation_database path files arguments)
+    set(entries)
+    foreach(file IN LISTS files)
+        set(quoted)
+        foreach(argument IN ITEMS clang++ ${arguments} "${file}")
+            string(REPLACE "\\" "\\\\" argument "${argument}")
+            string(REPLACE "\"" "\\\"" argument "${argument}")
+            list(APPEND quoted "\"${argument}\"")
+        endforeach()
+        list(JOIN quoted ", " quoted)
+        list(APPEND entries "{\"directory\": \"${ROOT}\", \"file\": \"${file}\", \"arguments\": [${quoted}]}")
+    endforeach()
+    list(JOIN entries ",\n" entries)
+    file(WRITE "${path}" "[\n${entries}\n]\n")
 endfunction()
 
 # Tracked and new (not ignored) files, so a file is checked before it is added.
@@ -227,17 +249,29 @@ if("tidy" IN_LIST STEPS AND TIDY_FILES)
         find_llvm_tool(CLANG_TIDY clang-tidy true)
     endif()
 
-    # Makefile and Ninja builds write a compilation database (CMAKE_EXPORT_COMPILE_COMMANDS);
-    # the Visual Studio generator does not, so fall back to the include directories and
-    # definitions CMakeLists.txt writes to lint-flags.cmake. Without them the third-party
-    # headers are not found and every finding after the first error is noise.
+    # clang-tidy checks one file at a time; run-clang-tidy ships with it and runs many at once.
+    get_filename_component(llvmBinDir "${CLANG_TIDY}" DIRECTORY)
+    find_program(RUN_CLANG_TIDY NAMES run-clang-tidy run-clang-tidy-21 run-clang-tidy.py HINTS "${llvmBinDir}" NO_CACHE)
+    if(NOT RUN_CLANG_TIDY)
+        message(FATAL_ERROR "run-clang-tidy was not found next to ${CLANG_TIDY} or on PATH. It is part of LLVM's clang-tidy package.")
+    endif()
+    set(Python3_FIND_QUIETLY TRUE)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(NOT Python3_Interpreter_FOUND)
+        message(FATAL_ERROR "Python 3 was not found; run-clang-tidy needs it.")
+    endif()
+
+    # run-clang-tidy needs a compilation database. Makefile and Ninja builds write one
+    # (CMAKE_EXPORT_COMPILE_COMMANDS); the Visual Studio generator does not, so write one from the
+    # include directories and definitions CMakeLists.txt writes to lint-flags.cmake. Without them
+    # the third-party headers are not found and every finding after the first error is noise.
     if(EXISTS "${BUILD_DIR}/compile_commands.json")
         message(STATUS "lint: clang-tidy (using ${BUILD_DIR}/compile_commands.json)")
-        set(tidyArgs -p "${BUILD_DIR}")
+        set(databaseDir "${BUILD_DIR}")
     elseif(EXISTS "${BUILD_DIR}/lint-flags.cmake")
         message(STATUS "lint: clang-tidy (using ${BUILD_DIR}/lint-flags.cmake)")
         include("${BUILD_DIR}/lint-flags.cmake")
-        set(tidyArgs -- -std=c++23 "-I${ROOT}/src")
+        set(tidyArgs -std=c++23 "-I${ROOT}/src")
         list(REMOVE_DUPLICATES LINT_INCLUDE_DIRS)
         list(REMOVE_DUPLICATES LINT_DEFINITIONS)
         list(REMOVE_ITEM LINT_INCLUDE_DIRS "")
@@ -255,20 +289,40 @@ if("tidy" IN_LIST STEPS AND TIDY_FILES)
         endforeach()
     else()
         message(STATUS "lint: clang-tidy (no compilation database, using default flags; configure the build first)")
-        set(tidyArgs -- -std=c++23 "-I${ROOT}/src")
+        set(tidyArgs -std=c++23 "-I${ROOT}/src")
     endif()
 
+    if(NOT DEFINED databaseDir)
+        set(databaseDir "${BUILD_DIR}/lint")
+        write_compilation_database("${databaseDir}/compile_commands.json" "${TIDY_FILES}" "${tidyArgs}")
+    endif()
+
+    # run-clang-tidy skips files that are not in the database without saying so; report them here.
+    file(READ "${databaseDir}/compile_commands.json" database)
+    string(REPLACE "\\\\" "/" database "${database}")
+    set(filters)
     foreach(file IN LISTS TIDY_FILES)
-        #Enable for diagnostics
-        #message("${CLANG_TIDY} --quiet ${file} ${tidyArgs}")
-        execute_process(
-            COMMAND "${CLANG_TIDY}" --quiet "${file}" ${tidyArgs}
-            WORKING_DIRECTORY "${ROOT}"
-            RESULT_VARIABLE result)
-        if(NOT result EQUAL 0)
-            math(EXPR FAILURES "${FAILURES} + 1")
+        file(RELATIVE_PATH rel "${ROOT}" "${file}")
+        string(FIND "${database}" "/${rel}\"" position)
+        if(position EQUAL -1)
+            report("${file}" "" "not in ${databaseDir}/compile_commands.json, so clang-tidy cannot check it; add it to CMakeLists.txt and configure again")
         endif()
+        # Filters are regular expressions on the native path; "." matches either separator.
+        string(REPLACE "/" "." filter "${rel}")
+        list(APPEND filters "${filter}$")
     endforeach()
+
+    # UTF-8 mode, because run-clang-tidy prints source lines, which the Windows code page may not cover.
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env PYTHONUTF8=1 PYTHONUNBUFFERED=1
+            "${Python3_EXECUTABLE}" "${RUN_CLANG_TIDY}" -quiet -j ${JOBS}
+            -clang-tidy-binary "${CLANG_TIDY}" -p "${databaseDir}" ${filters}
+        WORKING_DIRECTORY "${ROOT}"
+        RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message("clang-tidy: findings or errors in at least one file, see above")
+        math(EXPR FAILURES "${FAILURES} + 1")
+    endif()
 endif()
 
 if(FAILURES GREATER 0)
