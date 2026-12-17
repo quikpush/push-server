@@ -142,7 +142,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger)
 
 } // namespace
 
-int main(int argc, char* argv[]) noexcept
+int main(int argc, char* argv[]) noexcept // NOLINT(bugprone-exception-escape)
 {
     QuikPush::Logger logger(QuikPush::LogLevel::Info);
 

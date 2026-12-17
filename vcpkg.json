@@ -13,6 +13,7 @@
                 "postgres"
             ]
         },
+        "fmt",
         "nlohmann-json",
         "openssl",
         "stduuid",

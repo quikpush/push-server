@@ -4,9 +4,11 @@
 
 #pragma once
 
+#include <fmt/core.h>
+#include <fmt/format.h>
+
 #include <atomic>
 #include <cstdint>
-#include <format>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -48,57 +50,60 @@ public:
     void SetLevel(LogLevel level);
 
     void Log(LogLevel level, std::string_view message);
+    void Log(LogLevel level, std::string_view category, std::string_view message);
 
     template <typename... Args>
-    void Trace(std::format_string<Args...> format, Args&&... args)
+    void Trace(fmt::format_string<Args...> fmt, Args&&... args)
     {
-        LogFormatted(LogLevel::Trace, format, std::forward<Args>(args)...);
+#ifdef _DEBUG
+        Log(LogLevel::Trace, fmt::format(fmt, std::forward<Args>(args)...));
+#endif // _DEBUG
     }
 
     template <typename... Args>
-    void Debug(std::format_string<Args...> format, Args&&... args)
+    void Debug(fmt::format_string<Args...> fmt, Args&&... args)
     {
-        LogFormatted(LogLevel::Debug, format, std::forward<Args>(args)...);
+#ifdef _DEBUG
+        Log(LogLevel::Debug, fmt::format(fmt, std::forward<Args>(args)...));
+#endif // _DEBUG
     }
 
     template <typename... Args>
-    void Info(std::format_string<Args...> format, Args&&... args)
+    void Info(fmt::format_string<Args...> fmt, Args&&... args)
     {
-        LogFormatted(LogLevel::Info, format, std::forward<Args>(args)...);
+        Log(LogLevel::Info, fmt::format(fmt, std::forward<Args>(args)...));
     }
 
     template <typename... Args>
-    void Warn(std::format_string<Args...> format, Args&&... args)
+    void Warn(fmt::format_string<Args...> fmt, Args&&... args)
     {
-        LogFormatted(LogLevel::Warning, format, std::forward<Args>(args)...);
+        Log(LogLevel::Warning, fmt::format(fmt, std::forward<Args>(args)...));
     }
 
     template <typename... Args>
-    void Error(std::format_string<Args...> format, Args&&... args)
+    void Error(fmt::format_string<Args...> fmt, Args&&... args)
     {
-        LogFormatted(LogLevel::Error, format, std::forward<Args>(args)...);
+        Log(LogLevel::Error, fmt::format(fmt, std::forward<Args>(args)...));
     }
 
     template <typename... Args>
-    void Fatal(std::format_string<Args...> format, Args&&... args)
+    void Fatal(fmt::format_string<Args...> fmt, Args&&... args)
     {
-        LogFormatted(LogLevel::Fatal, format, std::forward<Args>(args)...);
+        Log(LogLevel::Fatal, fmt::format(fmt, std::forward<Args>(args)...));
     }
+
+    static std::string_view LevelToString(LogLevel level);
+    static LogLevel StringToLevel(std::string_view str);
 
 private:
     [[nodiscard]] bool IsEnabled(LogLevel level) const;
 
-    template <typename... Args>
-    void LogFormatted(LogLevel level, std::format_string<Args...> format, Args&&... args)
-    {
-        if (IsEnabled(level))
-        {
-            Log(level, std::format(format, std::forward<Args>(args)...));
-        }
-    }
+    std::string FormatMessage(LogLevel level, std::string_view category, std::string_view message);
 
     std::atomic<LogLevel> m_Level;
     std::mutex m_OutputLock; // keeps lines from different threads apart
+
+    bool m_Timestamps = true;
 };
 
 } // namespace QuikPush

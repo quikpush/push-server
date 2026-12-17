@@ -20,6 +20,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 find_package(Catch2 CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
 find_package(Drogon CONFIG REQUIRED)
+find_package(fmt CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(stduuid CONFIG REQUIRED)
@@ -58,6 +59,7 @@ set(PUSHSERVER_FILES
     src/pushserver/utils/error.hpp
     src/pushserver/utils/json.cpp
     src/pushserver/utils/json.hpp
+    src/pushserver/utils/hash.hpp
     src/pushserver/utils/logger.cpp
     src/pushserver/utils/logger.hpp
     src/pushserver/utils/operationlimiter.cpp

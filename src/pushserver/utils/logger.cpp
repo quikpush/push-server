@@ -4,6 +4,9 @@
 
 #include <pushserver/utils/logger.hpp>
 
+#include <pushserver/utils/hash.hpp>
+
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 
@@ -70,22 +73,120 @@ void Logger::SetLevel(LogLevel level)
 
 void Logger::Log(LogLevel level, std::string_view message)
 {
+    Log(level, "", message);
+}
+
+void Logger::Log(LogLevel level, std::string_view category, std::string_view message)
+{
     if (!IsEnabled(level))
     {
         return;
     }
 
-    const std::chrono::sys_time<std::chrono::milliseconds> now = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
-    const std::string line = std::format("{:%F %T}Z [{}] {}\n", now, LevelName(level), message);
+    const std::string formatted = FormatMessage(level, category, message);
 
     const std::scoped_lock lock(m_OutputLock);
     std::ostream& output = level >= LogLevel::Warning ? std::cerr : std::cout;
-    output << line << std::flush;
+    output << formatted << std::endl;
 }
 
 bool Logger::IsEnabled(LogLevel level) const
 {
     return level >= m_Level.load();
+}
+
+std::string Logger::FormatMessage(LogLevel level, std::string_view category, std::string_view message)
+{
+    std::string result;
+
+    if (m_Timestamps)
+    {
+        const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
+        const std::time_t time = std::chrono::system_clock::to_time_t(now);
+        const std::chrono::milliseconds ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
+
+        std::tm tm;
+#ifdef _WIN32
+        localtime_s(&tm, &time);
+#else
+        localtime_r(&time, &tm);
+#endif
+
+        result = fmt::format("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}.{:03d} ",
+                             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                             tm.tm_hour, tm.tm_min, tm.tm_sec,
+                             static_cast<int>(ms.count()));
+    }
+
+    result += "[";
+    result += LevelToString(level);
+    result += "] ";
+
+    if (!category.empty())
+    {
+        result += "[";
+        result += category;
+        result += "] ";
+    }
+
+    result += message;
+
+    return result;
+}
+
+std::string_view Logger::LevelToString(LogLevel level)
+{
+    switch (level)
+    {
+#ifdef _DEBUG
+    case LogLevel::Trace:
+        return "TRACE";
+    case LogLevel::Debug:
+        return "DEBUG";
+#endif // _DEBUG
+    case LogLevel::Info:
+        return "INFO";
+    case LogLevel::Warning:
+        return "WARN";
+    case LogLevel::Error:
+        return "ERROR";
+    case LogLevel::Fatal:
+        return "FATAL";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+LogLevel Logger::StringToLevel(std::string_view str)
+{
+    std::string lower(str);
+    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+
+    switch (Fnv1a32(lower))
+    {
+#ifdef _DEBUG
+    case Fnv1a32("trace"):
+        return LogLevel::Trace;
+
+    case Fnv1a32("debug"):
+        return LogLevel::Debug;
+#endif // _DEBUG
+
+    case Fnv1a32("info"):
+        return LogLevel::Info;
+
+    case Fnv1a32("warn"):
+    case Fnv1a32("warning"):
+        return LogLevel::Warning;
+
+    case Fnv1a32("error"):
+        return LogLevel::Error;
+
+    case Fnv1a32("fatal"):
+        return LogLevel::Fatal;
+    }
+
+    return LogLevel::Info;
 }
 
 } // namespace QuikPush
