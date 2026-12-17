@@ -13,7 +13,7 @@ std::string GetExecutablePath();
 constexpr uint32_t Fnv1a32(std::string_view s)
 {
     uint32_t hash = 2166136261u;
-    for (char c : s)
+    for (const char c : s)
     {
         hash ^= static_cast<uint8_t>(c);
         hash *= 16777619u;
@@ -29,7 +29,7 @@ constexpr uint64_t Fnv1a64(const char* str, uint64_t hash = FNV1A_BASIS_64) noex
 constexpr uint64_t Fnv1a64(std::string_view str) noexcept
 {
     uint64_t hash = FNV1A_BASIS_64;
-    for (char c : str)
+    for (const char c : str)
     {
         hash ^= static_cast<uint64_t>(static_cast<uint8_t>(c));
         hash *= FNV1A_PRIME_64;

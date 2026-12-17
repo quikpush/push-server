@@ -87,7 +87,7 @@ void Logger::Log(LogLevel level, std::string_view category, std::string_view mes
 
     const std::scoped_lock lock(m_OutputLock);
     std::ostream& output = level >= LogLevel::Warning ? std::cerr : std::cout;
-    output << formatted << std::endl;
+    output << formatted << std::endl; // NOLINT(performance-avoid-endl)
 }
 
 bool Logger::IsEnabled(LogLevel level) const
@@ -95,7 +95,7 @@ bool Logger::IsEnabled(LogLevel level) const
     return level >= m_Level.load();
 }
 
-std::string Logger::FormatMessage(LogLevel level, std::string_view category, std::string_view message)
+std::string Logger::FormatMessage(LogLevel level, std::string_view category, std::string_view message) const
 {
     std::string result;
 
@@ -105,17 +105,20 @@ std::string Logger::FormatMessage(LogLevel level, std::string_view category, std
         const std::time_t time = std::chrono::system_clock::to_time_t(now);
         const std::chrono::milliseconds ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
 
-        std::tm tm;
+        std::tm tm{};
 #ifdef _WIN32
-        localtime_s(&tm, &time);
+        const bool converted = localtime_s(&tm, &time) == 0;
 #else
-        localtime_r(&time, &tm);
+        const bool converted = localtime_r(&time, &tm) != nullptr;
 #endif
 
-        result = fmt::format("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}.{:03d} ",
-                             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-                             tm.tm_hour, tm.tm_min, tm.tm_sec,
-                             static_cast<int>(ms.count()));
+        if (converted)
+        {
+            result = fmt::format("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}.{:03d} ",
+                                 tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                                 tm.tm_hour, tm.tm_min, tm.tm_sec,
+                                 static_cast<int>(ms.count()));
+        }
     }
 
     result += "[";
@@ -184,6 +187,9 @@ LogLevel Logger::StringToLevel(std::string_view str)
 
     case Fnv1a32("fatal"):
         return LogLevel::Fatal;
+
+    default:
+        return LogLevel::Info;
     }
 
     return LogLevel::Info;

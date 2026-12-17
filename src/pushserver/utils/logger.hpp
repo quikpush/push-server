@@ -98,7 +98,7 @@ public:
 private:
     [[nodiscard]] bool IsEnabled(LogLevel level) const;
 
-    std::string FormatMessage(LogLevel level, std::string_view category, std::string_view message);
+    std::string FormatMessage(LogLevel level, std::string_view category, std::string_view message) const;
 
     std::atomic<LogLevel> m_Level;
     std::mutex m_OutputLock; // keeps lines from different threads apart
