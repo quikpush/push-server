@@ -1,0 +1,44 @@
+# Installs a pinned LLVM (clang, clang-tidy, clang-format) and puts it first on PATH.
+name: Install LLVM
+description: Installs a pinned LLVM release and puts its bin directory first on PATH.
+
+inputs:
+  linux-major:
+    description: LLVM major version installed from apt.llvm.org on Linux.
+    required: false
+    default: "20"
+  windows-version:
+    description: Exact Chocolatey 'llvm' package version installed on Windows.
+    required: false
+    default: "22.1.8"
+
+runs:
+  using: composite
+  steps:
+    - name: Install LLVM (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        LLVM_MAJOR: ${{ inputs.linux-major }}
+      run: |
+        set -euo pipefail
+        curl -fsSL https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+        sudo bash "$RUNNER_TEMP/llvm.sh" "$LLVM_MAJOR"
+        sudo apt-get install -y "clang-tidy-$LLVM_MAJOR" "clang-format-$LLVM_MAJOR"
+        echo "/usr/lib/llvm-$LLVM_MAJOR/bin" >> "$GITHUB_PATH"
+
+    - name: Install LLVM (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        LLVM_VERSION: ${{ inputs.windows-version }}
+      run: |
+        choco install llvm --version="$env:LLVM_VERSION" --allow-downgrade --yes --no-progress
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files\LLVM\bin"
+
+    - name: Show LLVM versions
+      shell: bash
+      run: |
+        clang-tidy --version
+        clang-format --version

@@ -736,6 +736,6 @@ Before opening a pull request:
 - **Namespace**: `QuikPush`.
 - **Layout**: see section 5.1.
 - **Targets**: `pushserver` (executable, empty for now).
-- **Compilers**: MSVC (Visual Studio 2022 or newer) on Windows; GCC on Linux. CI builds with MSVC and GCC 14. A C++23 feature is used only when both support it.
+- **Compilers**: MSVC (Visual Studio 2022 or newer) on Windows; GCC or Clang on Linux. CI builds with MSVC, GCC 14 and Clang 20. A C++23 feature is used only when all of them support it.
 - **Linting**: `cmake -P cmake/lint.cmake` checks most of this document with clang-format, clang-tidy and text checks. It needs CMake 3.21 and LLVM 20 or newer; on Windows, Visual Studio's standard library can need a newer LLVM (error STL1000 names the version). Everything it does not cover is left to review.
 - **Dependencies**: `nlohmann-json` and `catch2`, listed in `vcpkg.json`. A pull request that adds one says why it is needed.
