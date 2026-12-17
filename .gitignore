@@ -1,0 +1,109 @@
+# =====================
+# Build output
+# =====================
+bin/
+build*/
+out/
+
+# =====================
+# CMake
+# =====================
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+CMakeScripts/
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest.txt
+compile_commands.json
+Makefile
+Testing/
+_deps/
+*.dir/
+
+# =====================
+# vcpkg
+# =====================
+/vcpkg/
+/vcpkg_installed/
+
+# =====================
+# Visual Studio
+# =====================
+.vs/
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.sln
+*.slnx
+*.sln.docstates
+*.suo
+*.user
+*.userosscache
+*.ncb
+*.opensdf
+*.sdf
+*.ipch
+*.VC.db
+*.VC.VC.opendb
+Debug/
+Release/
+RelWithDebInfo/
+MinSizeRel/
+x64/
+x86/
+
+# =====================
+# VS Code, CLion, clangd
+# =====================
+.vscode/
+*.code-workspace
+.history/
+.idea/
+cmake-build-*/
+.cache/
+.clangd/
+
+# =====================
+# Compiled objects and binaries (Windows and Linux)
+# =====================
+*.o
+*.obj
+*.lo
+*.la
+*.al
+*.lib
+*.a
+*.so
+*.so.*
+*.dll
+*.dylib
+*.exe
+*.out
+*.app
+*.pch
+*.gch
+*.pdb
+*.idb
+*.ilk
+*.exp
+*.d
+
+# =====================
+# Logs and temporary files
+# =====================
+*.log
+*.tmp
+*.temp
+*.swp
+*~
+/core
+/core.*
+vgcore.*
+
+# =====================
+# OS-specific
+# =====================
+.DS_Store
+Thumbs.db
+desktop.ini

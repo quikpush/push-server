@@ -1,0 +1,68 @@
+# Builds the push server on Windows (MSVC) and Linux (GCC).
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+# A new push to a pull request cancels its previous run. Runs on master always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows MSVC
+            os: windows-2022
+            cxx: ""
+          - name: Linux GCC
+            os: ubuntu-24.04
+            cxx: g++-14
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install GCC 14
+        if: matrix.cxx == 'g++-14'
+        run: sudo apt-get install -y g++-14
+
+      # Uses the vcpkg commit that vcpkg.json pins as its builtin-baseline. Without the secret
+      # (pull requests from forks), the binary cache is read-only.
+      - name: Set up vcpkg
+        uses: ./.github/actions/setup-vcpkg
+        with:
+          cache-token: ${{ secrets.VCPKG_CACHE_APIKEY }}
+
+      # Default generator on each platform: Visual Studio on Windows, Unix Makefiles on Linux.
+      - name: Configure
+        shell: pwsh
+        env:
+          CXX_COMPILER: ${{ matrix.cxx }}
+        run: |
+          $arguments = @(
+              "-S", ".", "-B", "build",
+              "-DCMAKE_BUILD_TYPE=Release",
+              "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          )
+          if ($env:CXX_COMPILER) { $arguments += "-DCMAKE_CXX_COMPILER=$env:CXX_COMPILER" }
+          cmake @arguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # --config is needed for the multi-config Visual Studio generator.
+      - name: Build
+        run: cmake --build build --config Release --parallel
