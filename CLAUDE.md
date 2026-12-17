@@ -8,6 +8,7 @@ The QuikPush push server is the core server that receives push messages as JSON.
 - No sycophantic openers or closing fluff.
 - No emojis or em-dashes, anywhere (code, comments, docs, commit messages, pull requests).
 - Do not guess APIs, versions, flags, commit SHAs, or package names. Verify by reading code or docs before asserting.
+- Record significant decisions as a new ADR in `docs/adr/` and add it to its README.
 
 ## Hard rules
 - A human is in control of everything. No automated submissions: commit, push or open a pull request only when the user explicitly asks for that action in the current conversation. Never merge, never enable auto-merge.
