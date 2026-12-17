@@ -1,0 +1,3 @@
+# Send only what the Dockerfile copies.
+*
+!bin/pushserver

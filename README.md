@@ -21,6 +21,19 @@ cmake --build build
 The executable goes to `bin/`. See [CONTRIBUTING.md](CONTRIBUTING.md) before you
 make a change, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
+## Docker
+
+CI publishes a Linux x64 image to Docker Hub. `latest` follows `master`, and each
+release has a tag such as `v0.1.0`.
+
+```
+docker run --rm quikpush/push-server:latest
+```
+
+The `Dockerfile` copies `bin/pushserver` instead of compiling it. To build the image
+yourself, build the server on Ubuntu 24.04 first, then run
+`docker build -t pushserver .`.
+
 ## License
 
 Copyright (C) 2026 Michael Filion and contributors

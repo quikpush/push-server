@@ -5,6 +5,7 @@
 #   build    Release builds: Windows MSVC, Linux GCC, Linux Clang; runs only if lint passes
 #   CI       one result for branch protection to require
 #   deploy   master pushes update the 'latest' prerelease; vX.Y.Z tags create a draft Release
+#   docker   pushes the image to Docker Hub: 'latest' from master, vX.Y.Z from tags
 #
 name: CI
 
@@ -267,3 +268,70 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: gh release create "$TAG" dist/* --draft --verify-tag --generate-notes --title "$TAG"
+
+  # Separate from deploy so the Docker actions never see a token that can write to the repository.
+  docker:
+    name: Docker image
+    needs: ci
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref_type == 'tag')
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Download the Linux release asset
+        uses: actions/download-artifact@v8
+        with:
+          name: release-pushserver-linux-x64.tar.gz
+          path: dist
+
+      # The Dockerfile copies bin/pushserver.
+      - name: Unpack the executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bin
+          tar -xzf dist/pushserver-linux-x64.tar.gz -C bin ./pushserver
+
+      # master pushes 'latest' and a vX.Y.Z tag pushes the image tag of the same name. As in deploy,
+      # a run whose commit is no longer the tip of master must not overwrite a newer 'latest'.
+      - name: Choose the image tag
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+              tag="$GITHUB_REF_NAME"
+          else
+              tip="$(git ls-remote origin refs/heads/master | cut -f1)"
+              if [ "$tip" != "$GITHUB_SHA" ]; then
+                  echo "master moved on to $tip; not publishing $GITHUB_SHA."
+                  exit 0
+              fi
+              tag=latest
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        if: steps.image.outputs.tag != ''
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Docker Hub
+        if: steps.image.outputs.tag != ''
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build and push the image
+        if: steps.image.outputs.tag != ''
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: quikpush/push-server:${{ steps.image.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
