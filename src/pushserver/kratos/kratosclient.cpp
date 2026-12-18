@@ -142,7 +142,6 @@ public:
 
             // Parse headers
             std::string header;
-            // size_t contentLength = 0;
             while (std::getline(responseStream, header) && header != "\r")
             {
                 const size_t colonPos = header.find(':');
@@ -155,11 +154,6 @@ public:
                         value.pop_back();
                     }
                     response.Headers[name] = value;
-
-//                     if (name == "Content-Length")
-//                     {
-//                         contentLength = std::stoul(value);
-//                     }
                 }
             }
 
@@ -202,7 +196,7 @@ public:
         {
             return match[1];
         }
-        return "";
+        return {};
     }
 
     static int32_t ExtractJsonInt(const std::string& json, const std::string& key)
@@ -235,7 +229,7 @@ public:
         size_t pos = json.find(searchKey);
         if (pos == std::string::npos)
         {
-            return "";
+            return {};
         }
 
         pos += searchKey.size();
@@ -246,7 +240,7 @@ public:
 
         if (pos >= json.size() || json[pos] != '{')
         {
-            return "";
+            return {};
         }
 
         int depth = 0;
@@ -267,7 +261,7 @@ public:
             }
         }
 
-        return "";
+        return {};
     }
 
     KratosIdentity ParseIdentity(const std::string& json)
@@ -285,45 +279,12 @@ public:
             identity.Traits.Username = ExtractJsonString(traits, "username");
             identity.Traits.DisplayName = ExtractJsonString(traits, "display_name");
             identity.Traits.RecoveryEmail = ExtractJsonString(traits, "recovery_email");
-            identity.Traits.AccountMode = ExtractJsonInt(traits, "account_mode");
         }
 
         const std::string metadata = ExtractJsonObject(json, "metadata_public");
         if (!metadata.empty())
         {
-            identity.MetadataPublic.EncryptedKek = ExtractJsonString(metadata, "encrypted_kek");
-            identity.MetadataPublic.EncryptedKekService = ExtractJsonString(metadata, "encrypted_kek_service");
-            identity.MetadataPublic.MasterKeySalt = ExtractJsonString(metadata, "master_key_salt");
-            identity.MetadataPublic.IngestPublicKey = ExtractJsonString(metadata, "ingest_public_key");
-            identity.MetadataPublic.EncryptedIngestPrivateKey = ExtractJsonString(metadata, "encrypted_ingest_private_key");
-            // Arrays use nlohmann for parsing
-            try
-            {
-                nlohmann::json metaJson = nlohmann::json::parse(metadata);
-                if (metaJson.contains("recovery_code_hashes") && metaJson["recovery_code_hashes"].is_array())
-                {
-                    for (const auto& h : metaJson["recovery_code_hashes"])
-                    {
-                        if (h.is_string())
-                        {
-                            identity.MetadataPublic.RecoveryCodeHashes.push_back(h.get<std::string>());
-                        }
-                    }
-                }
-                if (metaJson.contains("encrypted_kek_backups") && metaJson["encrypted_kek_backups"].is_array())
-                {
-                    for (const auto& b : metaJson["encrypted_kek_backups"])
-                    {
-                        if (b.is_string())
-                        {
-                            identity.MetadataPublic.EncryptedKekBackups.push_back(b.get<std::string>());
-                        }
-                    }
-                }
-            }
-            catch (...)
-            {
-            }
+            identity.MetadataPublic.PublicKey = ExtractJsonString(metadata, "public_key");
         }
 
         return identity;
@@ -375,7 +336,7 @@ KratosClient::~KratosClient() = default;
 KratosClient::KratosClient(KratosClient&&) noexcept = default;
 KratosClient& KratosClient::operator=(KratosClient&&) noexcept = default;
 
-KratosResult<KratosIdentity> KratosClient::CreateIdentity(const std::string& username, const std::string& password, const std::string& recoveryEmail, int32_t mode)
+KratosResult<KratosIdentity> KratosClient::CreateIdentity(const std::string& username, const std::string& password, const std::string& recoveryEmail)
 {
     KratosResult<KratosIdentity> result;
 
@@ -383,7 +344,6 @@ KratosResult<KratosIdentity> KratosClient::CreateIdentity(const std::string& use
     body["schema_id"] = "default";
     body["traits"]["username"] = username;
     body["traits"]["recovery_email"] = recoveryEmail;
-    body["traits"]["account_mode"] = mode;
     body["credentials"]["password"]["config"]["password"] = password;
     body["state"] = "active";
 
@@ -495,7 +455,6 @@ KratosResult<KratosIdentity> KratosClient::UpdateIdentityTraits(const std::strin
     body["traits"]["username"] = traits.Username;
     body["traits"]["display_name"] = traits.DisplayName;
     body["traits"]["recovery_email"] = traits.RecoveryEmail;
-    body["traits"]["account_mode"] = traits.AccountMode;
 
     const HttpResponse response = m_Impl->DoRequest(m_Impl->AdminUrl, "PUT", fmt::format("/admin/identities/{}", identityId), body.dump());
 
@@ -532,15 +491,7 @@ KratosResult<KratosIdentity> KratosClient::UpdateIdentityMetadata(const std::str
     body["traits"]["username"] = current->Traits.Username;
     body["traits"]["display_name"] = current->Traits.DisplayName;
     body["traits"]["recovery_email"] = current->Traits.RecoveryEmail;
-    body["traits"]["account_mode"] = current->Traits.AccountMode;
-    body["metadata_public"]["encrypted_kek"] = metadata.EncryptedKek;
-    body["metadata_public"]["encrypted_kek_backups"] = metadata.EncryptedKekBackups;
-    body["metadata_public"]["encrypted_kek_service"] = metadata.EncryptedKekService;
-    body["metadata_public"]["master_key_salt"] = metadata.MasterKeySalt;
-    body["metadata_public"]["ingest_public_key"] = metadata.IngestPublicKey;
-    body["metadata_public"]["encrypted_ingest_private_key"] = metadata.EncryptedIngestPrivateKey;
-    body["metadata_public"]["deks"] = metadata.Deks;
-    body["metadata_public"]["recovery_code_hashes"] = metadata.RecoveryCodeHashes;
+    body["metadata_public"]["public_key"] = metadata.PublicKey;
 
     const HttpResponse response = m_Impl->DoRequest(
         m_Impl->AdminUrl, "PUT",

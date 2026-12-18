@@ -182,6 +182,82 @@ std::expected<SendRequest, Error> ParseSendRequest(std::string_view body)
     return request;
 }
 
+template <class T>
+std::expected<T, Error> ReadJsonValue(const nlohmann::json& json, std::string_view fieldName)
+{
+    const nlohmann::json::const_iterator iter = json.find(fieldName);
+    if (iter == json.end())
+    {
+        return std::unexpected(Error{ fmt::format("Missing '{}' field in request body", fieldName) });
+    }
+
+    if constexpr (std::is_same_v<T, std::string>)
+    {
+        if (!iter->is_string())
+        {
+            return std::unexpected(Error{ fmt::format("type of '{}' is {} (expected string)", fieldName, iter->type_name()) });
+        }
+
+        return iter->get<T>();
+    }
+    else
+    {
+        static_assert(false, "Unhandled type");
+    }
+}
+
+std::expected<LoginRequest, Error> ParseLoginRequest(std::string_view body)
+{
+    const std::expected<nlohmann::json, Error> json = ParseJsonObject(body);
+    if (!json.has_value())
+    {
+        return std::unexpected(json.error());
+    }
+
+    const std::expected<std::string, Error> usernameValue = ReadJsonValue<std::string>(json.value(), "username");
+    if (!usernameValue.has_value())
+    {
+        return std::unexpected(usernameValue.error());
+    }
+
+    const std::expected<std::string, Error> passwordValue = ReadJsonValue<std::string>(json.value(), "password");
+    if (!passwordValue.has_value())
+    {
+        return std::unexpected(passwordValue.error());
+    }
+
+    return LoginRequest{ .Username = usernameValue.value(), .Password = passwordValue.value() };
+}
+
+std::expected<RegisterRequest, Error> ParseRegisterRequest(std::string_view body)
+{
+    const std::expected<nlohmann::json, Error> json = ParseJsonObject(body);
+    if (!json.has_value())
+    {
+        return std::unexpected(json.error());
+    }
+
+    const std::expected<std::string, Error> usernameValue = ReadJsonValue<std::string>(json.value(), "username");
+    if (!usernameValue.has_value())
+    {
+        return std::unexpected(usernameValue.error());
+    }
+
+    const std::expected<std::string, Error> passwordValue = ReadJsonValue<std::string>(json.value(), "password");
+    if (!passwordValue.has_value())
+    {
+        return std::unexpected(passwordValue.error());
+    }
+
+    const std::expected<std::string, Error> emailValue = ReadJsonValue<std::string>(json.value(), "email");
+    if (!emailValue.has_value())
+    {
+        return std::unexpected(emailValue.error());
+    }
+
+    return RegisterRequest{ .Username = usernameValue.value(), .Password = passwordValue.value(), .Email = emailValue.value() };
+}
+
 std::optional<std::string> ReadBearerToken(std::string_view authorization)
 {
     constexpr std::string_view scheme = "bearer ";

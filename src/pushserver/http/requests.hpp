@@ -18,7 +18,7 @@ namespace QuikPush
 /**
  * @brief The body of PUT /v1/devices.
  */
-struct SubscribeRequest
+struct SubscribeRequest final
 {
     std::string DeviceToken;
     std::string Platform;
@@ -28,7 +28,7 @@ struct SubscribeRequest
 /**
  * @brief The body of DELETE /v1/devices.
  */
-struct UnsubscribeRequest
+struct UnsubscribeRequest final
 {
     std::string DeviceToken;
     std::optional<std::string> SessionToken;
@@ -38,11 +38,24 @@ struct UnsubscribeRequest
  * @brief The body of POST /v1/users/{user-id}/messages.
  */
 // Moving a std::map may throw with Visual Studio's standard library, and so may moving this struct
-struct SendRequest // NOLINT(bugprone-exception-escape)
+struct SendRequest final // NOLINT(bugprone-exception-escape)
 {
     PushData Data{};
     std::string ExcludeDeviceToken; // empty when nothing is excluded
     bool Wait{ false };              // answer after sending instead of right away
+};
+
+struct LoginRequest final
+{
+    std::string Username;
+    std::string Password;
+};
+
+struct RegisterRequest final
+{
+    std::string Username;
+    std::string Password;
+    std::string Email;
 };
 
 /**
@@ -63,6 +76,16 @@ struct SendRequest // NOLINT(bugprone-exception-escape)
  * it does not wait for the send.
  */
 [[nodiscard]] std::expected<SendRequest, Error> ParseSendRequest(std::string_view body);
+
+/**
+ * @brief Parses and checks the body of POST /v1/auth/login.
+ */
+[[nodiscard]] std::expected<LoginRequest, Error> ParseLoginRequest(std::string_view body);
+
+/**
+ * @brief Parses and checks the body of POST /v1/auth/register.
+ */
+[[nodiscard]] std::expected<RegisterRequest, Error> ParseRegisterRequest(std::string_view body);
 
 /**
  * @brief Reads the token from an "Authorization: Bearer <token>" header value.

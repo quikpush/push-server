@@ -19,20 +19,12 @@ struct KratosTraits
     std::string Username;
     std::string DisplayName;
     std::string RecoveryEmail;
-    int32_t AccountMode = 1;  // Default: Opportunistic
 };
 
 /** Kratos identity metadata (public, stored encrypted keys) */
 struct KratosMetadataPublic
 {
-    std::string EncryptedKek;                   // KEK encrypted with user's master key (from password)
-    std::vector<std::string> EncryptedKekBackups; // KEK encrypted with each recovery code (parallel to RecoveryCodeHashes)
-    std::string EncryptedKekService;            // KEK encrypted with service KEK (Trustful/Opportunistic only)
-    std::string MasterKeySalt;
-    std::string IngestPublicKey;                // Public key for outside encryption
-    std::string EncryptedIngestPrivateKey;      // Private key encrypted with KEK
-    std::map<std::string, std::string> Deks;    // type -> encrypted DEK
-    std::vector<std::string> RecoveryCodeHashes;  // BLAKE2b-256 hashes of unused recovery codes (hex, parallel to EncryptedKekBackups)
+    std::string PublicKey;
 };
 
 /** Kratos identity object */

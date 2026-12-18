@@ -5,6 +5,7 @@
 #pragma once
 
 #include <pushserver/http/requests.hpp>
+#include <pushserver/kratos/kratosclient.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/operationlimiter.hpp>
 
@@ -21,6 +22,7 @@ namespace QuikPush
 {
 
 class Logger;
+class IPushDeviceStore;
 
 /**
  * @brief The server's HTTP endpoints. Each checks the caller, parses the request and hands it to PushServer.
@@ -37,7 +39,7 @@ public:
      *                        refused. The same limit applies separately to device requests.
      * @param logger Must outlive the API.
      */
-    HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, Logger& logger);
+    HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger, const Options& options);
 
     /**
      * @brief Adds the routes, JSON error pages and body size limit to the framework, before it runs.
@@ -69,6 +71,31 @@ public:
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Send(drogon::HttpRequestPtr request, std::string userIdText);
 
+    /**
+     * @brief POST /v1/auth/login
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Login(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief POST /v1/auth/logout
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Logout(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief POST /v1/auth/register
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Register(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief POST /v1/auth/validate
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Validate(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief DELETE /v1/users/me
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
+
 private:
     /**
      * @brief Sends and logs the outcome; the slot counts the send as pending until it is done.
@@ -79,7 +106,10 @@ private:
     std::string m_ApiKey;
     OperationLimiter m_Sends;
     OperationLimiter m_DeviceRequests;
+    std::shared_ptr<IPushDeviceStore> m_DeviceStore;
     Logger& m_Logger;
+
+    KratosClient m_Kratos;
 };
 
 } // namespace QuikPush
