@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 
 namespace
 {
@@ -93,7 +94,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
 {
     if (!checkHealth || verbose)
     {
-        std::cout << "quikpushd - Quik Push Server" << std::endl;
+        logger.Info("quikpushd - Quik Push Server");
     }
 
     const std::expected<QuikPush::Options, QuikPush::Error> options = QuikPush::LoadOptions(configPath);
@@ -102,7 +103,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
         logger.Fatal("Invalid configuration: {}", options.error().Message);
         return EXIT_FAILURE;
     }
-    logger.SetLevel(options->Log.Level);
+    logger.SetLevel(verbose ? QuikPush::LogLevel::Trace : options->Log.Level);
 
     const std::expected<QuikPush::Url, QuikPush::Error> authUrl = QuikPush::ParseUrl(options->Kratos.PublicUrl);
     if (!authUrl.has_value())
@@ -118,18 +119,19 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
         const bool healthy = kratos.IsHealthy();
         if (healthy)
         {
-            std::cout << "OK - Kratos is healthy" << std::endl;
+            logger.SetLevel(Logger::Trace);
+            logger.Info("OK - Kratos is healthy");
             return EXIT_SUCCESS;
         }
         else
         {
-            std::cerr << "FAIL - Kratos health check failed" << std::endl;
+            logger.Error("FAIL - Kratos health check failed");
             return EXIT_FAILURE;
         }
     }
 
     // Wait for Kratos to be available
-    std::cout << "Waiting for Kratos" << std::endl;
+    logger.Info("Waiting for Kratos");
     int attempts = 0;
     while (!kratos.IsHealthy() && attempts < 30)
     {
@@ -139,7 +141,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
 
     if (!kratos.IsHealthy())
     {
-        std::cerr << "Kratos not available after " << attempts << " attempts" << std::endl;
+        logger.Error("Kratos not available after {} attempts", attempts);
         return EXIT_FAILURE;
     }
 
@@ -166,7 +168,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
         logger.Error("FCM login failed, pushes fail until a send logs in: {}", login.error().Message);
     }
 
-    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, logger, options.value());
+    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, deviceStore, logger, options.value());
     if (!RunUntilStopped(options->Server, api, logger))
     {
         // The unfinished work still uses the objects in this function, so they must not be destroyed

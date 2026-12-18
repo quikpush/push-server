@@ -4,10 +4,12 @@
 
 #include <pushserver/http/httpapi.hpp>
 
+#include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/utils/logger.hpp>
 #include <pushserver/utils/secret.hpp>
 
 #include <nlohmann/json.hpp>
+#include <stduuid/uuid.h>
 
 #include <exception>
 #include <functional>
@@ -211,11 +213,12 @@ std::optional<std::string> ChooseSessionToken(const drogon::HttpRequestPtr& requ
 
 } // namespace
 
-HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, Logger& logger, const Options& options)
+HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger, const Options& options)
     : m_PushServer(std::move(pushServer))
     , m_ApiKey(std::move(apiKey))
     , m_Sends(maxPendingSends)
     , m_DeviceRequests(maxPendingSends)
+    , m_DeviceStore(std::move(deviceStore))
     , m_Logger(logger)
     , m_Kratos(options.Kratos.AdminUrl, options.Kratos.PublicUrl)
 {
@@ -237,6 +240,9 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto send = [this](drogon::HttpRequestPtr request, std::string userId) -> drogon::Task<drogon::HttpResponsePtr> { return Send(std::move(request), std::move(userId)); };
     auto login = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Login(std::move(request)); };
     auto logout = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Logout(std::move(request)); };
+    auto registerUser = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Register(std::move(request)); };
+    auto validate = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Validate(std::move(request)); };
+    auto deleteAccount = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteAccount(std::move(request)); };
     auto health = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateStatusResponse(drogon::k200OK, "ok")); };
 
     app.registerHandler("/v1/devices", std::move(subscribe), { drogon::Put });
@@ -244,6 +250,9 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerHandler("/v1/users/{user-id}/messages", std::move(send), { drogon::Post });
     app.registerHandler("/v1/auth/login", std::move(login), { drogon::Post });
     app.registerHandler("/v1/auth/logout", std::move(logout), { drogon::Post });
+    app.registerHandler("/v1/auth/register", std::move(registerUser), { drogon::Post });
+    app.registerHandler("/v1/auth/validate", std::move(validate), { drogon::Post });
+    app.registerHandler("/v1/users/me", std::move(deleteAccount), { drogon::Delete });
     app.registerHandler("/health", std::move(health), { drogon::Get });
 }
 
@@ -404,7 +413,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Login(drogon::HttpRequestPtr requ
 drogon::Task<drogon::HttpResponsePtr> HttpApi::Logout(drogon::HttpRequestPtr request)
 {
     const std::optional<std::string> sessionToken = ReadBearerToken(request->getHeader("authorization"));
-    if (!sessionToken.has_value())
+    if (!sessionToken.has_value() || !IsWellFormedToken(*sessionToken, MAX_BEARER_TOKEN_LENGTH))
     {
         co_return CreateUnauthorizedResponse("a valid session token is required");
     }
@@ -412,7 +421,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Logout(drogon::HttpRequestPtr req
     const KratosResult<KratosSession> session = m_Kratos.GetSession(*sessionToken);
     if (!session.Success())
     {
-        std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
+        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
         co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k400BadRequest, session.Error.Reason);
     }
 
@@ -446,6 +455,84 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Register(drogon::HttpRequestPtr r
     resp["username"] = registerRequest->Username;
     resp["identity_id"] = result->Id;
     co_return CreateJsonResponse(drogon::k200OK, resp);
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::Validate(drogon::HttpRequestPtr request)
+{
+    const std::optional<std::string> sessionToken = ReadBearerToken(request->getHeader("authorization"));
+    if (!sessionToken.has_value() || !IsWellFormedToken(*sessionToken, MAX_BEARER_TOKEN_LENGTH))
+    {
+        co_return CreateUnauthorizedResponse("a valid session token is required");
+    }
+
+    const KratosResult<KratosSession> result = m_Kratos.ValidateSession(*sessionToken);
+    if (!result.Success())
+    {
+        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(result.Error.Code);
+        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k400BadRequest, result.Error.Message);
+    }
+
+    nlohmann::json resp;
+    resp["identity_id"] = result->Identity.Id;
+    co_return CreateJsonResponse(drogon::k200OK, resp);
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequestPtr request)
+{
+    const std::optional<std::string> sessionToken = ReadBearerToken(request->getHeader("authorization"));
+    if (!sessionToken.has_value() || !IsWellFormedToken(*sessionToken, MAX_BEARER_TOKEN_LENGTH))
+    {
+        co_return CreateUnauthorizedResponse("a valid session token is required");
+    }
+
+    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
+    if (!session.Success())
+    {
+        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
+        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k400BadRequest, session.Error.Message);
+    }
+
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
+    const std::optional<uuids::uuid> identityId = uuids::uuid::from_string(session->Identity.Id);
+    if (!identityId) // Should technically be impossible
+    {
+        co_return CreateErrorResponse(drogon::k400BadRequest, fmt::format("Invalid identity id '{}'", session->Identity.Id));
+    }
+
+    const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(identityId.value());
+    if (!devices)
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'. Account not deleted.", session->Identity.Id));
+    }
+
+    bool failedToRemoveDevice = false;
+    for (const PushDevice& device : *devices)
+    {
+        const PushDeviceRemoveResult removeResult = co_await m_DeviceStore->RemoveDevice(identityId.value(), device.DeviceToken);
+        failedToRemoveDevice |= removeResult == PushDeviceRemoveResult::Failed;
+    }
+
+    if (failedToRemoveDevice)
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove one or more devices from '{}'. Account not deleted.", session->Identity.Id));
+    }
+
+    const KratosResult<bool> result = m_Kratos.DeleteIdentity(session->Identity.Id);
+    if (!result.Success())
+    {
+        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(result.Error.Code);
+        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k400BadRequest, result.Error.Message);
+    }
+
+    nlohmann::json resp;
+    resp["identity_id"] = session->Identity.Id;
+    resp["success"] = *result;
+    co_return CreateJsonResponse(*result ? drogon::k200OK : drogon::k400BadRequest, resp);
 }
 
 drogon::Task<void> HttpApi::SendInBackground(uuids::uuid userId, SendRequest request, [[maybe_unused]] OperationLimiter::Slot slot)

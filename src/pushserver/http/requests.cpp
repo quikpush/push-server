@@ -190,12 +190,12 @@ std::expected<T, Error> ReadJsonValue(const nlohmann::json& json, std::string_vi
     {
         return std::unexpected(Error{ fmt::format("Missing '{}' field in request body", fieldName) });
     }
-    
+
     if constexpr (std::is_same_v<T, std::string>)
     {
         if (!iter->is_string())
         {
-            return std::unexpected(Error{ fmt::format("type of '{}' is {} (expected string)", fieldName, iter->type_name()) }); 
+            return std::unexpected(Error{ fmt::format("type of '{}' is {} (expected string)", fieldName, iter->type_name()) });
         }
 
         return iter->get<T>();

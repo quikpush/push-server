@@ -48,7 +48,7 @@ protected:
         , m_Store(std::make_shared<FakePushDeviceStore>())
         , m_Logger(LogLevel::Fatal)
         , m_Options{}
-        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Logger, m_Options)
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_Options)
     {
         m_Sessions->AddSession(ALICE_TOKEN, m_AliceId);
     }
