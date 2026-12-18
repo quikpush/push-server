@@ -1,0 +1,8 @@
+# Adds to the .clang-tidy in the repository's root.
+InheritParentConfig: true
+
+# unchecked-optional-access does not know that Catch2's REQUIRE stops a test, and EnumCastOutOfRange
+# reports the flags inside Catch2's own macros.
+Checks: >
+  -bugprone-unchecked-optional-access,
+  -clang-analyzer-optin.core.EnumCastOutOfRange

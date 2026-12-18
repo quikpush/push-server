@@ -6,6 +6,17 @@
     "builtin-baseline": "2e873fa0a7685804126a8de40866dc8643f5a4aa",
     "dependencies": [
         "catch2",
-        "nlohmann-json"
+        "cli11",
+        {
+            "name": "drogon",
+            "features": [
+                "postgres"
+            ]
+        },
+        "fmt",
+        "nlohmann-json",
+        "openssl",
+        "stduuid",
+        "toml11"
     ]
 }

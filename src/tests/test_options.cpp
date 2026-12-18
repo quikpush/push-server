@@ -1,0 +1,129 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <pushserver/options.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+namespace QuikPush::Tests
+{
+
+namespace
+{
+
+constexpr const char* MINIMAL_CONFIG = R"([server]
+api_key = "0123456789abcdef0123456789abcdef"
+
+[auth]
+url = "https://auth.example.com/session"
+
+[push]
+project_id = "my-project"
+client_email = "push@my-project.iam.gserviceaccount.com"
+fcm_private_key = "/etc/quikpush/fcm-key.pem"
+
+[database]
+username = "quikpush"
+name = "quikpush"
+)";
+
+/**
+ * @brief MINIMAL_CONFIG with one piece of text replaced.
+ */
+std::string ConfigWith(std::string_view text, std::string_view replacement)
+{
+    std::string config = MINIMAL_CONFIG;
+    const size_t position = config.find(text);
+    REQUIRE(position != std::string::npos);
+    return config.replace(position, text.size(), replacement);
+}
+
+/**
+ * @brief The error message for an invalid configuration.
+ */
+std::string ErrorFor(const std::string& config)
+{
+    const std::expected<Options, Error> options = ParseOptions(config);
+    REQUIRE_FALSE(options.has_value());
+    return options.error().Message;
+}
+
+} // namespace
+
+TEST_CASE("ParseOptions fills in defaults", "[options]")
+{
+    const std::expected<Options, Error> options = ParseOptions(MINIMAL_CONFIG);
+    REQUIRE(options.has_value());
+
+    CHECK(options->Server.BindAddress == "127.0.0.1");
+    CHECK(options->Server.Port == 8080);
+    CHECK(options->Server.Threads == 0);
+    CHECK(options->Server.MaxPendingSends == 1000);
+    CHECK(options->Auth.Url == "https://auth.example.com/session");
+    CHECK(options->Push.ProjectId == "my-project");
+    CHECK(options->Push.FcmPrivateKeyPath == "/etc/quikpush/fcm-key.pem");
+    CHECK(options->Push.DeviceExpiryDays == 30);
+    CHECK(options->Database.Host == "localhost");
+    CHECK(options->Database.Port == 5432);
+    CHECK(options->Database.Password.empty());
+    CHECK(options->Database.Connections == 4);
+    CHECK(options->Log.Level == LogLevel::Info);
+}
+
+TEST_CASE("ParseOptions reads every optional value", "[options]")
+{
+    std::string config = ConfigWith("[server]\n", "[server]\nbind_address = \"0.0.0.0\"\nport = 9000\nthreads = 3\nmax_pending_sends = 5\n");
+    config += "host = \"db\"\nport = 5433\npassword = \"pw\"\nconnections = 7\n[logging]\nlevel = \"debug\"\n";
+    config.replace(config.find("[push]\n"), 7, "[push]\ndevice_expiry_days = 90\n");
+
+    const std::expected<Options, Error> options = ParseOptions(config);
+    REQUIRE(options.has_value());
+    CHECK(options->Server.BindAddress == "0.0.0.0");
+    CHECK(options->Server.Port == 9000);
+    CHECK(options->Server.Threads == 3);
+    CHECK(options->Server.MaxPendingSends == 5);
+    CHECK(options->Push.DeviceExpiryDays == 90);
+    CHECK(options->Database.Host == "db");
+    CHECK(options->Database.Port == 5433);
+    CHECK(options->Database.Password == "pw");
+    CHECK(options->Database.Connections == 7);
+    CHECK(options->Log.Level == LogLevel::Debug);
+}
+
+TEST_CASE("ParseOptions names the invalid option", "[options]")
+{
+    CHECK(ErrorFor("").find("server.api_key") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("0123456789abcdef0123456789abcdef", "short")).find("server.api_key") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("[server]\n", "[server]\nport = 70000\n")).find("server.port") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("[server]\n", "[server]\nport = \"80\"\n")).find("server.port") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("https://auth", "auth")).find("auth.url") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("\"my-project\"", "\"a/../b\"")).find("push.project_id") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("[push]\n", "[push]\ndevice_expiry_days = 0\n")).find("push.device_expiry_days") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("\"quikpush\"", "7")).find("database.username") != std::string::npos);
+    CHECK(ErrorFor(std::string(MINIMAL_CONFIG) + "[logging]\nlevel = \"loud\"\n").find("logging.level") != std::string::npos);
+}
+
+TEST_CASE("ParseOptions never quotes a configured value", "[options]")
+{
+    CHECK(ErrorFor("[database]\npassword = \"SECRET\nx").find("SECRET") == std::string::npos);
+    CHECK(ErrorFor(ConfigWith("0123456789abcdef0123456789abcdef", "SECRET")).find("SECRET") == std::string::npos);
+}
+
+TEST_CASE("LoadOptions reports a missing file", "[options]")
+{
+    CHECK_FALSE(LoadOptions("no-such-file.toml").has_value());
+}
+
+TEST_CASE("The sample configuration is valid", "[options]")
+{
+    const std::expected<Options, Error> options = LoadOptions(std::filesystem::path(__FILE__).parent_path() / "../../config/server.toml");
+    INFO((options.has_value() ? std::string() : options.error().Message));
+    CHECK(options.has_value());
+}
+
+} // namespace QuikPush::Tests

@@ -1,0 +1,53 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <pushserver/utils/base64.hpp>
+
+#include <cstddef>
+
+namespace QuikPush
+{
+
+namespace
+{
+
+constexpr std::string_view ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+constexpr uint32_t BITS_PER_CHARACTER = 6;
+constexpr uint32_t CHARACTER_MASK = 0x3F;
+
+} // namespace
+
+std::string EncodeBase64Url(std::span<const uint8_t> data)
+{
+    std::string encoded;
+    encoded.reserve((data.size() * 4 + 2) / 3);
+
+    uint32_t buffer = 0;
+    uint32_t bufferedBits = 0;
+    for (const uint8_t byte : data)
+    {
+        buffer = (buffer << 8) | byte;
+        bufferedBits += 8;
+        while (bufferedBits >= BITS_PER_CHARACTER)
+        {
+            bufferedBits -= BITS_PER_CHARACTER;
+            encoded.push_back(ALPHABET[(buffer >> bufferedBits) & CHARACTER_MASK]);
+        }
+    }
+
+    if (bufferedBits > 0)
+    {
+        encoded.push_back(ALPHABET[(buffer << (BITS_PER_CHARACTER - bufferedBits)) & CHARACTER_MASK]);
+    }
+
+    return encoded;
+}
+
+std::string EncodeBase64Url(std::string_view data)
+{
+    const uint8_t* const bytes = reinterpret_cast<const uint8_t*>(data.data()); // the same bytes, read as unsigned
+    return EncodeBase64Url(std::span<const uint8_t>(bytes, data.size()));
+}
+
+} // namespace QuikPush

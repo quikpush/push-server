@@ -9,3 +9,4 @@ Each ADR has these sections: Status, Context, Decision, Consequences.
 | ADR | Title | Status |
 |-----|-------|--------|
 | [0001](0001-docker-image.md) | Docker image | Proposed |
+| [0002](0002-push-server.md) | Push server | Proposed |

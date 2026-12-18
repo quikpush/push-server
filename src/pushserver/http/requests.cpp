@@ -1,0 +1,210 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <pushserver/http/requests.hpp>
+
+#include <pushserver/utils/json.hpp>
+#include <pushserver/utils/secret.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+
+namespace QuikPush
+{
+
+namespace
+{
+
+// Postgres refuses index entries over about 2700 bytes, and the token shares one with the user id
+constexpr size_t MAX_DEVICE_TOKEN_LENGTH = 2048;
+constexpr size_t MAX_SESSION_TOKEN_LENGTH = 8192;
+constexpr size_t MAX_DATA_BYTES = 4096; // FCM's limit for a data message
+
+std::expected<std::string, Error> ReadDeviceToken(const nlohmann::json& body, const char* const key)
+{
+    const auto it = body.find(key);
+    if (it == body.end() || !it->is_string() || !IsWellFormedToken(it->get_ref<const std::string&>(), MAX_DEVICE_TOKEN_LENGTH))
+    {
+        return std::unexpected(Error{ std::string(key) + " must be a string of 1 to 2048 visible ASCII characters" });
+    }
+
+    return it->get<std::string>();
+}
+
+std::expected<std::optional<std::string>, Error> ReadSessionToken(const nlohmann::json& body)
+{
+    const auto it = body.find("session_token");
+    if (it == body.end())
+    {
+        return std::nullopt;
+    }
+
+    if (!it->is_string() || !IsWellFormedToken(it->get_ref<const std::string&>(), MAX_SESSION_TOKEN_LENGTH))
+    {
+        return std::unexpected(Error{ "session_token must be a string of 1 to 8192 visible ASCII characters" });
+    }
+
+    return it->get<std::string>();
+}
+
+std::expected<UnsubscribeRequest, Error> ReadDeviceRequest(const nlohmann::json& body)
+{
+    const std::expected<std::string, Error> deviceToken = ReadDeviceToken(body, "device_token");
+    if (!deviceToken.has_value())
+    {
+        return std::unexpected(deviceToken.error());
+    }
+
+    const std::expected<std::optional<std::string>, Error> sessionToken = ReadSessionToken(body);
+    if (!sessionToken.has_value())
+    {
+        return std::unexpected(sessionToken.error());
+    }
+
+    return UnsubscribeRequest{ .DeviceToken = *deviceToken, .SessionToken = *sessionToken };
+}
+
+bool IsReservedDataKey(std::string_view key)
+{
+    return key == "from" || key == "message_type" || key.starts_with("google.") || key.starts_with("gcm.");
+}
+
+std::expected<PushData, Error> ReadData(const nlohmann::json& body)
+{
+    const auto it = body.find("data");
+    if (it == body.end() || !it->is_object() || it->empty())
+    {
+        return std::unexpected(Error{ "data must be an object with at least one key" });
+    }
+
+    PushData data;
+    size_t totalBytes = 0;
+    for (const auto& [key, value] : it->items())
+    {
+        if (key.empty() || IsReservedDataKey(key))
+        {
+            return std::unexpected(Error{ "data must not use an empty key or one that FCM reserves: from, message_type, google.* and gcm.*" });
+        }
+
+        if (!value.is_string())
+        {
+            return std::unexpected(Error{ "data values must be strings" });
+        }
+
+        const std::string& text = value.get_ref<const std::string&>();
+        totalBytes += key.size() + text.size();
+        data.emplace(key, text);
+    }
+
+    if (totalBytes > MAX_DATA_BYTES)
+    {
+        return std::unexpected(Error{ "data must not be larger than 4096 bytes" });
+    }
+
+    return data;
+}
+
+} // namespace
+
+std::expected<SubscribeRequest, Error> ParseSubscribeRequest(std::string_view body)
+{
+    const std::expected<nlohmann::json, Error> json = ParseJsonObject(body);
+    if (!json.has_value())
+    {
+        return std::unexpected(json.error());
+    }
+
+    const std::expected<UnsubscribeRequest, Error> device = ReadDeviceRequest(*json);
+    if (!device.has_value())
+    {
+        return std::unexpected(device.error());
+    }
+
+    const auto platformIt = json->find("platform");
+    if (platformIt == json->end() || (*platformIt != "android" && *platformIt != "ios"))
+    {
+        return std::unexpected(Error{ "platform must be \"android\" or \"ios\"" });
+    }
+
+    return SubscribeRequest{ .DeviceToken = device->DeviceToken, .Platform = platformIt->get<std::string>(), .SessionToken = device->SessionToken };
+}
+
+std::expected<UnsubscribeRequest, Error> ParseUnsubscribeRequest(std::string_view body)
+{
+    const std::expected<nlohmann::json, Error> json = ParseJsonObject(body);
+    if (!json.has_value())
+    {
+        return std::unexpected(json.error());
+    }
+
+    return ReadDeviceRequest(*json);
+}
+
+std::expected<SendRequest, Error> ParseSendRequest(std::string_view body)
+{
+    const std::expected<nlohmann::json, Error> json = ParseJsonObject(body);
+    if (!json.has_value())
+    {
+        return std::unexpected(json.error());
+    }
+
+    const std::expected<PushData, Error> data = ReadData(*json);
+    if (!data.has_value())
+    {
+        return std::unexpected(data.error());
+    }
+
+    SendRequest request{ .Data = *data, .ExcludeDeviceToken = std::string(), .Wait = false };
+    if (json->contains("exclude_device_token"))
+    {
+        const std::expected<std::string, Error> excluded = ReadDeviceToken(*json, "exclude_device_token");
+        if (!excluded.has_value())
+        {
+            return std::unexpected(excluded.error());
+        }
+        request.ExcludeDeviceToken = *excluded;
+    }
+
+    const auto waitIt = json->find("wait");
+    if (waitIt != json->end())
+    {
+        if (!waitIt->is_boolean())
+        {
+            return std::unexpected(Error{ "wait must be true or false" });
+        }
+        request.Wait = waitIt->get<bool>();
+    }
+
+    return request;
+}
+
+std::optional<std::string> ReadBearerToken(std::string_view authorization)
+{
+    constexpr std::string_view scheme = "bearer ";
+    if (authorization.size() <= scheme.size())
+    {
+        return std::nullopt;
+    }
+
+    // The scheme's case does not matter (RFC 9110 section 11.1)
+    const auto equalsIgnoringCase = [](char left, char right) { return std::tolower(static_cast<unsigned char>(left)) == right; };
+    if (!std::ranges::equal(authorization.substr(0, scheme.size()), scheme, equalsIgnoringCase))
+    {
+        return std::nullopt;
+    }
+
+    const size_t tokenStart = authorization.find_first_not_of(' ', scheme.size());
+    if (tokenStart == std::string_view::npos)
+    {
+        return std::nullopt;
+    }
+
+    const std::string_view token = authorization.substr(tokenStart);
+    return std::string(token.substr(0, token.find_last_not_of(' ') + 1));
+}
+
+} // namespace QuikPush

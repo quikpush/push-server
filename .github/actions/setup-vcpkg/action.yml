@@ -16,6 +16,12 @@ inputs:
 runs:
   using: composite
   steps:
+    # vcpkg downloads these itself on Windows; libpq needs them
+    - name: Install build tools (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get install -y bison flex
+
     - name: Check out and bootstrap vcpkg
       shell: pwsh
       run: |
