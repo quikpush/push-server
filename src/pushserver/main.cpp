@@ -119,8 +119,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
         const bool healthy = kratos.IsHealthy();
         if (healthy)
         {
-            logger.SetLevel(Logger::Trace);
-            logger.Info("OK - Kratos is healthy");
+            std::cout << "OK - Kratos is healthy" << std::endl; // NOLINT(performance-avoid-endl)
             return EXIT_SUCCESS;
         }
         else
