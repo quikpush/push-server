@@ -102,7 +102,7 @@ bool ReadTomlValue(const toml::table& table, const std::string& variable, T& val
         {
             if (ReadTomlInteger<T>(table, variable, section, holder))
             {
-                value = static_cast<int>(table[variable].as_integer());
+                value = static_cast<int>(table.at(variable).as_integer());
                 return true;
             }
             return false;
@@ -139,32 +139,32 @@ bool ReadTomlValue(const toml::table& table, const std::string& variable, T& val
         }
         else if constexpr (std::is_same_v<T, int64_t>)
         {
-            value = table[variable].as_integer();
+            value = table.at(variable).as_integer();
             return true;
         }
         else if constexpr (std::is_same_v<T, bool>)
         {
-            value = table[variable].as_boolean();
+            value = table.at(variable).as_boolean();
             return true;
         }
         else if constexpr (std::is_same_v<T, std::chrono::seconds>)
         {
-            value = T(table[variable].as_integer());
+            value = T(table.at(variable).as_integer());
             return true;
         }
         else if constexpr (std::is_same_v<T, std::vector<std::string>>)
         {
-            std::vector<toml::value>& tomlArray = table[variable].as_array();
+            const std::vector<toml::value>& tomlArray = table.at(variable).as_array();
             value.reserve(tomlArray.size());
-            for (toml::value& tomlValue : tomlArray)
+            for (const toml::value& tomlValue : tomlArray)
             {
-                value.emplace_back(std::move(tomlValue.as_string()));
+                value.emplace_back(tomlValue.as_string());
             }
             return true;
         }
         else if constexpr (std::is_same_v<T, std::chrono::days>)
         {
-            value = std::chrono::days(table[variable].as_integer());
+            value = std::chrono::days(table.at(variable).as_integer());
             return true;
         }
         else
@@ -183,16 +183,16 @@ bool IsProjectIdCharacter(char character)
 
 void ReadServerOptions(const toml::value& data, Options::ServerConfig& options, FailureHolder& holder)
 {
-    constexpr const char* Category = "server";
-    if (data.contains(Category) && data.at(Category).is<toml::table>())
+    constexpr const char* category = "server";
+    if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& server = toml::find<toml::table>(data, Category);
+        const toml::table& server = toml::find<toml::table>(data, category);
 
-        ReadTomlValue(server, "bind_address", options.BindAddress, Category, holder);
-        ReadTomlValue(server, "port", options.Port, Category, holder);
-        ReadTomlValue(server, "threads", options.Threads, Category, holder);
-        ReadTomlValue(server, "max_pending_sends", options.MaxPendingSends, Category, holder);
-        ReadTomlValue(server, "api_key", options.ApiKey, Category, holder);
+        ReadTomlValue(server, "bind_address", options.BindAddress, category, holder);
+        ReadTomlValue(server, "port", options.Port, category, holder);
+        ReadTomlValue(server, "threads", options.Threads, category, holder);
+        ReadTomlValue(server, "max_pending_sends", options.MaxPendingSends, category, holder);
+        ReadTomlValue(server, "api_key", options.ApiKey, category, holder);
     }
 
     if (options.ApiKey.size() < MIN_API_KEY_LENGTH)
@@ -203,14 +203,14 @@ void ReadServerOptions(const toml::value& data, Options::ServerConfig& options, 
 
 void ReadKratosOptions(const toml::value& data, Options::KratosConfig& options, FailureHolder& holder)
 {
-    constexpr const char* Category = "kratos";
-    if (data.contains(Category) && data.at(Category).is<toml::table>())
+    constexpr const char* category = "kratos";
+    if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& kratos = toml::find<toml::table>(data, Category);
+        const toml::table& kratos = toml::find<toml::table>(data, category);
 
-        ReadTomlValue(kratos, "admin_url", options.AdminUrl, Category, holder);
-        ReadTomlValue(kratos, "public_url", options.PublicUrl, Category, holder);
-        ReadTomlValue(kratos, "config", options.ConfigFile, Category, holder);
+        ReadTomlValue(kratos, "admin_url", options.AdminUrl, category, holder);
+        ReadTomlValue(kratos, "public_url", options.PublicUrl, category, holder);
+        ReadTomlValue(kratos, "config", options.ConfigFile, category, holder);
     }
 
     if (options.PublicUrl.empty())
@@ -223,19 +223,24 @@ void ReadKratosOptions(const toml::value& data, Options::KratosConfig& options, 
     {
         holder.Fail("kratos.public_url " + url.error().Message);
     }
+
+    if (!options.Yaml.LoadFromFile(options.ConfigFile))
+    {
+        holder.Fail("Failed to load Kratos configuration: " + options.ConfigFile);
+    }
 }
 
 void ReadPushOptions(const toml::value& data, Options::PushConfig& options, FailureHolder& holder)
 {
-    constexpr const char* Category = "push";
-    if (data.contains(Category) && data.at(Category).is<toml::table>())
+    constexpr const char* category = "push";
+    if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& push = toml::find<toml::table>(data, Category);
+        const toml::table& push = toml::find<toml::table>(data, category);
 
-        ReadTomlValue(push, "project_id", options.ProjectId, Category, holder);
-        ReadTomlValue(push, "client_email", options.ClientEmail, Category, holder);
-        ReadTomlValue(push, "fcm_private_key", options.FcmPrivateKeyPath, Category, holder);
-        ReadTomlValue(push, "device_expiry_days", options.DeviceExpiryDays, Category, holder);
+        ReadTomlValue(push, "project_id", options.ProjectId, category, holder);
+        ReadTomlValue(push, "client_email", options.ClientEmail, category, holder);
+        ReadTomlValue(push, "fcm_private_key", options.FcmPrivateKeyPath, category, holder);
+        ReadTomlValue(push, "device_expiry_days", options.DeviceExpiryDays, category, holder);
     }
 
     // The project id becomes part of a URL path
@@ -246,35 +251,35 @@ void ReadPushOptions(const toml::value& data, Options::PushConfig& options, Fail
 
     if (options.DeviceExpiryDays < 1 || options.DeviceExpiryDays > MAX_DEVICE_EXPIRY_DAYS)
     {
-        holder.Fail(fmt::format("{}.device_expiry_days must be an integer from {} to {}", Category, 1, std::to_string(MAX_DEVICE_EXPIRY_DAYS)));
+        holder.Fail(fmt::format("{}.device_expiry_days must be an integer from {} to {}", category, 1, std::to_string(MAX_DEVICE_EXPIRY_DAYS)));
     }
 }
 
 void ReadDatabaseOptions(const toml::value& data, Options::DatabaseConfig& options, [[maybe_unused]] FailureHolder& holder)
 {
-    constexpr const char* Category = "database";
-    if (data.contains(Category) && data.at(Category).is<toml::table>())
+    constexpr const char* category = "database";
+    if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& server = toml::find<toml::table>(data, Category);
+        const toml::table& server = toml::find<toml::table>(data, category);
 
-        ReadTomlValue(server, "host", options.Host, Category, holder);
-        ReadTomlValue(server, "port", options.Port, Category, holder);
-        ReadTomlValue(server, "username", options.Username, Category, holder);
-        ReadTomlValue(server, "password", options.Password, Category, holder);
-        ReadTomlValue(server, "name", options.Name, Category, holder);
-        ReadTomlValue(server, "connections", options.Connections, Category, holder);
+        ReadTomlValue(server, "host", options.Host, category, holder);
+        ReadTomlValue(server, "port", options.Port, category, holder);
+        ReadTomlValue(server, "username", options.Username, category, holder);
+        ReadTomlValue(server, "password", options.Password, category, holder);
+        ReadTomlValue(server, "name", options.Name, category, holder);
+        ReadTomlValue(server, "connections", options.Connections, category, holder);
     }
 }
 
 void ReadLogOptions(const toml::value& data, Options::LogConfig& options, FailureHolder& holder)
 {
-    constexpr const char* Category = "logging";
-    if (data.contains(Category) && data.at(Category).is<toml::table>())
+    constexpr const char* category = "logging";
+    if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& logging = toml::find<toml::table>(data, Category);
+        const toml::table& logging = toml::find<toml::table>(data, category);
 
         std::string levelName = "info";
-        ReadTomlValue(logging, "level", levelName, Category, holder);
+        ReadTomlValue(logging, "level", levelName, category, holder);
 
         const std::optional<LogLevel> level = ParseLogLevel(levelName);
         if (!level.has_value())

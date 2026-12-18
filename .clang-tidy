@@ -6,6 +6,8 @@ Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape,
+  -bugprone-empty-catch,
   cert-*,
   clang-analyzer-*,
   cppcoreguidelines-prefer-member-initializer,

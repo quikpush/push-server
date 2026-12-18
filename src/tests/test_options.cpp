@@ -7,6 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -21,6 +23,7 @@ api_key = "0123456789abcdef0123456789abcdef"
 
 [kratos]
 public_url = "https://auth.example.com/session"
+config = "config/kratos/kratos.yml"
 
 [push]
 project_id = "my-project"
@@ -65,6 +68,7 @@ TEST_CASE("ParseOptions fills in defaults", "[options]")
     CHECK(options->Server.Threads == 0);
     CHECK(options->Server.MaxPendingSends == 1000);
     CHECK(options->Kratos.PublicUrl == "https://auth.example.com/session");
+    CHECK(options->Kratos.ConfigFile == "config/kratos/kratos.yml");
     CHECK(options->Push.ProjectId == "my-project");
     CHECK(options->Push.FcmPrivateKeyPath == "/etc/quikpush/fcm-key.pem");
     CHECK(options->Push.DeviceExpiryDays == 30);
@@ -121,7 +125,17 @@ TEST_CASE("LoadOptions reports a missing file", "[options]")
 
 TEST_CASE("The sample configuration is valid", "[options]")
 {
-    const std::expected<Options, Error> options = LoadOptions(std::filesystem::path(__FILE__).parent_path() / "../../config/server.toml");
+    std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../../config/server.toml");
+    REQUIRE(file.is_open());
+    std::string config{ std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+
+    // The sample leaves kratos.config at its default, which only exists on a deployed server
+    const std::string_view section = "[kratos]";
+    const size_t position = config.find(section);
+    REQUIRE(position != std::string::npos);
+    config.insert(position + section.size(), "\nconfig = \"config/kratos/kratos.yml\"");
+
+    const std::expected<Options, Error> options = ParseOptions(config);
     INFO((options.has_value() ? std::string() : options.error().Message));
     CHECK(options.has_value());
 }

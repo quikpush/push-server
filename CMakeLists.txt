@@ -17,6 +17,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 
+find_package(asio CONFIG REQUIRED)
 find_package(Catch2 CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
 find_package(Drogon CONFIG REQUIRED)
@@ -25,6 +26,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(stduuid CONFIG REQUIRED)
 find_package(toml11 CONFIG REQUIRED)
+find_package(yaml-cpp CONFIG REQUIRED)
 
 set(PUSHSERVER_FILES
     src/pushserver/auth/httpsessionvalidator.cpp
@@ -39,6 +41,11 @@ set(PUSHSERVER_FILES
     src/pushserver/http/httpapi.hpp
     src/pushserver/http/requests.cpp
     src/pushserver/http/requests.hpp
+    src/pushserver/kratos/kratosclient.cpp
+    src/pushserver/kratos/kratosclient.hpp
+    src/pushserver/kratos/kratosyamlconfig.cpp
+    src/pushserver/kratos/kratosyamlconfig.hpp
+    src/pushserver/kratos/types.hpp
     src/pushserver/net/httpclientpool.cpp
     src/pushserver/net/httpclientpool.hpp
     src/pushserver/net/url.cpp
@@ -82,6 +89,8 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_devicetokenhash.cpp
     src/tests/test_httpapi.cpp
     src/tests/test_httpserver.cpp
+    src/tests/test_kratosclient.cpp
+    src/tests/test_kratosyamlconfig.cpp
     src/tests/test_options.cpp
     src/tests/test_pushdevicerepository.cpp
     src/tests/test_pushserver.cpp
@@ -96,12 +105,15 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/src FILES ${PUSHSERVER_FILES} ${PU
 add_library(pushserver-core STATIC ${PUSHSERVER_FILES})
 target_include_directories(pushserver-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(pushserver-core PUBLIC
+    asio::asio
     Drogon::Drogon
     fmt::fmt
     nlohmann_json::nlohmann_json
     OpenSSL::Crypto
+    OpenSSL::SSL
     stduuid
     toml11::toml11
+    yaml-cpp::yaml-cpp
 )
 
 add_executable(pushserver
@@ -123,7 +135,7 @@ foreach(target IN ITEMS pushserver-core pushserver pushserver-tests)
 endforeach()
 
 enable_testing()
-add_test(NAME pushserver-tests COMMAND pushserver-tests)
+add_test(NAME pushserver-tests COMMAND pushserver-tests WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # The Visual Studio generator writes no compile_commands.json, so lint.cmake reads the include
 # directories and definitions from this file instead

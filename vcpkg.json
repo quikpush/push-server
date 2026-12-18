@@ -5,6 +5,7 @@
     "license": "AGPL-3.0-only",
     "builtin-baseline": "2e873fa0a7685804126a8de40866dc8643f5a4aa",
     "dependencies": [
+        "asio",
         "catch2",
         "cli11",
         {
@@ -17,6 +18,7 @@
         "nlohmann-json",
         "openssl",
         "stduuid",
-        "toml11"
+        "toml11",
+        "yaml-cpp"
     ]
 }
