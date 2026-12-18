@@ -16,10 +16,10 @@ api_key = "replace-this-with-a-long-random-key"
 # Sends in progress beyond this number are refused with 503.
 max_pending_sends = 1000
 
-[auth]
+[kratos]
 # Checks app session tokens. The server sends an empty POST with "Authorization: Bearer <session token>" and expects
 # 200 with {"identity_id": "<user uuid>"} for a valid session, or 401 or 403 for an invalid one.
-url = "https://auth.example.com/session"
+public_url = "https://auth.example.com/session"
 
 [push]
 # From the Firebase service account: project_id, client_email, and private_key saved as a PEM file.

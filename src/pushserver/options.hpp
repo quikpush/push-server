@@ -30,10 +30,16 @@ struct Options
         uint32_t MaxPendingSends = 1000;
     } Server;
 
-    struct AuthConfig
+    struct KratosConfig final
     {
-        std::string Url;
-    } Auth;
+        std::string AdminUrl{ "http://auth.example.com:4434" };
+        std::string PublicUrl{ "http://auth.example.com:4433"};
+        std::string ConfigFile{ "/etc/kratos/kratos.yml" };
+
+        /** @brief Session settings parsed from the Kratos config file named by ConfigFile. */
+        //KratosYamlConfig Yaml;
+        std::string Yaml;
+    } Kratos;
 
     struct PushConfig
     {

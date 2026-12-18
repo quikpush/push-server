@@ -19,8 +19,8 @@ namespace
 constexpr const char* MINIMAL_CONFIG = R"([server]
 api_key = "0123456789abcdef0123456789abcdef"
 
-[auth]
-url = "https://auth.example.com/session"
+[kratos]
+public_url = "https://auth.example.com/session"
 
 [push]
 project_id = "my-project"
@@ -64,7 +64,7 @@ TEST_CASE("ParseOptions fills in defaults", "[options]")
     CHECK(options->Server.Port == 8080);
     CHECK(options->Server.Threads == 0);
     CHECK(options->Server.MaxPendingSends == 1000);
-    CHECK(options->Auth.Url == "https://auth.example.com/session");
+    CHECK(options->Kratos.PublicUrl == "https://auth.example.com/session");
     CHECK(options->Push.ProjectId == "my-project");
     CHECK(options->Push.FcmPrivateKeyPath == "/etc/quikpush/fcm-key.pem");
     CHECK(options->Push.DeviceExpiryDays == 30);
@@ -101,7 +101,7 @@ TEST_CASE("ParseOptions names the invalid option", "[options]")
     CHECK(ErrorFor(ConfigWith("0123456789abcdef0123456789abcdef", "short")).find("server.api_key") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("[server]\n", "[server]\nport = 70000\n")).find("server.port") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("[server]\n", "[server]\nport = \"80\"\n")).find("server.port") != std::string::npos);
-    CHECK(ErrorFor(ConfigWith("https://auth", "auth")).find("auth.url") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("https://auth", "auth")).find("kratos.public_url") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("\"my-project\"", "\"a/../b\"")).find("push.project_id") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("[push]\n", "[push]\ndevice_expiry_days = 0\n")).find("push.device_expiry_days") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("\"quikpush\"", "7")).find("database.username") != std::string::npos);

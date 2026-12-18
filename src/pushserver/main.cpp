@@ -98,10 +98,10 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger)
     }
     logger.SetLevel(options->Log.Level);
 
-    const std::expected<QuikPush::Url, QuikPush::Error> authUrl = QuikPush::ParseUrl(options->Auth.Url);
+    const std::expected<QuikPush::Url, QuikPush::Error> authUrl = QuikPush::ParseUrl(options->Kratos.PublicUrl);
     if (!authUrl.has_value())
     {
-        logger.Fatal("Invalid configuration: auth.url {}", authUrl.error().Message);
+        logger.Fatal("Invalid configuration: kratos.public_url {}", authUrl.error().Message);
         return EXIT_FAILURE;
     }
 
