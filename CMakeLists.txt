@@ -97,6 +97,7 @@ add_library(pushserver-core STATIC ${PUSHSERVER_FILES})
 target_include_directories(pushserver-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(pushserver-core PUBLIC
     Drogon::Drogon
+    fmt::fmt
     nlohmann_json::nlohmann_json
     OpenSSL::Crypto
     stduuid
