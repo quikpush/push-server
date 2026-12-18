@@ -47,7 +47,8 @@ protected:
         , m_Sessions(std::make_shared<FakeSessionValidator>())
         , m_Store(std::make_shared<FakePushDeviceStore>())
         , m_Logger(LogLevel::Fatal)
-        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Logger)
+        , m_Options{}
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Logger, m_Options)
     {
         m_Sessions->AddSession(ALICE_TOKEN, m_AliceId);
     }
@@ -93,6 +94,7 @@ protected:
     std::shared_ptr<FakeSessionValidator> m_Sessions;
     std::shared_ptr<FakePushDeviceStore> m_Store;
     Logger m_Logger;
+    Options m_Options;
     HttpApi m_Api;
 
 private:

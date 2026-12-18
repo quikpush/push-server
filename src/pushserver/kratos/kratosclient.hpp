@@ -27,7 +27,7 @@ public:
     KratosClient(KratosClient&&) noexcept;
     KratosClient& operator=(KratosClient&&) noexcept;
 
-    KratosResult<KratosIdentity> CreateIdentity(const std::string& username, const std::string& password, const std::string& recoveryEmail, int32_t mode);
+    KratosResult<KratosIdentity> CreateIdentity(const std::string& username, const std::string& password, const std::string& recoveryEmail);
     KratosResult<KratosIdentity> GetIdentity(const std::string& identityId);
     KratosResult<KratosIdentity> GetIdentityByUsername(const std::string& username);
     KratosResult<KratosIdentity> UpdateIdentityTraits(const std::string& identityId, const KratosTraits& traits);

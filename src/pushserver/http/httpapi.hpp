@@ -5,6 +5,7 @@
 #pragma once
 
 #include <pushserver/http/requests.hpp>
+#include <pushserver/kratos/kratosclient.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/operationlimiter.hpp>
 
@@ -37,7 +38,7 @@ public:
      *                        refused. The same limit applies separately to device requests.
      * @param logger Must outlive the API.
      */
-    HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, Logger& logger);
+    HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, Logger& logger, const Options& options);
 
     /**
      * @brief Adds the routes, JSON error pages and body size limit to the framework, before it runs.
@@ -69,6 +70,21 @@ public:
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Send(drogon::HttpRequestPtr request, std::string userIdText);
 
+    /**
+     * @brief POST /v1/auth/login
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Login(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief POST /v1/auth/logout
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Logout(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief POST /v1/auth/register
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Register(drogon::HttpRequestPtr request);
+
 private:
     /**
      * @brief Sends and logs the outcome; the slot counts the send as pending until it is done.
@@ -80,6 +96,8 @@ private:
     OperationLimiter m_Sends;
     OperationLimiter m_DeviceRequests;
     Logger& m_Logger;
+
+    KratosClient m_Kratos;
 };
 
 } // namespace QuikPush

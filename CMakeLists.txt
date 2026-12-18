@@ -116,6 +116,11 @@ target_link_libraries(pushserver-core PUBLIC
     yaml-cpp::yaml-cpp
 )
 
+if(WIN32)
+    target_link_libraries(pushserver-core PUBLIC ws2_32 wsock32)
+    target_compile_definitions(pushserver-core PUBLIC _WIN32_WINNT=0x0601 INCL_EXTRA_HTON_FUNCTIONS)
+endif()
+
 add_executable(pushserver
     src/pushserver/main.cpp
     vcpkg.json

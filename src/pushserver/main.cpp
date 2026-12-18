@@ -5,6 +5,7 @@
 #include <pushserver/auth/httpsessionvalidator.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
 #include <pushserver/http/httpapi.hpp>
+#include <pushserver/kratos/kratosclient.hpp>
 #include <pushserver/net/url.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/httpfcmtransport.hpp>
@@ -88,8 +89,13 @@ bool RunUntilStopped(const QuikPush::Options::ServerConfig& options, QuikPush::H
     return isDrained;
 }
 
-int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger)
+int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger, bool verbose, bool checkHealth)
 {
+    if (!checkHealth || verbose)
+    {
+        std::cout << "quikpushd - Quik Push Server" << std::endl;
+    }
+
     const std::expected<QuikPush::Options, QuikPush::Error> options = QuikPush::LoadOptions(configPath);
     if (!options.has_value())
     {
@@ -102,6 +108,38 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger)
     if (!authUrl.has_value())
     {
         logger.Fatal("Invalid configuration: kratos.public_url {}", authUrl.error().Message);
+        return EXIT_FAILURE;
+    }
+
+    QuikPush::KratosClient kratos(options->Kratos.AdminUrl, options->Kratos.PublicUrl);
+
+    if (checkHealth)
+    {
+        const bool healthy = kratos.IsHealthy();
+        if (healthy)
+        {
+            std::cout << "OK - Kratos is healthy" << std::endl;
+            return EXIT_SUCCESS;
+        }
+        else
+        {
+            std::cerr << "FAIL - Kratos health check failed" << std::endl;
+            return EXIT_FAILURE;
+        }
+    }
+
+    // Wait for Kratos to be available
+    std::cout << "Waiting for Kratos" << std::endl;
+    int attempts = 0;
+    while (!kratos.IsHealthy() && attempts < 30)
+    {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        ++attempts;
+    }
+
+    if (!kratos.IsHealthy())
+    {
+        std::cerr << "Kratos not available after " << attempts << " attempts" << std::endl;
         return EXIT_FAILURE;
     }
 
@@ -128,7 +166,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger)
         logger.Error("FCM login failed, pushes fail until a send logs in: {}", login.error().Message);
     }
 
-    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, logger);
+    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, logger, options.value());
     if (!RunUntilStopped(options->Server, api, logger))
     {
         // The unfinished work still uses the objects in this function, so they must not be destroyed
@@ -149,13 +187,20 @@ int main(int argc, char* argv[]) noexcept // NOLINT(bugprone-exception-escape)
     try
     {
         CLI::App app{ "QuikPush push server" };
+
+        bool checkHealth = false;
+        bool verbose = false;
         std::string configPath = DEFAULT_CONFIG_PATH; // NOLINT(bugprone-unused-local-non-trivial-variable)
+
         app.add_option("-c,--config", configPath, "Path to the configuration file")->capture_default_str();
+        app.add_flag("--check-health", checkHealth, "Check Kratos health and exit");
+        app.add_flag("-v,--verbose", verbose, "Enable verbose logging");
+
         CLI11_PARSE(app, argc, argv);
 
         trantor::Logger::setLogLevel(trantor::Logger::kWarn); // at trace level Drogon logs whole requests, tokens included
 
-        return RunServer(configPath, logger);
+        return RunServer(configPath, logger, verbose, checkHealth);
     }
     catch (const std::exception& e)
     {

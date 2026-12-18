@@ -50,8 +50,7 @@ TEST_CASE("KratosClient create and delete identity", "[kratos][.integration]")
     const QuikPush::KratosResult<QuikPush::KratosIdentity> createResult = client.CreateIdentity(
         "test_user_" + std::to_string(std::time(nullptr)),
         "test_password_123",
-        "test@example.com",
-        1);
+        "test@example.com");
 
     REQUIRE(createResult.Success());
     REQUIRE_FALSE(createResult->Id.empty());
@@ -106,7 +105,7 @@ TEST_CASE("KratosClient login flow", "[kratos][.integration]")
     const std::string password = "secure_password_123";
 
     // Create identity
-    const QuikPush::KratosResult<QuikPush::KratosIdentity> identity = client.CreateIdentity(username, password, "", 1);
+    const QuikPush::KratosResult<QuikPush::KratosIdentity> identity = client.CreateIdentity(username, password, "");
 
     REQUIRE(identity.Success());
 
@@ -133,7 +132,7 @@ TEST_CASE("KratosClient password verification", "[kratos][.integration]")
     const std::string password = "correct_password";
 
     // Create identity
-    const QuikPush::KratosResult<QuikPush::KratosIdentity> identity = client.CreateIdentity(username, password, "", 1);
+    const QuikPush::KratosResult<QuikPush::KratosIdentity> identity = client.CreateIdentity(username, password, "");
 
     REQUIRE(identity.Success());
 
@@ -158,7 +157,7 @@ TEST_CASE("KratosClient identity state management", "[kratos][.integration]")
     const std::string username = "state_test_" + std::to_string(std::time(nullptr));
 
     // Create identity
-    const QuikPush::KratosResult<QuikPush::KratosIdentity> identity = client.CreateIdentity(username, "password", "", 1);
+    const QuikPush::KratosResult<QuikPush::KratosIdentity> identity = client.CreateIdentity(username, "password", "");
 
     REQUIRE(identity.Success());
     REQUIRE(identity->State == "active");
@@ -197,16 +196,13 @@ TEST_CASE("KratosClient metadata update", "[kratos][.integration]")
     const std::string username = "meta_test_" + std::to_string(std::time(nullptr));
 
     // Create identity
-    const QuikPush::KratosResult<QuikPush::KratosIdentity> identity = client.CreateIdentity(username, "password", "", 1);
+    const QuikPush::KratosResult<QuikPush::KratosIdentity> identity = client.CreateIdentity(username, "password", "");
 
     REQUIRE(identity.Success());
 
     // Update metadata
     QuikPush::KratosMetadataPublic metadata;
-    metadata.EncryptedKek = "test_encrypted_kek_base64";
-    metadata.MasterKeySalt = "test_salt_base64";
-    metadata.Deks["mail"] = "encrypted_mail_dek";
-    metadata.Deks["contact"] = "encrypted_contact_dek";
+    metadata.PublicKey = "test_public_key_base64";
 
     const QuikPush::KratosResult<QuikPush::KratosIdentity> updated = client.UpdateIdentityMetadata(identity->Id, metadata);
 
@@ -215,7 +211,7 @@ TEST_CASE("KratosClient metadata update", "[kratos][.integration]")
     // Verify metadata was stored
     const QuikPush::KratosResult<QuikPush::KratosIdentity> fetched = client.GetIdentity(identity->Id);
     REQUIRE(fetched.Success());
-    REQUIRE(fetched->MetadataPublic.EncryptedKek == "test_encrypted_kek_base64");
+    REQUIRE(fetched->MetadataPublic.PublicKey == "test_public_key_base64");
 
     // Cleanup
     client.DeleteIdentity(identity->Id);
