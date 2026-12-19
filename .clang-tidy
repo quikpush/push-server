@@ -42,7 +42,7 @@ FormatStyle: file
 CheckOptions:
   # These symbols are defined in internal headers, so the check does not see that the public header
   # (<chrono>, <asio/connect.hpp> and so on) provides them.
-  misc-include-cleaner.IgnoreHeaders: '__msvc_chrono\.hpp;asio[/\\](impl[/\\])?(connect|read|read_until|write)\.hpp'
+  misc-include-cleaner.IgnoreHeaders: '__msvc_chrono\.hpp;bits/chrono\.h;asio[/\\](impl[/\\])?(connect|read|read_until|write)\.hpp'
 
   # 2.2: const on locals, and on the pointer itself (T* const).
   misc-const-correctness.AnalyzeValues: true
