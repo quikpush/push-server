@@ -4,6 +4,10 @@
 
 #include <pushserver/utils/operationlimiter.hpp>
 
+#include <atomic>
+#include <cstddef>
+#include <memory>
+#include <optional>
 #include <utility>
 
 namespace QuikPush

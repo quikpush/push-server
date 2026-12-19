@@ -5,9 +5,9 @@
 #include <pushserver/auth/sessionidentity.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <stduuid/uuid.h>
 
 #include <optional>
-#include <string>
 
 namespace QuikPush::Tests
 {

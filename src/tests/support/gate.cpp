@@ -4,7 +4,11 @@
 
 #include <tests/support/gate.hpp>
 
+#include <coroutine>
+#include <cstddef>
+#include <mutex>
 #include <utility>
+#include <vector>
 
 namespace QuikPush::Tests
 {

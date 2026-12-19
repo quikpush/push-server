@@ -10,10 +10,12 @@
 #include <pushserver/options.hpp>
 #include <pushserver/push/httpfcmtransport.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/utils/error.hpp>
 #include <pushserver/utils/logger.hpp>
 
 #include <CLI/CLI.hpp>
 #include <drogon/HttpAppFramework.h>
+#include <drogon/utils/coroutine.h>
 #include <trantor/net/EventLoopThreadPool.h>
 #include <trantor/utils/Logger.h>
 
@@ -24,7 +26,9 @@
 #include <exception>
 #include <expected>
 #include <filesystem>
+#include <iostream>
 #include <memory>
+#include <ostream>
 #include <string>
 #include <thread>
 

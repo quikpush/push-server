@@ -4,8 +4,16 @@
 
 #include <pushserver/net/httpclientpool.hpp>
 
+#include <drogon/HttpClient.h>
+#include <drogon/HttpRequest.h>
+#include <drogon/HttpResponse.h>
+#include <drogon/utils/coroutine.h>
 #include <trantor/net/EventLoopThreadPool.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <string>
 #include <utility>
 
 namespace QuikPush

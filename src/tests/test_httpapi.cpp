@@ -2,11 +2,20 @@
 // This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+#include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/http/httpapi.hpp>
+#include <pushserver/net/httpclientpool.hpp>
+#include <pushserver/options.hpp>
+#include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/logger.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <drogon/HttpRequest.h>
+#include <drogon/HttpResponse.h>
+#include <drogon/HttpTypes.h>
+#include <drogon/utils/coroutine.h>
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 #include <tests/support/fakefcmtransport.hpp>
 #include <tests/support/fakekratos.hpp>
 #include <tests/support/fakepushdevicestore.hpp>

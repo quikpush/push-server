@@ -2,11 +2,19 @@
 // This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+#include <pushserver/data/ipushdevicestore.hpp>
+#include <pushserver/net/httpclientpool.hpp>
+#include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/utils/error.hpp>
 #include <pushserver/utils/logger.hpp>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <drogon/utils/coroutine.h>
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
+#include <stduuid/uuid.h>
 #include <tests/support/fakefcmtransport.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/fakesessionvalidator.hpp>
@@ -19,13 +27,13 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <latch>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
-#include <utility>
 #include <vector>
 
 namespace QuikPush::Tests

@@ -4,6 +4,16 @@
 
 #include <tests/support/fakepushdevicestore.hpp>
 
+#include <pushserver/data/ipushdevicestore.hpp>
+
+#include <drogon/utils/coroutine.h>
+#include <stduuid/uuid.h>
+
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
 namespace QuikPush::Tests
 {
 
