@@ -293,4 +293,71 @@ TEST_CASE("HttpClientPool replaces a client whose request timed out", "[server]"
     CHECK(drogon::sync_wait(clients.Send(health, 5.0)).Status == 200);
 }
 
+TEST_CASE("GET /health answers 200 with status ok", "[server]")
+{
+    const HttpResult health = SendRequestTo("/health", drogon::Get, "", "");
+
+    CHECK(health.Status == 200);
+    CHECK(nlohmann::json::parse(health.Body, nullptr, false) == nlohmann::json::parse(R"({"status":"ok"})"));
+}
+
+TEST_CASE("The auth and account routes reach their handlers", "[server]")
+{
+    const HttpResult login = SendRequestTo("/v1/auth/login", drogon::Post, "", "");
+    CHECK(login.Status == 400);
+    CHECK(IsErrorJson(login.Body));
+
+    const HttpResult logout = SendRequestTo("/v1/auth/logout", drogon::Post, "", "");
+    CHECK(logout.Status == 401);
+    CHECK(IsErrorJson(logout.Body));
+
+    const HttpResult registration = SendRequestTo("/v1/auth/register", drogon::Post, "", "");
+    CHECK(registration.Status == 400);
+    CHECK(IsErrorJson(registration.Body));
+
+    const HttpResult validate = SendRequestTo("/v1/auth/validate", drogon::Post, "", "");
+    CHECK(validate.Status == 401);
+    CHECK(IsErrorJson(validate.Body));
+
+    const HttpResult deleteAccount = SendRequestTo("/v1/users/me", drogon::Delete, "", "");
+    CHECK(deleteAccount.Status == 401);
+    CHECK(IsErrorJson(deleteAccount.Body));
+}
+
+TEST_CASE("POST /v1/auth/validate answers 200 with the identity id of a valid session", "[server]")
+{
+    const HttpResult validated = SendRequestTo("/v1/auth/validate", drogon::Post, "", ALICE_TOKEN);
+
+    CHECK(validated.Status == 200);
+    const nlohmann::json json = nlohmann::json::parse(validated.Body, nullptr, false);
+    REQUIRE(json.is_object());
+    CHECK(json.value("identity_id", "") == ALICE);
+}
+
+TEST_CASE("The auth, account and health routes answer other methods with 405", "[server]")
+{
+    const std::vector<std::pair<std::string, drogon::HttpMethod>> wrongMethods{
+        { "/health", drogon::Post },
+        { "/v1/auth/login", drogon::Get },
+        { "/v1/auth/logout", drogon::Put },
+        { "/v1/auth/register", drogon::Get },
+        { "/v1/auth/validate", drogon::Get },
+        { "/v1/users/me", drogon::Post },
+        { "/v1/users/me", drogon::Get },
+    };
+
+    for (const auto& [path, method] : wrongMethods)
+    {
+        INFO(path);
+        const HttpResult result = SendRequestTo(path, method, "{}", "");
+        CHECK(result.Status == 405);
+        CHECK(IsErrorJson(result.Body));
+    }
+}
+
+TEST_CASE("A body of exactly 64 KB is not refused as too large", "[server]")
+{
+    CHECK(SendRequestTo("/v1/devices", drogon::Put, std::string(65536, 'a'), ALICE_TOKEN).Status == 400);
+}
+
 } // namespace QuikPush::Tests

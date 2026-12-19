@@ -90,6 +90,7 @@ set(PUSHSERVER_TEST_FILES
     src/tests/support/signingkey.hpp
     src/tests/test_devicetokenhash.cpp
     src/tests/test_httpapi.cpp
+    src/tests/test_httpapi_auth.cpp
     src/tests/test_httpserver.cpp
     src/tests/test_kratosclient.cpp
     src/tests/test_kratosyamlconfig.cpp

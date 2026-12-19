@@ -84,7 +84,7 @@ public:
     /**
      * @brief POST /v1/auth/register
      */
-    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Register(drogon::HttpRequestPtr request);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> RegisterUser(drogon::HttpRequestPtr request);
 
     /**
      * @brief POST /v1/auth/validate

@@ -1,0 +1,712 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <pushserver/http/httpapi.hpp>
+#include <pushserver/utils/logger.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <nlohmann/json.hpp>
+#include <tests/support/fakefcmtransport.hpp>
+#include <tests/support/fakekratos.hpp>
+#include <tests/support/fakepushdevicestore.hpp>
+#include <tests/support/fakesessionvalidator.hpp>
+#include <tests/support/signingkey.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace QuikPush::Tests
+{
+
+namespace
+{
+
+constexpr const char* API_KEY = "0123456789abcdef0123456789abcdef";
+constexpr const char* ALICE = "3d10043a-7658-4eac-aed6-f72fd0067f4b";
+constexpr const char* ALICE_TOKEN = "alice-session";
+constexpr const char* BOB = "7c2e9a4b-3d5f-4e6a-8b7c-9d0e1f2a3b02";
+constexpr const char* BOB_TOKEN = "bob-session";
+constexpr const char* CAROL = "5b1f0c7e-2a4d-4c8e-9f3a-6d7e8f901a23";
+constexpr const char* UNREACHABLE_URL = "http://127.0.0.1:1";
+constexpr const char* LOGIN_BODY = R"({"username":"carol","password":"carol-password"})";
+constexpr const char* REGISTER_BODY = R"({"username":"dave","password":"dave-password","email":"dave@example.com"})";
+
+constexpr size_t MAX_PENDING_SENDS = 2;
+constexpr size_t TOKEN_TOO_LONG = 8193;
+
+/**
+ * @brief The auth handlers of HttpApi on fakes; requests are passed in without a network.
+ */
+class HttpAuthFixture
+{
+protected:
+    HttpAuthFixture()
+        : m_AliceId(uuids::uuid::from_string(ALICE).value())
+        , m_BobId(uuids::uuid::from_string(BOB).value())
+        , m_Transport(std::make_shared<FakeFcmTransport>())
+        , m_Store(std::make_shared<FakePushDeviceStore>())
+        , m_Logger(LogLevel::Fatal)
+        , m_Options(CreateOptions(m_Kratos.Url()))
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_Options)
+    {
+        m_Kratos.AddSession(ALICE_TOKEN, ALICE);
+        m_Kratos.AddSession(BOB_TOKEN, BOB);
+        m_Kratos.AddIdentity(CAROL, "carol", "carol-password");
+    }
+
+    [[nodiscard]] static drogon::HttpRequestPtr CreateRequest(const std::string& body, const std::string& authorization = std::string())
+    {
+        drogon::HttpRequestPtr request = drogon::HttpRequest::newHttpRequest();
+        request->setBody(body);
+        if (!authorization.empty())
+        {
+            request->addHeader("Authorization", authorization);
+        }
+        return request;
+    }
+
+    [[nodiscard]] static drogon::HttpRequestPtr CreateBearerRequest(const std::string& token, const std::string& body = std::string())
+    {
+        return CreateRequest(body, "Bearer " + token);
+    }
+
+    [[nodiscard]] static nlohmann::json ParseBody(const drogon::HttpResponsePtr& response)
+    {
+        return nlohmann::json::parse(std::string(response->getBody()));
+    }
+
+    [[nodiscard]] static bool HasErrorMessage(const drogon::HttpResponsePtr& response)
+    {
+        const nlohmann::json body = nlohmann::json::parse(std::string(response->getBody()), nullptr, false);
+        if (!body.is_object())
+        {
+            return false;
+        }
+
+        const auto it = body.find("error");
+        return it != body.end() && it->is_string() && !it->get_ref<const std::string&>().empty();
+    }
+
+    [[nodiscard]] static bool IsBearerChallenge(const drogon::HttpResponsePtr& response)
+    {
+        return response->statusCode() == drogon::k401Unauthorized && response->getHeader("www-authenticate") == "Bearer";
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr Login(const std::string& body)
+    {
+        return drogon::sync_wait(m_Api.Login(CreateRequest(body)));
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr Logout(drogon::HttpRequestPtr request)
+    {
+        return drogon::sync_wait(m_Api.Logout(std::move(request)));
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr RegisterUser(const std::string& body)
+    {
+        return drogon::sync_wait(m_Api.RegisterUser(CreateRequest(body)));
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr Validate(drogon::HttpRequestPtr request)
+    {
+        return drogon::sync_wait(m_Api.Validate(std::move(request)));
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr DeleteAccount(drogon::HttpRequestPtr request)
+    {
+        return drogon::sync_wait(m_Api.DeleteAccount(std::move(request)));
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr DeleteAccountAsAlice()
+    {
+        return DeleteAccount(CreateBearerRequest(ALICE_TOKEN));
+    }
+
+    /**
+     * @brief An API whose Kratos URLs point at a closed port.
+     */
+    [[nodiscard]] std::unique_ptr<HttpApi> CreateUnreachableApi()
+    {
+        m_UnreachableOptions = CreateOptions(UNREACHABLE_URL);
+        return std::make_unique<HttpApi>(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_UnreachableOptions);
+    }
+
+    void SeedDevices(const uuids::uuid& userId, const std::vector<std::string>& deviceTokens)
+    {
+        for (const std::string& deviceToken : deviceTokens)
+        {
+            m_Store->SeedDevice(userId, PushDevice{ .DeviceToken = deviceToken, .Platform = "android", .LastSeen = std::chrono::system_clock::now() });
+        }
+    }
+
+    [[nodiscard]] bool HasRequest(const std::string& method, const std::string& pathPrefix) const
+    {
+        const std::vector<RecordedKratosRequest> requests = m_Kratos.GetRequests();
+        return std::ranges::any_of(requests, [&](const RecordedKratosRequest& request) { return request.Method == method && request.Path.starts_with(pathPrefix); });
+    }
+
+    uuids::uuid m_AliceId;
+    uuids::uuid m_BobId;
+    std::shared_ptr<FakeFcmTransport> m_Transport;
+    FakeKratos m_Kratos;
+    std::shared_ptr<FakePushDeviceStore> m_Store;
+    Logger m_Logger;
+    Options m_Options;
+    HttpApi m_Api;
+    Options m_UnreachableOptions;
+
+private:
+    [[nodiscard]] static Options CreateOptions(const std::string& url)
+    {
+        Options options;
+        options.Kratos.PublicUrl = url;
+        options.Kratos.AdminUrl = url;
+        return options;
+    }
+
+    [[nodiscard]] std::shared_ptr<PushServer> CreatePushServer()
+    {
+        Options::PushConfig options;
+        options.ProjectId = "quikpush-test";
+        options.ClientEmail = "push@example.com";
+        options.FcmPrivateKeyPath = SharedSigningKey().Path();
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
+    }
+};
+
+} // namespace
+
+// ---------------------------------------------------------------- Login
+
+TEST_CASE_METHOD(HttpAuthFixture, "Login returns the username, a session token and the identity id", "[http]")
+{
+    const drogon::HttpResponsePtr response = Login(LOGIN_BODY);
+
+    REQUIRE(response->statusCode() == drogon::k200OK);
+    const nlohmann::json body = ParseBody(response);
+    CHECK(body["username"] == "carol");
+    CHECK(body["identity_id"] == CAROL);
+    CHECK(!body["session_token"].get<std::string>().empty());
+    CHECK(m_Kratos.HasSession("carol-login"));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "The token that Login returns works with Validate", "[http]")
+{
+    const nlohmann::json loginBody = ParseBody(Login(LOGIN_BODY));
+
+    const drogon::HttpResponsePtr response = Validate(CreateBearerRequest(loginBody["session_token"].get<std::string>()));
+
+    REQUIRE(response->statusCode() == drogon::k200OK);
+    CHECK(ParseBody(response)["identity_id"] == CAROL);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Login with a wrong password is refused with 400 and creates no session", "[http]")
+{
+    const drogon::HttpResponsePtr response = Login(R"({"username":"carol","password":"wrong"})");
+
+    CHECK(response->statusCode() == drogon::k400BadRequest);
+    CHECK(HasErrorMessage(response));
+    CHECK_FALSE(m_Kratos.HasSession("carol-login"));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Login with an unknown user is refused with 400 and creates no session", "[http]")
+{
+    const drogon::HttpResponsePtr response = Login(R"({"username":"ghost","password":"whatever"})");
+
+    CHECK(response->statusCode() == drogon::k400BadRequest);
+    CHECK(HasErrorMessage(response));
+    CHECK_FALSE(m_Kratos.HasSession("ghost-login"));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Login errors do not reveal whether the user or the password was wrong", "[http]")
+{
+    const drogon::HttpResponsePtr wrongPassword = Login(R"({"username":"carol","password":"wrong"})");
+    const drogon::HttpResponsePtr unknownUser = Login(R"({"username":"ghost","password":"wrong"})");
+
+    CHECK(wrongPassword->statusCode() == unknownUser->statusCode());
+    CHECK(std::string(wrongPassword->getBody()) == std::string(unknownUser->getBody()));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Login rejects an invalid body with 400 and makes no Kratos request", "[http]")
+{
+    const std::string body = GENERATE(
+        std::string("not json"),
+        std::string(""),
+        std::string("[]"),
+        std::string("\"text\""),
+        std::string(R"({"password":"carol-password"})"),
+        std::string(R"({"username":"carol"})"),
+        std::string(R"({"username":1,"password":"carol-password"})"),
+        std::string(R"({"username":"carol","password":true})"),
+        std::string(R"({"username":null,"password":"carol-password"})"),
+        std::string(R"({"username":"carol","password":["x"]})"));
+    CAPTURE(body);
+
+    const drogon::HttpResponsePtr response = Login(body);
+
+    CHECK(response->statusCode() == drogon::k400BadRequest);
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.GetRequests().empty());
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Login gives 503 when Kratos fails to create the flow with 503", "[http]")
+{
+    m_Kratos.FailRequests("GET", "/self-service/login/api", 503, "flow unavailable");
+
+    const drogon::HttpResponsePtr response = Login(LOGIN_BODY);
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Login gives 503 when Kratos fails the password submission with 503", "[http]")
+{
+    m_Kratos.FailRequests("POST", "/self-service/login", 503, "login unavailable");
+
+    const drogon::HttpResponsePtr response = Login(LOGIN_BODY);
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Login gives 503 when Kratos is unavailable", "[http]")
+{
+    m_Kratos.SetUnavailable(true);
+
+    CHECK(Login(LOGIN_BODY)->statusCode() == drogon::k503ServiceUnavailable);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Login gives 503 when Kratos is unreachable", "[http]")
+{
+    const std::unique_ptr<HttpApi> api = CreateUnreachableApi();
+
+    const drogon::HttpResponsePtr response = drogon::sync_wait(api->Login(CreateRequest(LOGIN_BODY)));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+// ---------------------------------------------------------------- Logout
+
+TEST_CASE_METHOD(HttpAuthFixture, "Logout returns the token and success", "[http]")
+{
+    const drogon::HttpResponsePtr response = Logout(CreateBearerRequest(ALICE_TOKEN));
+
+    REQUIRE(response->statusCode() == drogon::k200OK);
+    const nlohmann::json body = ParseBody(response);
+    CHECK(body["session_token"] == ALICE_TOKEN);
+    CHECK(body["success"] == true);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Logout revokes only the caller's session", "[http]")
+{
+    REQUIRE(Logout(CreateBearerRequest(ALICE_TOKEN))->statusCode() == drogon::k200OK);
+
+    CHECK_FALSE(m_Kratos.HasSession(ALICE_TOKEN));
+    CHECK(m_Kratos.HasSession(BOB_TOKEN));
+    CHECK(Validate(CreateBearerRequest(BOB_TOKEN))->statusCode() == drogon::k200OK);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "The token no longer validates after Logout", "[http]")
+{
+    REQUIRE(Logout(CreateBearerRequest(ALICE_TOKEN))->statusCode() == drogon::k200OK);
+
+    CHECK(Validate(CreateBearerRequest(ALICE_TOKEN))->statusCode() == drogon::k401Unauthorized);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "A second Logout with the same token gives 401", "[http]")
+{
+    REQUIRE(Logout(CreateBearerRequest(ALICE_TOKEN))->statusCode() == drogon::k200OK);
+
+    CHECK(Logout(CreateBearerRequest(ALICE_TOKEN))->statusCode() == drogon::k401Unauthorized);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Logout without a usable token gives 401 with a Bearer challenge and no Kratos request", "[http]")
+{
+    drogon::HttpRequestPtr request;
+    SECTION("missing")
+    {
+        request = CreateRequest("");
+    }
+    SECTION("control character")
+    {
+        request = CreateBearerRequest(std::string("bad\x01token"));
+    }
+    SECTION("too long")
+    {
+        request = CreateBearerRequest(std::string(TOKEN_TOO_LONG, 'a'));
+    }
+
+    const drogon::HttpResponsePtr response = Logout(std::move(request));
+
+    CHECK(IsBearerChallenge(response));
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.GetRequests().empty());
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Logout with a token that Kratos rejects gives 401 with a Bearer challenge", "[http]")
+{
+    CHECK(IsBearerChallenge(Logout(CreateBearerRequest("unknown-token"))));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Logout with a token that Kratos rejects has a non-empty error", "[http]")
+{
+    const drogon::HttpResponsePtr response = Logout(CreateBearerRequest("unknown-token"));
+
+    CHECK(response->statusCode() == drogon::k401Unauthorized);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Logout gives 503 when the session check fails with 503", "[http]")
+{
+    m_Kratos.SetUnavailable(true);
+
+    CHECK(Logout(CreateBearerRequest(ALICE_TOKEN))->statusCode() == drogon::k503ServiceUnavailable);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Logout gives 503 when the revocation fails with 503", "[http]")
+{
+    m_Kratos.FailRequests("DELETE", "/admin/sessions", 503, "revoke unavailable");
+
+    const drogon::HttpResponsePtr response = Logout(CreateBearerRequest(ALICE_TOKEN));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(m_Kratos.HasSession(ALICE_TOKEN));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Logout gives 503 when Kratos is unreachable", "[http]")
+{
+    const std::unique_ptr<HttpApi> api = CreateUnreachableApi();
+
+    const drogon::HttpResponsePtr response = drogon::sync_wait(api->Logout(CreateBearerRequest(ALICE_TOKEN)));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+// ---------------------------------------------------------------- Register
+
+TEST_CASE_METHOD(HttpAuthFixture, "Register returns the username and the identity id", "[http]")
+{
+    const drogon::HttpResponsePtr response = RegisterUser(REGISTER_BODY);
+
+    REQUIRE(response->statusCode() == drogon::k200OK);
+    const nlohmann::json body = ParseBody(response);
+    CHECK(body["username"] == "dave");
+    const std::string identityId = body["identity_id"].get<std::string>();
+    CHECK(!identityId.empty());
+    CHECK(m_Kratos.HasIdentity(identityId));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "A registered user can log in", "[http]")
+{
+    REQUIRE(RegisterUser(REGISTER_BODY)->statusCode() == drogon::k200OK);
+
+    const drogon::HttpResponsePtr response = Login(R"({"username":"dave","password":"dave-password"})");
+
+    REQUIRE(response->statusCode() == drogon::k200OK);
+    CHECK(ParseBody(response)["username"] == "dave");
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Register passes the email to Kratos as the recovery email trait", "[http]")
+{
+    REQUIRE(RegisterUser(REGISTER_BODY)->statusCode() == drogon::k200OK);
+
+    const std::vector<RecordedKratosRequest> requests = m_Kratos.GetRequests();
+    const auto it = std::ranges::find_if(requests, [](const RecordedKratosRequest& request) { return request.Method == "POST" && request.Path == "/admin/identities"; });
+    REQUIRE(it != requests.end());
+    const nlohmann::json sent = nlohmann::json::parse(it->Body);
+    CHECK(sent["traits"]["recovery_email"] == "dave@example.com");
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Register rejects an invalid body with 400 and makes no Kratos request", "[http]")
+{
+    const std::string body = GENERATE(
+        std::string("not json"),
+        std::string(""),
+        std::string("[]"),
+        std::string(R"({"password":"p","email":"e@example.com"})"),
+        std::string(R"({"username":"u","email":"e@example.com"})"),
+        std::string(R"({"username":"u","password":"p"})"),
+        std::string(R"({"username":5,"password":"p","email":"e@example.com"})"),
+        std::string(R"({"username":"u","password":false,"email":"e@example.com"})"),
+        std::string(R"({"username":"u","password":"p","email":["e@example.com"]})"));
+    CAPTURE(body);
+
+    const drogon::HttpResponsePtr response = RegisterUser(body);
+
+    CHECK(response->statusCode() == drogon::k400BadRequest);
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.GetRequests().empty());
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Register refuses a duplicate username with a client error", "[http]")
+{
+    REQUIRE(RegisterUser(REGISTER_BODY)->statusCode() == drogon::k200OK);
+
+    const drogon::HttpResponsePtr response = RegisterUser(REGISTER_BODY);
+
+    CHECK(response->statusCode() >= 400);
+    CHECK(response->statusCode() < 500);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Register gives 503 when Kratos fails with 503", "[http]")
+{
+    m_Kratos.FailRequests("POST", "/admin/identities", 503, "identities unavailable");
+
+    const drogon::HttpResponsePtr response = RegisterUser(REGISTER_BODY);
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Register gives 503 when Kratos is unavailable", "[http]")
+{
+    m_Kratos.SetUnavailable(true);
+
+    CHECK(RegisterUser(REGISTER_BODY)->statusCode() == drogon::k503ServiceUnavailable);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Register gives 503 when Kratos is unreachable", "[http]")
+{
+    const std::unique_ptr<HttpApi> api = CreateUnreachableApi();
+
+    const drogon::HttpResponsePtr response = drogon::sync_wait(api->RegisterUser(CreateRequest(REGISTER_BODY)));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+// ---------------------------------------------------------------- Validate
+
+TEST_CASE_METHOD(HttpAuthFixture, "Validate returns the identity id of a valid session", "[http]")
+{
+    const drogon::HttpResponsePtr response = Validate(CreateBearerRequest(ALICE_TOKEN));
+
+    REQUIRE(response->statusCode() == drogon::k200OK);
+    CHECK(ParseBody(response)["identity_id"] == ALICE);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Validate accepts the scheme in any case", "[http]")
+{
+    const drogon::HttpResponsePtr response = Validate(CreateRequest("", std::string("bearer ") + ALICE_TOKEN));
+
+    REQUIRE(response->statusCode() == drogon::k200OK);
+    CHECK(ParseBody(response)["identity_id"] == ALICE);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Validate without a usable token gives 401 with a Bearer challenge and no Kratos request", "[http]")
+{
+    drogon::HttpRequestPtr request;
+    SECTION("missing")
+    {
+        request = CreateRequest("");
+    }
+    SECTION("control character")
+    {
+        request = CreateBearerRequest(std::string("bad\x01token"));
+    }
+    SECTION("too long")
+    {
+        request = CreateBearerRequest(std::string(TOKEN_TOO_LONG, 'a'));
+    }
+    SECTION("wrong scheme")
+    {
+        request = CreateRequest("", "Basic abc");
+    }
+
+    const drogon::HttpResponsePtr response = Validate(std::move(request));
+
+    CHECK(IsBearerChallenge(response));
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.GetRequests().empty());
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Validate gives 401 for an unknown token", "[http]")
+{
+    const drogon::HttpResponsePtr response = Validate(CreateBearerRequest("unknown-token"));
+
+    CHECK(response->statusCode() == drogon::k401Unauthorized);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Every 401 for a token that Kratos rejects has a Bearer challenge", "[http]")
+{
+    SECTION("Validate")
+    {
+        CHECK(IsBearerChallenge(Validate(CreateBearerRequest("unknown-token"))));
+    }
+    SECTION("Logout")
+    {
+        CHECK(IsBearerChallenge(Logout(CreateBearerRequest("unknown-token"))));
+    }
+    SECTION("DeleteAccount")
+    {
+        CHECK(IsBearerChallenge(DeleteAccount(CreateBearerRequest("unknown-token"))));
+    }
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Validate gives 503 when Kratos is unavailable", "[http]")
+{
+    m_Kratos.SetUnavailable(true);
+
+    const drogon::HttpResponsePtr response = Validate(CreateBearerRequest(ALICE_TOKEN));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "Validate gives 503 when Kratos is unreachable", "[http]")
+{
+    const std::unique_ptr<HttpApi> api = CreateUnreachableApi();
+
+    const drogon::HttpResponsePtr response = drogon::sync_wait(api->Validate(CreateBearerRequest(ALICE_TOKEN)));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+// ---------------------------------------------------------------- DeleteAccount
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount returns the identity id and success for a valid session", "[http]")
+{
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    REQUIRE(response->statusCode() == drogon::k200OK);
+    const nlohmann::json body = ParseBody(response);
+    CHECK(body["identity_id"] == ALICE);
+    CHECK(body["success"] == true);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount removes the identity", "[http]")
+{
+    REQUIRE(DeleteAccountAsAlice()->statusCode() == drogon::k200OK);
+
+    CHECK_FALSE(m_Kratos.HasIdentity(ALICE));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount removes all devices of the user and leaves other users alone", "[http]")
+{
+    SeedDevices(m_AliceId, { "alice-phone", "alice-tablet", "alice-laptop" });
+    SeedDevices(m_BobId, { "bob-phone" });
+
+    REQUIRE(DeleteAccountAsAlice()->statusCode() == drogon::k200OK);
+
+    CHECK_FALSE(m_Store->FindDevice(m_AliceId, "alice-phone").has_value());
+    CHECK_FALSE(m_Store->FindDevice(m_AliceId, "alice-tablet").has_value());
+    CHECK_FALSE(m_Store->FindDevice(m_AliceId, "alice-laptop").has_value());
+    CHECK(m_Store->FindDevice(m_BobId, "bob-phone").has_value());
+    CHECK_FALSE(m_Kratos.HasIdentity(ALICE));
+    CHECK(m_Kratos.HasIdentity(BOB));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount works for a user without devices", "[http]")
+{
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k200OK);
+    CHECK_FALSE(m_Kratos.HasIdentity(ALICE));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount without a usable token gives 401 with a Bearer challenge and deletes nothing", "[http]")
+{
+    SeedDevices(m_AliceId, { "alice-phone" });
+
+    SECTION("missing")
+    {
+        CHECK(IsBearerChallenge(DeleteAccount(CreateRequest(""))));
+    }
+    SECTION("control character")
+    {
+        CHECK(IsBearerChallenge(DeleteAccount(CreateBearerRequest(std::string("bad\x01token")))));
+    }
+
+    CHECK(m_Kratos.HasIdentity(ALICE));
+    CHECK(m_Store->FindDevice(m_AliceId, "alice-phone").has_value());
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount with an unknown token gives 401 and deletes nothing", "[http]")
+{
+    SeedDevices(m_AliceId, { "alice-phone" });
+
+    const drogon::HttpResponsePtr response = DeleteAccount(CreateBearerRequest("unknown-token"));
+
+    CHECK(response->statusCode() == drogon::k401Unauthorized);
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.HasIdentity(ALICE));
+    CHECK(m_Store->FindDevice(m_AliceId, "alice-phone").has_value());
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount gives 500 and keeps the identity when finding devices fails", "[http]")
+{
+    SeedDevices(m_AliceId, { "alice-phone" });
+    m_Store->SetFindFails(true);
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k500InternalServerError);
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.HasIdentity(ALICE));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount gives 500 and keeps the identity when removing a device fails", "[http]")
+{
+    SeedDevices(m_AliceId, { "alice-phone", "alice-tablet" });
+    m_Store->SetRemoveFails(true);
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k500InternalServerError);
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.HasIdentity(ALICE));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount gives 503 and keeps the identity when Kratos fails the deletion with 503", "[http]")
+{
+    m_Kratos.FailRequests("DELETE", "/admin/identities", 503, "delete unavailable");
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.HasIdentity(ALICE));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount gives 503 when Kratos is unavailable", "[http]")
+{
+    m_Kratos.SetUnavailable(true);
+
+    CHECK(DeleteAccountAsAlice()->statusCode() == drogon::k503ServiceUnavailable);
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount gives 503 when Kratos is unreachable", "[http]")
+{
+    const std::unique_ptr<HttpApi> api = CreateUnreachableApi();
+
+    const drogon::HttpResponsePtr response = drogon::sync_wait(api->DeleteAccount(CreateBearerRequest(ALICE_TOKEN)));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount is refused with 503 after Close and deletes nothing", "[http][bug]")
+{
+    SeedDevices(m_AliceId, { "alice-phone" });
+    m_Api.Close();
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(m_Kratos.HasIdentity(ALICE));
+    CHECK(m_Store->FindDevice(m_AliceId, "alice-phone").has_value());
+}
+
+} // namespace QuikPush::Tests

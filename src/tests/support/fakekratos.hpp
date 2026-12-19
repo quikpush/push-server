@@ -6,9 +6,18 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace QuikPush::Tests
 {
+
+/** @brief One request as the fake received it. */
+struct RecordedKratosRequest
+{
+    std::string Method;
+    std::string Path; // with the query string
+    std::string Body;
+};
 
 /**
  * @brief A local HTTP server that answers KratosClient's session checks; unknown tokens get a 401. Thread-safe.
@@ -37,6 +46,20 @@ public:
      * @brief Makes every request fail with a 503.
      */
     void SetUnavailable(bool isUnavailable);
+
+    /** Adds an identity that can log in with this password. A login creates a session with the token "<username>-login". */
+    void AddIdentity(const std::string& identityId, const std::string& username, const std::string& password);
+
+    /** Makes every request whose method and path prefix match fail with this status, as Kratos does. Overrides normal answers until ClearFailures. */
+    void FailRequests(const std::string& method, const std::string& pathPrefix, int statusCode, const std::string& message);
+
+    void ClearFailures();
+
+    [[nodiscard]] bool HasIdentity(const std::string& identityId) const;
+
+    [[nodiscard]] bool HasSession(const std::string& sessionToken) const;
+
+    [[nodiscard]] std::vector<RecordedKratosRequest> GetRequests() const;
 
 private:
     class Impl;
