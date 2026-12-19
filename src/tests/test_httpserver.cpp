@@ -14,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <drogon/HttpAppFramework.h>
 #include <nlohmann/json.hpp>
+#include <tests/support/fakekratos.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/signingkey.hpp>
 #include <trantor/net/EventLoop.h>
@@ -145,6 +146,9 @@ private:
         const uint16_t port = FindFreePort();
         m_Origin = "http://127.0.0.1:" + std::to_string(port);
 
+        m_Kratos.AddSession(ALICE_TOKEN, ALICE);
+        m_Options.Kratos.PublicUrl = m_Kratos.Url();
+
         Options::PushConfig options;
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
@@ -185,6 +189,7 @@ private:
 
     trantor::EventLoopThreadPool m_Loops; // first, so it outlives the clients that run on it
     Logger m_Logger;
+    FakeKratos m_Kratos;
     Options m_Options;
     std::string m_Origin;
     std::shared_ptr<FakePushDeviceStore> m_Store;
@@ -225,7 +230,7 @@ TEST_CASE("A device registers, gets a push and unregisters over HTTP", "[server]
     CHECK(TestServer::Instance().Store().FindDevice(alice, "phone").has_value());
 
     // The first send has no access token yet, so this covers the OAuth exchange too
-    const HttpResult sent = SendRequestTo(messagesPath, drogon::Post, sendBody, API_KEY);
+    const HttpResult sent = SendRequestTo(messagesPath, drogon::Post, sendBody, ALICE_TOKEN);
     CHECK(sent.Status == 200);
     CHECK(nlohmann::json::parse(sent.Body).at("sent") == 1);
 

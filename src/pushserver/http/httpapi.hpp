@@ -97,6 +97,10 @@ public:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
 
 private:
+    [[nodiscard]] drogon::Task<std::expected<uuids::uuid, drogon::HttpResponsePtr>> ExtractUuid(drogon::HttpRequestPtr request, std::string_view userIdText = "");
+    [[nodiscard]] drogon::Task<std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr>> ExtractUuidAndSession(drogon::HttpRequestPtr request, std::string_view userIdText = "");
+
+private:
     /**
      * @brief Sends and logs the outcome; the slot counts the send as pending until it is done.
      */

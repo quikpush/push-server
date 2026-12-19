@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <tests/support/fakefcmtransport.hpp>
+#include <tests/support/fakekratos.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/fakesessionvalidator.hpp>
 #include <tests/support/signingkey.hpp>
@@ -26,6 +27,8 @@ namespace
 constexpr const char* API_KEY = "0123456789abcdef0123456789abcdef";
 constexpr const char* ALICE = "3d10043a-7658-4eac-aed6-f72fd0067f4b";
 constexpr const char* ALICE_TOKEN = "alice-session";
+constexpr const char* BOB = "7c2e9a4b-3d5f-4e6a-8b7c-9d0e1f2a3b02";
+constexpr const char* BOB_TOKEN = "bob-session";
 constexpr const char* PHONE = "fcm-token-phone";
 constexpr const char* SUBSCRIBE_BODY = R"({"device_token":"fcm-token-phone","platform":"android"})";
 constexpr const char* SUBSCRIBE_BODY_WITH_SESSION = R"({"device_token":"fcm-token-phone","platform":"android","session_token":"alice-session"})";
@@ -44,13 +47,13 @@ protected:
     HttpApiFixture()
         : m_AliceId(uuids::uuid::from_string(ALICE).value())
         , m_Transport(std::make_shared<FakeFcmTransport>())
-        , m_Sessions(std::make_shared<FakeSessionValidator>())
         , m_Store(std::make_shared<FakePushDeviceStore>())
         , m_Logger(LogLevel::Fatal)
-        , m_Options{}
+        , m_Options(CreateOptions())
         , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_Options)
     {
-        m_Sessions->AddSession(ALICE_TOKEN, m_AliceId);
+        m_Kratos.AddSession(ALICE_TOKEN, ALICE);
+        m_Kratos.AddSession(BOB_TOKEN, BOB);
     }
 
     [[nodiscard]] static drogon::HttpRequestPtr CreateRequest(const std::string& body, const std::string& bearerToken = std::string())
@@ -74,7 +77,7 @@ protected:
         return drogon::sync_wait(m_Api.Unsubscribe(CreateRequest(body, bearerToken)));
     }
 
-    [[nodiscard]] drogon::HttpResponsePtr Send(const std::string& body, const std::string& bearerToken = API_KEY, const std::string& userId = ALICE)
+    [[nodiscard]] drogon::HttpResponsePtr Send(const std::string& body, const std::string& bearerToken = ALICE_TOKEN, const std::string& userId = ALICE)
     {
         return drogon::sync_wait(m_Api.Send(CreateRequest(body, bearerToken), userId));
     }
@@ -91,20 +94,27 @@ protected:
 
     uuids::uuid m_AliceId;
     std::shared_ptr<FakeFcmTransport> m_Transport;
-    std::shared_ptr<FakeSessionValidator> m_Sessions;
+    FakeKratos m_Kratos;
     std::shared_ptr<FakePushDeviceStore> m_Store;
     Logger m_Logger;
     Options m_Options;
     HttpApi m_Api;
 
 private:
+    [[nodiscard]] Options CreateOptions() const
+    {
+        Options options;
+        options.Kratos.PublicUrl = m_Kratos.Url();
+        return options;
+    }
+
     [[nodiscard]] std::shared_ptr<PushServer> CreatePushServer()
     {
         Options::PushConfig options;
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
-        return std::make_shared<PushServer>(options, m_Transport, m_Sessions, m_Store, m_Logger);
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
     }
 };
 
@@ -140,7 +150,7 @@ TEST_CASE_METHOD(HttpApiFixture, "PUT devices maps failures to status codes", "[
     CHECK(unauthorized->getHeader("WWW-Authenticate") == "Bearer");
     CHECK(nlohmann::json::parse(unauthorized->getBody()).contains("error"));
 
-    m_Sessions->SetUnavailable(true);
+    m_Kratos.SetUnavailable(true);
     CHECK(Subscribe(SUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k503ServiceUnavailable);
 }
 
@@ -152,6 +162,11 @@ TEST_CASE_METHOD(HttpApiFixture, "DELETE devices maps outcomes to status codes",
     CHECK(Unsubscribe(UNSUBSCRIBE_BODY)->getStatusCode() == drogon::k401Unauthorized);
     CHECK(Unsubscribe(UNSUBSCRIBE_BODY, "expired-session")->getStatusCode() == drogon::k401Unauthorized);
 
+    m_Kratos.SetUnavailable(true);
+    CHECK(Unsubscribe(UNSUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k503ServiceUnavailable);
+    m_Kratos.SetUnavailable(false);
+    CHECK(IsPhoneStored());
+
     m_Store->SetRemoveFails(true);
     CHECK(Unsubscribe(UNSUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k503ServiceUnavailable);
     m_Store->SetRemoveFails(false);
@@ -160,19 +175,19 @@ TEST_CASE_METHOD(HttpApiFixture, "DELETE devices maps outcomes to status codes",
     CHECK(Unsubscribe(UNSUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k404NotFound);
 }
 
-TEST_CASE_METHOD(HttpApiFixture, "POST messages needs the API key", "[http]")
+TEST_CASE_METHOD(HttpApiFixture, "POST messages needs the user's own session token", "[http]")
 {
     SeedPhone();
 
     CHECK(Send(SEND_AND_WAIT_BODY, "")->getStatusCode() == drogon::k401Unauthorized);
     CHECK(Send(SEND_AND_WAIT_BODY, "wrong")->getStatusCode() == drogon::k401Unauthorized);
-    CHECK(Send(SEND_AND_WAIT_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(Send(SEND_AND_WAIT_BODY, BOB_TOKEN)->getStatusCode() == drogon::k401Unauthorized);
     CHECK(m_Transport->GetSends().empty());
 }
 
-TEST_CASE_METHOD(HttpApiFixture, "POST messages rejects an invalid user id or body", "[http]")
+TEST_CASE_METHOD(HttpApiFixture, "POST messages rejects another user id or an invalid body", "[http]")
 {
-    CHECK(Send(SEND_BODY, API_KEY, "not-a-uuid")->getStatusCode() == drogon::k400BadRequest);
+    CHECK(Send(SEND_BODY, ALICE_TOKEN, "not-a-uuid")->getStatusCode() == drogon::k401Unauthorized);
     CHECK(Send("{}")->getStatusCode() == drogon::k400BadRequest);
 }
 
