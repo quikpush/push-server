@@ -2,6 +2,7 @@
 // This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+// NOLINTBEGIN
 #include <tests/support/fakekratos.hpp>
 
 #include <asio.hpp>
@@ -497,3 +498,4 @@ std::vector<RecordedKratosRequest> FakeKratos::GetRequests() const
 }
 
 } // namespace QuikPush::Tests
+// NOLINTEND

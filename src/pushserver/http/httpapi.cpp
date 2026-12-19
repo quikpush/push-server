@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 #include <stduuid/uuid.h>
 
+#include <cassert>
 #include <exception>
 #include <functional>
 #include <optional>
@@ -25,7 +26,7 @@ namespace
 
 constexpr size_t MAX_BODY_BYTES = 65536;
 constexpr size_t MAX_BEARER_TOKEN_LENGTH = 8192;
-constexpr std::pair<std::string_view, std::string_view> AuthenticationHeader{ "WWW-Authenticate", "Bearer" };
+constexpr std::pair<std::string_view, std::string_view> AUTHENTICATION_HEADER{ "WWW-Authenticate", "Bearer" };
 
 [[nodiscard]] std::optional<drogon::HttpStatusCode> ToHttpStatusCode(int code)
 {
@@ -168,7 +169,7 @@ drogon::HttpResponsePtr CreateJsonResponse(drogon::HttpStatusCode status, const 
     response->setBody(body.dump());
     if (status == drogon::k401Unauthorized)
     {
-        response->addHeader(std::string{ AuthenticationHeader.first }, std::string{ AuthenticationHeader.second });
+        response->addHeader(std::string{ AUTHENTICATION_HEADER.first }, std::string{ AUTHENTICATION_HEADER.second });
     }
     return response;
 }
@@ -191,7 +192,7 @@ drogon::HttpResponsePtr CreateUnauthorizedResponse(std::string_view message)
 {
     drogon::HttpResponsePtr response = CreateErrorResponse(drogon::k401Unauthorized, message);
     response->addHeader("WWW-Authenticate", "Bearer");
-    assert(!response->getHeader(std::string{ AuthenticationHeader.first }).empty());
+    assert(!response->getHeader(std::string{ AUTHENTICATION_HEADER.first }).empty());
     return response;
 }
 
@@ -219,7 +220,7 @@ std::optional<std::string> ChooseSessionToken(const drogon::HttpRequestPtr& requ
 
 const std::string& SelectErrorMessage(const KratosError& error)
 {
-    static const std::string UnknownError{ "Unknown error" };
+    static const std::string UNKNOWN_ERROR{ "Unknown error" };
     if (!error.Message.empty())
     {
         return error.Message;
@@ -229,7 +230,7 @@ const std::string& SelectErrorMessage(const KratosError& error)
         return error.Reason;
     }
 
-    return UnknownError;
+    return UNKNOWN_ERROR;
 }
 
 } // namespace
@@ -393,7 +394,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Send(drogon::HttpRequestPtr reque
     }
 
     std::transform(userIdText.begin(), userIdText.end(), userIdText.begin(), ::tolower);
-    
+
     std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request, userIdText);
     if (!userId.has_value())
     {
@@ -547,7 +548,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
     }
 
     {
-        std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+        const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
         if (!slot.has_value())
         {
             co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
@@ -598,7 +599,7 @@ drogon::Task<std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>,
         co_return std::unexpected(CreateUnauthorizedResponse("a valid session token is required"));
     }
 
-    KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
+    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
     if (!session.Success())
     {
         const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
