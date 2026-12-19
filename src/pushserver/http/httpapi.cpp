@@ -191,7 +191,7 @@ drogon::HttpResponsePtr CreateUnauthorizedResponse(std::string_view message)
 {
     drogon::HttpResponsePtr response = CreateErrorResponse(drogon::k401Unauthorized, message);
     response->addHeader("WWW-Authenticate", "Bearer");
-    response->addHeader(std::string{ AuthenticationHeader.first }, std::string{ AuthenticationHeader.second });
+    assert(!response->getHeader(std::string{ AuthenticationHeader.first }).empty());
     return response;
 }
 
@@ -602,7 +602,7 @@ drogon::Task<std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>,
     if (!session.Success())
     {
         const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
-        co_return std::unexpected(CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, session.Error.Message));
+        co_return std::unexpected(CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, SelectErrorMessage(session.Error)));
     }
 
     if (!expectedUserIdText.empty())
