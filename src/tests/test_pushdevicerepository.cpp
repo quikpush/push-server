@@ -5,16 +5,23 @@
 // Runs against a real Postgres when QUIKPUSH_TEST_PG_HOST is set, and is skipped otherwise. Every test uses fresh
 // user ids, so tests do not see each other's rows.
 
+#include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
+#include <pushserver/options.hpp>
+#include <pushserver/utils/error.hpp>
 #include <pushserver/utils/logger.hpp>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <drogon/orm/DbClient.h>
+#include <drogon/utils/coroutine.h>
+#include <stduuid/uuid.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <random>

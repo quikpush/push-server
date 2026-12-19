@@ -3,11 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 #include <pushserver/kratos/kratosclient.hpp>
+#include <pushserver/kratos/types.hpp>
 
-#include <catch2/catch_all.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <ctime>
 #include <string>
+#include <utility>
+#include <vector>
 
 // Note: These tests require a running Kratos instance
 // Mark them as integration tests that can be skipped

@@ -3,9 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 #include <pushserver/options.hpp>
+#include <pushserver/utils/error.hpp>
+#include <pushserver/utils/logger.hpp>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <iterator>

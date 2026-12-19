@@ -4,9 +4,17 @@
 
 #include <pushserver/auth/sessionidentity.hpp>
 
+#include <pushserver/utils/error.hpp>
 #include <pushserver/utils/json.hpp>
 
+#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
+#include <stduuid/uuid.h>
+
+#include <expected>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace QuikPush
 {

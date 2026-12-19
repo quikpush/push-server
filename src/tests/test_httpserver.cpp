@@ -6,14 +6,24 @@
 // service, Google's OAuth server and FCM.
 
 #include <pushserver/auth/httpsessionvalidator.hpp>
+#include <pushserver/auth/isessionvalidator.hpp>
 #include <pushserver/http/httpapi.hpp>
 #include <pushserver/net/httpclientpool.hpp>
+#include <pushserver/net/url.hpp>
 #include <pushserver/push/httpfcmtransport.hpp>
+#include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/logger.hpp>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <drogon/HttpAppFramework.h>
+#include <drogon/HttpRequest.h>
+#include <drogon/HttpResponse.h>
+#include <drogon/HttpTypes.h>
+#include <drogon/utils/coroutine.h>
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
+#include <stduuid/uuid.h>
 #include <tests/support/fakekratos.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/signingkey.hpp>
@@ -24,6 +34,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <memory>

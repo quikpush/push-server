@@ -4,14 +4,34 @@
 
 #include <pushserver/kratos/kratosclient.hpp>
 
-#include <asio.hpp>
-#include <asio/ssl.hpp>
+#include <pushserver/kratos/types.hpp>
+
+#include <asio/buffer.hpp>
+#include <asio/completion_condition.hpp>
+#include <asio/connect.hpp>
+#include <asio/error_code.hpp>
+#include <asio/io_context.hpp>
+#include <asio/ip/tcp.hpp>
+#include <asio/read.hpp>
+#include <asio/read_until.hpp>
+#include <asio/streambuf.hpp>
+#include <asio/write.hpp>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <istream>
 #include <map>
+#include <memory>
 #include <regex>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace QuikPush
 {

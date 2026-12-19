@@ -25,7 +25,7 @@ constexpr uint32_t Fnv1a32(std::string_view s)
     return hash;
 }
 
-constexpr uint64_t Fnv1a64(const char* str, uint64_t hash = FNV1A_BASIS_64) noexcept
+constexpr uint64_t Fnv1a64(const char* const str, uint64_t hash = FNV1A_BASIS_64) noexcept
 {
     return (*str == '\0') ? hash : Fnv1a64(str + 1, (hash ^ static_cast<uint64_t>(*str)) * FNV1A_PRIME_64);
 }

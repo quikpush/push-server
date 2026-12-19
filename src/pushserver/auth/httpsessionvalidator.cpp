@@ -4,12 +4,20 @@
 
 #include <pushserver/auth/httpsessionvalidator.hpp>
 
+#include <pushserver/auth/isessionvalidator.hpp>
 #include <pushserver/auth/sessionidentity.hpp>
+#include <pushserver/net/httpclientpool.hpp>
+#include <pushserver/net/url.hpp>
 #include <pushserver/utils/logger.hpp>
 
 #include <drogon/HttpRequest.h>
+#include <drogon/HttpTypes.h>
+#include <drogon/utils/coroutine.h>
+#include <stduuid/uuid.h>
+#include <trantor/net/EventLoopThreadPool.h>
 
 #include <cstddef>
+#include <expected>
 #include <optional>
 
 namespace QuikPush

@@ -3,9 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 #include <pushserver/http/requests.hpp>
+#include <pushserver/utils/error.hpp>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <expected>
 #include <string>
 
 namespace QuikPush::Tests

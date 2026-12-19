@@ -4,10 +4,18 @@
 
 #include <tests/support/fakefcmtransport.hpp>
 
+#include <pushserver/net/httpclientpool.hpp>
+
+#include <drogon/utils/coroutine.h>
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace QuikPush::Tests
 {

@@ -4,9 +4,15 @@
 
 #include <pushserver/push/httpfcmtransport.hpp>
 
+#include <pushserver/net/httpclientpool.hpp>
+
 #include <drogon/HttpRequest.h>
+#include <drogon/HttpTypes.h>
+#include <drogon/utils/coroutine.h>
+#include <trantor/net/EventLoopThreadPool.h>
 
 #include <cstddef>
+#include <string>
 #include <utility>
 
 namespace QuikPush

@@ -6,9 +6,18 @@
 
 #include <pushserver/utils/hash.hpp>
 
+#include <fmt/format.h>
+
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <ctime>
 #include <iostream>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace QuikPush
 {
@@ -121,13 +130,13 @@ std::string Logger::FormatMessage(LogLevel level, std::string_view category, std
         }
     }
 
-    result += "[";
+    result += '[';
     result += LevelToString(level);
     result += "] ";
 
     if (!category.empty())
     {
-        result += "[";
+        result += '[';
         result += category;
         result += "] ";
     }

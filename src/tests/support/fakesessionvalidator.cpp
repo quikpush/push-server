@@ -4,6 +4,14 @@
 
 #include <tests/support/fakesessionvalidator.hpp>
 
+#include <pushserver/auth/isessionvalidator.hpp>
+
+#include <drogon/utils/coroutine.h>
+#include <stduuid/uuid.h>
+
+#include <expected>
+#include <string>
+
 namespace QuikPush::Tests
 {
 

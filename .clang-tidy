@@ -22,6 +22,7 @@ Checks: >
   misc-const-correctness,
   misc-definitions-in-headers,
   misc-unused-using-decls,
+  misc-include-cleaner,
   modernize-use-override,
   performance-*,
   -performance-enum-size,
@@ -39,6 +40,10 @@ HeaderFilterRegex: '.*[/\\](include|src)[/\\].*\.hpp$'
 FormatStyle: file
 
 CheckOptions:
+  # These symbols are defined in internal headers, so the check does not see that the public header
+  # (<chrono>, <asio/connect.hpp> and so on) provides them.
+  misc-include-cleaner.IgnoreHeaders: '__msvc_chrono\.hpp;asio[/\\](impl[/\\])?(connect|read|read_until|write)\.hpp'
+
   # 2.2: const on locals, and on the pointer itself (T* const).
   misc-const-correctness.AnalyzeValues: true
   misc-const-correctness.AnalyzeReferences: true

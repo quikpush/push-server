@@ -4,7 +4,11 @@
 
 #include <pushserver/utils/base64.hpp>
 
-#include <cstddef>
+#include <stdint.h>
+
+#include <span>
+#include <string>
+#include <string_view>
 
 namespace QuikPush
 {
@@ -27,7 +31,7 @@ std::string EncodeBase64Url(std::span<const uint8_t> data)
     uint32_t bufferedBits = 0;
     for (const uint8_t byte : data)
     {
-        buffer = (buffer << 8) | byte;
+        buffer = (buffer << static_cast<uint8_t>(8)) | byte;
         bufferedBits += 8;
         while (bufferedBits >= BITS_PER_CHARACTER)
         {
