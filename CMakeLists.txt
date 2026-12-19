@@ -78,6 +78,8 @@ set(PUSHSERVER_FILES
 set(PUSHSERVER_TEST_FILES
     src/tests/support/fakefcmtransport.cpp
     src/tests/support/fakefcmtransport.hpp
+    src/tests/support/fakekratos.cpp
+    src/tests/support/fakekratos.hpp
     src/tests/support/fakepushdevicestore.cpp
     src/tests/support/fakepushdevicestore.hpp
     src/tests/support/fakesessionvalidator.cpp
@@ -88,6 +90,7 @@ set(PUSHSERVER_TEST_FILES
     src/tests/support/signingkey.hpp
     src/tests/test_devicetokenhash.cpp
     src/tests/test_httpapi.cpp
+    src/tests/test_httpapi_auth.cpp
     src/tests/test_httpserver.cpp
     src/tests/test_kratosclient.cpp
     src/tests/test_kratosyamlconfig.cpp

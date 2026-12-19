@@ -109,18 +109,12 @@ PushServer::PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmT
 {
 }
 
-drogon::Task<SubscribeResult> PushServer::Subscribe(std::string sessionToken, std::string deviceToken, std::string platform)
+drogon::Task<SubscribeResult> PushServer::Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform)
 {
-    const std::expected<uuids::uuid, SessionError> userId = co_await m_SessionValidator->ResolveUserId(std::move(sessionToken));
-    if (!userId.has_value())
-    {
-        co_return userId.error() == SessionError::Invalid ? SubscribeResult::InvalidSession : SubscribeResult::Unavailable;
-    }
-
-    const std::string identity = uuids::to_string(*userId);
+    const std::string identity = uuids::to_string(userId);
     const std::string deviceHash = HashDeviceToken(deviceToken);
     PushDevice device{ .DeviceToken = std::move(deviceToken), .Platform = std::move(platform), .LastSeen = std::chrono::system_clock::now() };
-    const PushDeviceUpsertResult result = co_await m_DeviceStore->UpsertDevice(*userId, std::move(device));
+    const PushDeviceUpsertResult result = co_await m_DeviceStore->UpsertDevice(userId, std::move(device));
 
     switch (result)
     {
@@ -139,17 +133,11 @@ drogon::Task<SubscribeResult> PushServer::Subscribe(std::string sessionToken, st
     co_return SubscribeResult::Unavailable;
 }
 
-drogon::Task<UnsubscribeResult> PushServer::Unsubscribe(std::string sessionToken, std::string deviceToken)
+drogon::Task<UnsubscribeResult> PushServer::Unsubscribe(uuids::uuid userId, std::string deviceToken)
 {
-    const std::expected<uuids::uuid, SessionError> userId = co_await m_SessionValidator->ResolveUserId(std::move(sessionToken));
-    if (!userId.has_value())
-    {
-        co_return userId.error() == SessionError::Invalid ? UnsubscribeResult::InvalidSession : UnsubscribeResult::Unavailable;
-    }
-
-    const std::string identity = uuids::to_string(*userId);
+    const std::string identity = uuids::to_string(userId);
     const std::string deviceHash = HashDeviceToken(deviceToken);
-    const PushDeviceRemoveResult result = co_await m_DeviceStore->RemoveDevice(*userId, std::move(deviceToken));
+    const PushDeviceRemoveResult result = co_await m_DeviceStore->RemoveDevice(userId, std::move(deviceToken));
 
     switch (result)
     {

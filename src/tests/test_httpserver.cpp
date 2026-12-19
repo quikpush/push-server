@@ -14,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <drogon/HttpAppFramework.h>
 #include <nlohmann/json.hpp>
+#include <tests/support/fakekratos.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/signingkey.hpp>
 #include <trantor/net/EventLoop.h>
@@ -145,6 +146,9 @@ private:
         const uint16_t port = FindFreePort();
         m_Origin = "http://127.0.0.1:" + std::to_string(port);
 
+        m_Kratos.AddSession(ALICE_TOKEN, ALICE);
+        m_Options.Kratos.PublicUrl = m_Kratos.Url();
+
         Options::PushConfig options;
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
@@ -185,6 +189,7 @@ private:
 
     trantor::EventLoopThreadPool m_Loops; // first, so it outlives the clients that run on it
     Logger m_Logger;
+    FakeKratos m_Kratos;
     Options m_Options;
     std::string m_Origin;
     std::shared_ptr<FakePushDeviceStore> m_Store;
@@ -225,7 +230,7 @@ TEST_CASE("A device registers, gets a push and unregisters over HTTP", "[server]
     CHECK(TestServer::Instance().Store().FindDevice(alice, "phone").has_value());
 
     // The first send has no access token yet, so this covers the OAuth exchange too
-    const HttpResult sent = SendRequestTo(messagesPath, drogon::Post, sendBody, API_KEY);
+    const HttpResult sent = SendRequestTo(messagesPath, drogon::Post, sendBody, ALICE_TOKEN);
     CHECK(sent.Status == 200);
     CHECK(nlohmann::json::parse(sent.Body).at("sent") == 1);
 
@@ -286,6 +291,73 @@ TEST_CASE("HttpClientPool replaces a client whose request timed out", "[server]"
     const drogon::HttpRequestPtr health = drogon::HttpRequest::newHttpRequest();
     health->setPath("/health");
     CHECK(drogon::sync_wait(clients.Send(health, 5.0)).Status == 200);
+}
+
+TEST_CASE("GET /health answers 200 with status ok", "[server]")
+{
+    const HttpResult health = SendRequestTo("/health", drogon::Get, "", "");
+
+    CHECK(health.Status == 200);
+    CHECK(nlohmann::json::parse(health.Body, nullptr, false) == nlohmann::json::parse(R"({"status":"ok"})"));
+}
+
+TEST_CASE("The auth and account routes reach their handlers", "[server]")
+{
+    const HttpResult login = SendRequestTo("/v1/auth/login", drogon::Post, "", "");
+    CHECK(login.Status == 400);
+    CHECK(IsErrorJson(login.Body));
+
+    const HttpResult logout = SendRequestTo("/v1/auth/logout", drogon::Post, "", "");
+    CHECK(logout.Status == 401);
+    CHECK(IsErrorJson(logout.Body));
+
+    const HttpResult registration = SendRequestTo("/v1/auth/register", drogon::Post, "", "");
+    CHECK(registration.Status == 400);
+    CHECK(IsErrorJson(registration.Body));
+
+    const HttpResult validate = SendRequestTo("/v1/auth/validate", drogon::Post, "", "");
+    CHECK(validate.Status == 401);
+    CHECK(IsErrorJson(validate.Body));
+
+    const HttpResult deleteAccount = SendRequestTo("/v1/users/me", drogon::Delete, "", "");
+    CHECK(deleteAccount.Status == 401);
+    CHECK(IsErrorJson(deleteAccount.Body));
+}
+
+TEST_CASE("POST /v1/auth/validate answers 200 with the identity id of a valid session", "[server]")
+{
+    const HttpResult validated = SendRequestTo("/v1/auth/validate", drogon::Post, "", ALICE_TOKEN);
+
+    CHECK(validated.Status == 200);
+    const nlohmann::json json = nlohmann::json::parse(validated.Body, nullptr, false);
+    REQUIRE(json.is_object());
+    CHECK(json.value("identity_id", "") == ALICE);
+}
+
+TEST_CASE("The auth, account and health routes answer other methods with 405", "[server]")
+{
+    const std::vector<std::pair<std::string, drogon::HttpMethod>> wrongMethods{
+        { "/health", drogon::Post },
+        { "/v1/auth/login", drogon::Get },
+        { "/v1/auth/logout", drogon::Put },
+        { "/v1/auth/register", drogon::Get },
+        { "/v1/auth/validate", drogon::Get },
+        { "/v1/users/me", drogon::Post },
+        { "/v1/users/me", drogon::Get },
+    };
+
+    for (const auto& [path, method] : wrongMethods)
+    {
+        INFO(path);
+        const HttpResult result = SendRequestTo(path, method, "{}", "");
+        CHECK(result.Status == 405);
+        CHECK(IsErrorJson(result.Body));
+    }
+}
+
+TEST_CASE("A body of exactly 64 KB is not refused as too large", "[server]")
+{
+    CHECK(SendRequestTo("/v1/devices", drogon::Put, std::string(65536, 'a'), ALICE_TOKEN).Status == 400);
 }
 
 } // namespace QuikPush::Tests

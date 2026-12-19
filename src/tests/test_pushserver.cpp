@@ -34,9 +34,8 @@ namespace QuikPush::Tests
 namespace
 {
 
-constexpr const char* ALICE_TOKEN = "alice-session";
-constexpr const char* BOB_TOKEN = "bob-session";
-constexpr const char* INVALID_TOKEN = "expired-session";
+constexpr std::array<uuids::uuid::value_type, 16> ALICE_USER_ID_BYTES{ { 0x3d, 0x10, 0x04, 0x3a, 0x76, 0x58, 0x4e, 0xac, 0xae, 0xd6, 0xf7, 0x2f, 0xd0, 0x06, 0x7f, 0x4b } };
+constexpr uuids::uuid ALICE_USER_ID(ALICE_USER_ID_BYTES);
 
 constexpr const char* PHONE = "fcm-token-phone";
 constexpr const char* TABLET = "fcm-token-tablet";
@@ -100,7 +99,7 @@ std::vector<uint8_t> DecodeBase64Url(std::string_view encoded)
 }
 
 /**
- * @brief A push server on fakes. Alice and Bob have valid sessions. It starts without logging in to FCM.
+ * @brief A push server on fakes. It starts without logging in to FCM.
  */
 class PushFixture
 {
@@ -111,9 +110,6 @@ protected:
         , m_Store(std::make_shared<FakePushDeviceStore>())
         , m_Logger(LogLevel::Fatal)
     {
-        m_Sessions->AddSession(ALICE_TOKEN, AliceId());
-        m_Sessions->AddSession(BOB_TOKEN, BobId());
-
         m_Options.ProjectId = PROJECT_ID;
         m_Options.ClientEmail = CLIENT_EMAIL;
         m_Options.FcmPrivateKeyPath = SharedSigningKey().Path();
@@ -125,14 +121,14 @@ protected:
         return std::make_unique<PushServer>(m_Options, m_Transport, m_Sessions, m_Store, m_Logger);
     }
 
-    [[nodiscard]] SubscribeResult Subscribe(const std::string& sessionToken, const std::string& deviceToken, const std::string& platform = "android")
+    [[nodiscard]] SubscribeResult Subscribe(uuids::uuid userId, const std::string& deviceToken, const std::string& platform = "android")
     {
-        return drogon::sync_wait(m_Server->Subscribe(sessionToken, deviceToken, platform));
+        return drogon::sync_wait(m_Server->Subscribe(userId, deviceToken, platform));
     }
 
-    [[nodiscard]] UnsubscribeResult Unsubscribe(const std::string& sessionToken, const std::string& deviceToken)
+    [[nodiscard]] UnsubscribeResult Unsubscribe(uuids::uuid userId, const std::string& deviceToken)
     {
-        return drogon::sync_wait(m_Server->Unsubscribe(sessionToken, deviceToken));
+        return drogon::sync_wait(m_Server->Unsubscribe(userId, deviceToken));
     }
 
     /**
@@ -182,27 +178,11 @@ protected:
 
 // Subscribe
 
-TEST_CASE_METHOD(PushFixture, "Subscribe rejects an invalid session and stores nothing", "[push]")
-{
-    CHECK(Subscribe(INVALID_TOKEN, PHONE) == SubscribeResult::InvalidSession);
-
-    CHECK_FALSE(IsStored(AliceId(), PHONE));
-    CHECK(SendAndCollect(AliceId()).empty());
-}
-
-TEST_CASE_METHOD(PushFixture, "Subscribe reports an auth outage apart from an invalid session", "[push]")
-{
-    m_Sessions->SetUnavailable(true);
-
-    CHECK(Subscribe(ALICE_TOKEN, PHONE) == SubscribeResult::Unavailable);
-    CHECK_FALSE(IsStored(AliceId(), PHONE));
-}
-
 TEST_CASE_METHOD(PushFixture, "Subscribe stores a new device under the session's user", "[push]")
 {
     const std::chrono::system_clock::time_point before = std::chrono::system_clock::now();
 
-    REQUIRE(Subscribe(ALICE_TOKEN, PHONE) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Subscribed);
 
     const std::optional<PushDevice> device = m_Store->FindDevice(AliceId(), PHONE);
     REQUIRE(device.has_value());
@@ -216,7 +196,7 @@ TEST_CASE_METHOD(PushFixture, "Subscribe for a known device refreshes its last-s
 {
     SeedDevice(AliceId(), PHONE, std::chrono::days(3));
 
-    REQUIRE(Subscribe(ALICE_TOKEN, PHONE) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Subscribed);
 
     const std::optional<PushDevice> device = m_Store->FindDevice(AliceId(), PHONE);
     REQUIRE(device.has_value());
@@ -226,10 +206,10 @@ TEST_CASE_METHOD(PushFixture, "Subscribe for a known device refreshes its last-s
 
 TEST_CASE_METHOD(PushFixture, "Subscribe for a known device stores its new platform", "[push]")
 {
-    REQUIRE(Subscribe(ALICE_TOKEN, PHONE, "ios") == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE, "ios") == SubscribeResult::Subscribed);
     REQUIRE(SendAndCollect(AliceId()).empty());
 
-    REQUIRE(Subscribe(ALICE_TOKEN, PHONE, "android") == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE, "android") == SubscribeResult::Subscribed);
 
     CHECK(SendAndCollect(AliceId()) == std::vector<std::string>{ PHONE });
 }
@@ -238,13 +218,13 @@ TEST_CASE_METHOD(PushFixture, "Subscribe reports a failed write", "[push]")
 {
     m_Store->SetUpsertFails(true);
 
-    CHECK(Subscribe(ALICE_TOKEN, PHONE) == SubscribeResult::Unavailable);
+    CHECK(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Unavailable);
 }
 
 TEST_CASE_METHOD(PushFixture, "One device can be registered for several users", "[push]")
 {
-    REQUIRE(Subscribe(ALICE_TOKEN, PHONE) == SubscribeResult::Subscribed);
-    REQUIRE(Subscribe(BOB_TOKEN, PHONE) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(BobId(), PHONE) == SubscribeResult::Subscribed);
 
     CHECK(SendAndCollect(AliceId()) == std::vector<std::string>{ PHONE });
     CHECK(SendAndCollect(BobId()) == std::vector<std::string>{ PHONE });
@@ -252,32 +232,20 @@ TEST_CASE_METHOD(PushFixture, "One device can be registered for several users", 
 
 // Unsubscribe
 
-TEST_CASE_METHOD(PushFixture, "Unsubscribe rejects an invalid session and keeps the device", "[push]")
-{
-    REQUIRE(Subscribe(ALICE_TOKEN, PHONE) == SubscribeResult::Subscribed);
-
-    CHECK(Unsubscribe(INVALID_TOKEN, PHONE) == UnsubscribeResult::InvalidSession);
-    CHECK(IsStored(AliceId(), PHONE));
-
-    m_Sessions->SetUnavailable(true);
-    CHECK(Unsubscribe(ALICE_TOKEN, PHONE) == UnsubscribeResult::Unavailable);
-    CHECK(IsStored(AliceId(), PHONE));
-}
-
 TEST_CASE_METHOD(PushFixture, "Unsubscribe does not touch another user's registration of the device", "[push]")
 {
-    REQUIRE(Subscribe(BOB_TOKEN, PHONE) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(BobId(), PHONE) == SubscribeResult::Subscribed);
 
-    CHECK(Unsubscribe(ALICE_TOKEN, PHONE) == UnsubscribeResult::NotFound);
+    CHECK(Unsubscribe(ALICE_USER_ID, PHONE) == UnsubscribeResult::NotFound);
     CHECK(IsStored(BobId(), PHONE));
 }
 
 TEST_CASE_METHOD(PushFixture, "Unsubscribe removes only the named device", "[push]")
 {
-    REQUIRE(Subscribe(ALICE_TOKEN, PHONE) == SubscribeResult::Subscribed);
-    REQUIRE(Subscribe(ALICE_TOKEN, TABLET) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, TABLET) == SubscribeResult::Subscribed);
 
-    CHECK(Unsubscribe(ALICE_TOKEN, PHONE) == UnsubscribeResult::Unsubscribed);
+    CHECK(Unsubscribe(ALICE_USER_ID, PHONE) == UnsubscribeResult::Unsubscribed);
 
     CHECK_FALSE(IsStored(AliceId(), PHONE));
     CHECK(SendAndCollect(AliceId()) == std::vector<std::string>{ TABLET });
@@ -285,20 +253,20 @@ TEST_CASE_METHOD(PushFixture, "Unsubscribe removes only the named device", "[pus
 
 TEST_CASE_METHOD(PushFixture, "Unsubscribe reports a failed delete", "[push]")
 {
-    REQUIRE(Subscribe(ALICE_TOKEN, PHONE) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Subscribed);
     m_Store->SetRemoveFails(true);
 
-    CHECK(Unsubscribe(ALICE_TOKEN, PHONE) == UnsubscribeResult::Unavailable);
+    CHECK(Unsubscribe(ALICE_USER_ID, PHONE) == UnsubscribeResult::Unavailable);
 }
 
 TEST_CASE_METHOD(PushFixture, "Devices registered through one instance are reached by another on the same store", "[push]")
 {
     const std::unique_ptr<PushServer> otherInstance = CreateServer();
-    REQUIRE(drogon::sync_wait(otherInstance->Subscribe(ALICE_TOKEN, PHONE, "android")) == SubscribeResult::Subscribed);
+    REQUIRE(drogon::sync_wait(otherInstance->Subscribe(ALICE_USER_ID, PHONE, "android")) == SubscribeResult::Subscribed);
 
     CHECK(SendAndCollect(AliceId()) == std::vector<std::string>{ PHONE });
 
-    REQUIRE(Unsubscribe(ALICE_TOKEN, PHONE) == UnsubscribeResult::Unsubscribed);
+    REQUIRE(Unsubscribe(ALICE_USER_ID, PHONE) == UnsubscribeResult::Unsubscribed);
     const std::expected<SendSummary, Error> summary = drogon::sync_wait(otherInstance->SendToUser(AliceId(), PingData(), ""));
     REQUIRE(summary.has_value());
     CHECK(summary->Sent == 0);
@@ -325,9 +293,9 @@ TEST_CASE_METHOD(PushFixture, "SendToUser returns an error when the store cannot
 
 TEST_CASE_METHOD(PushFixture, "SendToUser sends only to android devices and counts the others as skipped", "[push]")
 {
-    REQUIRE(Subscribe(ALICE_TOKEN, PHONE) == SubscribeResult::Subscribed);
-    REQUIRE(Subscribe(ALICE_TOKEN, IPHONE, "ios") == SubscribeResult::Subscribed);
-    REQUIRE(Subscribe(ALICE_TOKEN, TABLET) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, IPHONE, "ios") == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, TABLET) == SubscribeResult::Subscribed);
 
     const SendSummary summary = Send(AliceId());
 
@@ -658,7 +626,7 @@ TEST_CASE_METHOD(PushFixture, "Subscribe and send can run in parallel", "[push][
             threads.emplace_back([this, thread]() {
                 for (int i = 0; i < devicesPerThread; ++i)
                 {
-                    static_cast<void>(drogon::sync_wait(m_Server->Subscribe(ALICE_TOKEN, "device-" + std::to_string(thread) + "-" + std::to_string(i), "android")));
+                    static_cast<void>(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, "device-" + std::to_string(thread) + "-" + std::to_string(i), "android")));
                 }
             });
         }

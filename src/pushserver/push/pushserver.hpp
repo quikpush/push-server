@@ -87,12 +87,12 @@ public:
      * @param deviceToken The device's FCM or APNs token.
      * @param platform "android" or "ios"; only android devices are sent to for now.
      */
-    [[nodiscard]] drogon::Task<SubscribeResult> Subscribe(std::string sessionToken, std::string deviceToken, std::string platform);
+    [[nodiscard]] drogon::Task<SubscribeResult> Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform);
 
     /**
      * @brief Removes a device from the session's user. Other users registered on the same device keep it.
      */
-    [[nodiscard]] drogon::Task<UnsubscribeResult> Unsubscribe(std::string sessionToken, std::string deviceToken);
+    [[nodiscard]] drogon::Task<UnsubscribeResult> Unsubscribe(uuids::uuid userId, std::string deviceToken);
 
     /**
      * @brief Sends a push to every device of a user, and removes the devices that are expired or gone.

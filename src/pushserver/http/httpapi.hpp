@@ -84,7 +84,7 @@ public:
     /**
      * @brief POST /v1/auth/register
      */
-    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Register(drogon::HttpRequestPtr request);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> RegisterUser(drogon::HttpRequestPtr request);
 
     /**
      * @brief POST /v1/auth/validate
@@ -95,6 +95,10 @@ public:
      * @brief DELETE /v1/users/me
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
+
+private:
+    [[nodiscard]] drogon::Task<std::expected<uuids::uuid, drogon::HttpResponsePtr>> ExtractUuid(drogon::HttpRequestPtr request, std::string_view userIdText = "");
+    [[nodiscard]] drogon::Task<std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr>> ExtractUuidAndSession(drogon::HttpRequestPtr request, std::string_view userIdText = "");
 
 private:
     /**
