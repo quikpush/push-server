@@ -241,6 +241,7 @@ void ReadServerOptions(const toml::value& data, Options::ServerConfig& options, 
         ReadTomlValue(server, "max_pending_sends", options.MaxPendingSends, category, holder);
         ReadTomlValue(server, "api_key", options.ApiKey, category, holder);
         ReadAllowedOrigins(server, options.AllowedOrigins, holder);
+        ReadTomlValue(server, "registration_allowed", options.RegistrationAllowed, category, holder);
     }
 
     if (options.ApiKey.size() < MIN_API_KEY_LENGTH)

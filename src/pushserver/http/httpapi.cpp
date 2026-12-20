@@ -276,6 +276,7 @@ HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, siz
     , m_DeviceRequests(maxPendingSends)
     , m_DeviceStore(std::move(deviceStore))
     , m_Logger(logger)
+    , m_Options(options)
     , m_Kratos(options.Kratos.AdminUrl, options.Kratos.PublicUrl)
     , m_Cors(options.Server.AllowedOrigins)
 {
@@ -529,6 +530,11 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Logout(drogon::HttpRequestPtr req
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::RegisterUser(drogon::HttpRequestPtr request)
 {
+    if (!m_Options.Server.RegistrationAllowed)
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "/v1/auth/register is not current available");
+    }
+
     std::expected<RegisterRequest, Error> registerRequest = ParseRegisterRequest(request->getBody());
     if (!registerRequest.has_value())
     {

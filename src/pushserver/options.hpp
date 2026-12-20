@@ -31,6 +31,7 @@ struct Options
         std::string ApiKey;
         uint32_t MaxPendingSends = 1000;
         std::vector<std::string> AllowedOrigins; // websites that may call the account endpoints
+        bool RegistrationAllowed = false;
     } Server;
 
     struct KratosConfig final
