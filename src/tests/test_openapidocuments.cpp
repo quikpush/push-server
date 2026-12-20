@@ -1,0 +1,98 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <pushserver/http/openapidocuments.hpp>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <yaml-cpp/yaml.h>
+
+#include <cstddef>
+#include <map>
+#include <set>
+#include <string>
+
+namespace QuikPush::Tests
+{
+
+namespace
+{
+
+using TagNames = std::map<std::string, std::string>;
+
+/**
+ * @brief Checks that two nodes are the same, apart from the text that is translated and the names of the tags.
+ * @param tags The French name of each English tag.
+ */
+void CheckSameStructure(const YAML::Node& english, const YAML::Node& french, const std::string& path, const TagNames& tags) // NOLINT(misc-no-recursion)
+{
+    static const std::set<std::string> TRANSLATED_KEYS{ "title", "summary", "description" };
+
+    INFO(path);
+    REQUIRE(french.IsDefined());
+    REQUIRE(english.Type() == french.Type());
+
+    if (english.IsMap())
+    {
+        CHECK(english.size() == french.size());
+        for (const YAML::detail::iterator_value& entry : english)
+        {
+            const std::string key = entry.first.as<std::string>();
+            const std::string childPath = fmt::format("{}/{}", path, key);
+            INFO(childPath);
+            const YAML::Node translated = french[key];
+            REQUIRE(translated.IsDefined());
+            if (TRANSLATED_KEYS.contains(key) && entry.second.IsScalar())
+            {
+                REQUIRE(translated.IsScalar());
+                CHECK_FALSE(translated.Scalar().empty());
+            }
+            else if (key == "tags" && !path.empty())
+            {
+                REQUIRE(entry.second.size() == translated.size());
+                for (size_t index = 0; index < entry.second.size(); ++index)
+                {
+                    CHECK(tags.at(entry.second[index].as<std::string>()) == translated[index].as<std::string>());
+                }
+            }
+            else if (key != "tags")
+            {
+                CheckSameStructure(entry.second, translated, childPath, tags);
+            }
+        }
+    }
+    else if (english.IsSequence())
+    {
+        REQUIRE(english.size() == french.size());
+        for (size_t index = 0; index < english.size(); ++index)
+        {
+            CheckSameStructure(english[index], french[index], fmt::format("{}/{}", path, index), tags);
+        }
+    }
+    else
+    {
+        CHECK(english.Scalar() == french.Scalar());
+    }
+}
+
+} // namespace
+
+TEST_CASE("The French OpenAPI description has the same structure as the English one", "[openapi]")
+{
+    const YAML::Node english = YAML::Load(std::string{ OpenApiEnglish() });
+    const YAML::Node french = YAML::Load(std::string{ OpenApiFrench() });
+
+    REQUIRE(english["tags"].size() == french["tags"].size());
+    TagNames tags;
+    for (size_t index = 0; index < english["tags"].size(); ++index)
+    {
+        tags[english["tags"][index]["name"].as<std::string>()] = french["tags"][index]["name"].as<std::string>();
+        CHECK(french["tags"][index]["description"].IsDefined());
+    }
+
+    CheckSameStructure(english, french, "", tags);
+}
+
+} // namespace QuikPush::Tests

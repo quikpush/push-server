@@ -1,0 +1,638 @@
+openapi: 3.1.0
+
+info:
+  title: QuikPush Push Server
+  version: 0.1.0
+  summary: Register devices and send pushes to all devices of a user.
+  description: |
+    Apps register their devices, and pushes go to all devices of a user through Firebase Cloud
+    Messaging (FCM). Accounts and sessions are held by Ory Kratos.
+
+    - Request bodies are JSON objects of up to 65536 bytes, nested at most 16 levels deep. Unknown
+      fields are ignored, and the `Content-Type` header is not checked.
+    - Errors are answered with `{"error": "<reason>"}`. The only exception is `413`, which has no body.
+    - When Kratos refuses a request, its status code and message are passed on. An operation can
+      therefore answer a status that is not listed for it; the `default` response covers those.
+    - An unknown path is answered with `404` and an unsupported method with `405`.
+  license:
+    name: AGPL-3.0-only, with additional terms in NOTICE
+    identifier: AGPL-3.0-only
+
+servers:
+  - url: https://api.quikpu.sh
+
+tags:
+  - name: auth
+    description: Log in, log out and check sessions.
+  - name: account
+    description: Create and delete accounts.
+  - name: devices
+    description: Register the devices that receive pushes.
+  - name: messages
+    description: Send pushes.
+  - name: health
+    description: Server status.
+  - name: docs
+    description: This description of the API.
+
+security:
+  - sessionToken: []
+
+paths:
+  /v1/auth/register:
+    post:
+      tags: [account]
+      operationId: registerUser
+      summary: Create an account
+      description: Creates the account but no session; log in afterwards to get a session token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "200":
+          description: The account was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterResponse"
+        "400":
+          description: The body is invalid, or Kratos refused the values, for example the password.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: "Missing 'email' field in request body"
+        "409":
+          description: Kratos already has an account with this username.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "503":
+          $ref: "#/components/responses/KratosUnavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in with a username and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: A session was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          description: |
+            The body is invalid, or the username or password is wrong. The answer does not tell which
+            of the two was wrong.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: "Missing 'password' field in request body"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "503":
+          $ref: "#/components/responses/KratosUnavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Revoke the session
+      description: Takes no body. The session token stops working.
+      responses:
+        "200":
+          description: The session was revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogoutResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/KratosUnavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
+  /v1/auth/validate:
+    post:
+      tags: [auth]
+      operationId: validateSession
+      summary: Check a session token
+      description: Takes no body.
+      responses:
+        "200":
+          description: The session is valid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidateResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/KratosUnavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
+  /v1/users/me:
+    delete:
+      tags: [account]
+      operationId: deleteAccount
+      summary: Delete the account of the session
+      description: |
+        Takes no body. Removes all registered devices of the user first, then the account. When a later
+        step fails, devices that were already removed stay removed.
+      responses:
+        "200":
+          description: The account and its devices were deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteAccountResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          description: The devices could not be read or removed. The account was not deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
+  /v1/devices:
+    put:
+      tags: [devices]
+      operationId: registerDevice
+      summary: Register a device
+      description: |
+        Registers the device for the user of the session, or refreshes it when it is already registered.
+        Apps call this at every start, which also keeps the device from expiring. A device can be
+        registered for several users.
+      security:
+        - sessionToken: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterDeviceRequest"
+      responses:
+        "204":
+          description: The device is registered.
+        "400":
+          $ref: "#/components/responses/InvalidDeviceRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+    delete:
+      tags: [devices]
+      operationId: removeDevice
+      summary: Remove a device
+      description: |
+        Removes the device from the user of the session. Other users registered on the same device keep
+        it. This `DELETE` needs a body.
+      security:
+        - sessionToken: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemoveDeviceRequest"
+      responses:
+        "204":
+          description: The device was removed.
+        "400":
+          $ref: "#/components/responses/InvalidDeviceRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: The device is not registered for this user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: the device is not registered for this user
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
+  /v1/users/{user-id}/messages:
+    post:
+      tags: [messages]
+      operationId: sendMessage
+      summary: Send a push to all devices of a user
+      description: |
+        The session must belong to the user in the path, so users can only send to their own devices.
+        Only Android devices are sent to; iOS devices are skipped.
+      parameters:
+        - name: user-id
+          in: path
+          required: true
+          description: The `identity_id` of the user. Upper and lower case are the same.
+          schema:
+            type: string
+            format: uuid
+          example: 3d10043a-7658-4eac-aed6-f72fd0067f4b
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendRequest"
+      responses:
+        "200":
+          description: |
+            `wait` was true and the send is done. Check the counts: this is also the answer when no
+            device got the push.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendSummary"
+        "202":
+          description: |
+            `wait` was false or missing. The push is sent in the background, and a failure there is only
+            logged by the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcceptedStatus"
+        "400":
+          description: The body is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: data values must be strings
+        "401":
+          description: |
+            The session token is missing, malformed or not valid, or it belongs to a user other than the
+            one in the path.
+          headers:
+            WWW-Authenticate:
+              $ref: "#/components/headers/BearerChallenge"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: "Session token doesn't match userId"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Check that the server runs
+      description: Does not check the database, Kratos or FCM.
+      security: []
+      responses:
+        "200":
+          description: The server runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  /openapi.yaml:
+    get:
+      tags: [docs]
+      operationId: getOpenApi
+      summary: Get this description in English
+      description: Can be read from any website.
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI description.
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /openapi.fr.yaml:
+    get:
+      tags: [docs]
+      operationId: getOpenApiFrench
+      summary: Get this description in French
+      description: Can be read from any website.
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI description.
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    sessionToken:
+      type: http
+      scheme: bearer
+      description: |
+        The `session_token` from `POST /v1/auth/login`: 1 to 8192 visible ASCII characters. The two
+        `/v1/devices` operations also accept it in the body as `session_token`; the header wins when
+        both are there.
+
+  headers:
+    BearerChallenge:
+      description: Sent with every 401.
+      schema:
+        type: string
+        const: Bearer
+
+  responses:
+    InvalidDeviceRequest:
+      description: The body is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: device_token must be a string of 1 to 2048 visible ASCII characters
+    Unauthorized:
+      description: The session token is missing, malformed or not valid.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerChallenge"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: a valid session token is required
+    BodyTooLarge:
+      description: The body is larger than 65536 bytes. This answer has no body, and the connection is closed.
+    KratosUnavailable:
+      description: Kratos is not available. Try again later.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unavailable:
+      description: |
+        Kratos or the database is not available, too many requests are in progress, or the server is
+        shutting down. Try again later.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: the server is busy or shutting down
+    KratosError:
+      description: Another error, with the status code from Kratos, or `500` for an unexpected server error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: The reason, for people to read. Do not match on it.
+
+    IdentityId:
+      type: string
+      format: uuid
+      description: The user's id.
+      examples:
+        - 3d10043a-7658-4eac-aed6-f72fd0067f4b
+
+    DeviceToken:
+      type: string
+      minLength: 1
+      maxLength: 2048
+      pattern: "^[!-~]+$"
+      description: The FCM token of the device, in visible ASCII characters.
+
+    BodySessionToken:
+      type: string
+      minLength: 1
+      maxLength: 8192
+      pattern: "^[!-~]+$"
+      description: The session token, for callers that cannot set the `Authorization` header. The header wins.
+
+    RegisterRequest:
+      type: object
+      required: [username, password, email]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+          description: Kratos decides which passwords are accepted.
+        email:
+          type: string
+          description: Stored as the recovery email. Kratos decides which values are accepted.
+      examples:
+        - username: dave
+          password: a-long-example-password
+          email: dave@example.com
+
+    RegisterResponse:
+      type: object
+      required: [username, identity_id]
+      properties:
+        username:
+          type: string
+        identity_id:
+          $ref: "#/components/schemas/IdentityId"
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+      examples:
+        - username: dave
+          password: a-long-example-password
+
+    LoginResponse:
+      type: object
+      required: [username, session_token, identity_id]
+      properties:
+        username:
+          type: string
+        session_token:
+          type: string
+          description: "Send it as `Authorization: Bearer <session_token>`."
+        identity_id:
+          $ref: "#/components/schemas/IdentityId"
+
+    LogoutResponse:
+      type: object
+      required: [session_token, success]
+      properties:
+        session_token:
+          type: string
+          description: The token that was revoked.
+        success:
+          type: boolean
+          const: true
+
+    ValidateResponse:
+      type: object
+      required: [identity_id]
+      properties:
+        identity_id:
+          $ref: "#/components/schemas/IdentityId"
+
+    DeleteAccountResponse:
+      type: object
+      required: [identity_id, success]
+      properties:
+        identity_id:
+          $ref: "#/components/schemas/IdentityId"
+        success:
+          type: boolean
+          const: true
+
+    RegisterDeviceRequest:
+      type: object
+      required: [device_token, platform]
+      properties:
+        device_token:
+          $ref: "#/components/schemas/DeviceToken"
+        platform:
+          type: string
+          enum: [android, ios]
+          description: iOS devices can register but are not sent to yet.
+        session_token:
+          $ref: "#/components/schemas/BodySessionToken"
+      examples:
+        - device_token: example-fcm-token
+          platform: android
+
+    RemoveDeviceRequest:
+      type: object
+      required: [device_token]
+      properties:
+        device_token:
+          $ref: "#/components/schemas/DeviceToken"
+        session_token:
+          $ref: "#/components/schemas/BodySessionToken"
+      examples:
+        - device_token: example-fcm-token
+
+    SendRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          description: |
+            Strings for the app. All keys and values together are at most 4096 bytes. FCM reserves the
+            keys `from`, `message_type`, `google.*` and `gcm.*`.
+          minProperties: 1
+          propertyNames:
+            minLength: 1
+            not:
+              pattern: "^(from$|message_type$|google\\.|gcm\\.)"
+          additionalProperties:
+            type: string
+        exclude_device_token:
+          description: A device that gets no push, such as the one that made the change.
+          $ref: "#/components/schemas/DeviceToken"
+        wait:
+          type: boolean
+          default: false
+          description: True answers after sending, false answers right away.
+      examples:
+        - data:
+            type: new_mail
+          exclude_device_token: example-fcm-token
+          wait: false
+
+    SendSummary:
+      type: object
+      description: How many devices are in each state. The excluded device is not counted.
+      required: [sent, failed, removed, skipped]
+      properties:
+        sent:
+          type: integer
+          minimum: 0
+          description: FCM accepted the push.
+        failed:
+          type: integer
+          minimum: 0
+          description: The push failed. The device stays registered, and a later push may work.
+        removed:
+          type: integer
+          minimum: 0
+          description: The device had expired or is no longer known to FCM, and was removed.
+        skipped:
+          type: integer
+          minimum: 0
+          description: The device is on a platform that is not sent to yet (iOS).
+      examples:
+        - sent: 1
+          failed: 0
+          removed: 0
+          skipped: 0
+
+    AcceptedStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: accepted
+
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok

@@ -16,6 +16,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace QuikPush::Tests
 {
@@ -72,6 +73,7 @@ TEST_CASE("ParseOptions fills in defaults", "[options]")
     CHECK(options->Server.Port == 8080);
     CHECK(options->Server.Threads == 0);
     CHECK(options->Server.MaxPendingSends == 1000);
+    CHECK(options->Server.AllowedOrigins.empty());
     CHECK(options->Kratos.PublicUrl == "https://auth.example.com/session");
     CHECK(options->Kratos.ConfigFile == "config/kratos/kratos.yml");
     CHECK(options->Push.ProjectId == "my-project");
@@ -115,6 +117,19 @@ TEST_CASE("ParseOptions names the invalid option", "[options]")
     CHECK(ErrorFor(ConfigWith("[push]\n", "[push]\ndevice_expiry_days = 0\n")).find("push.device_expiry_days") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("\"quikpush\"", "7")).find("database.username") != std::string::npos);
     CHECK(ErrorFor(std::string(MINIMAL_CONFIG) + "[logging]\nlevel = \"loud\"\n").find("logging.level") != std::string::npos);
+}
+
+TEST_CASE("ParseOptions reads the allowed origins", "[options]")
+{
+    const std::expected<Options, Error> options = ParseOptions(ConfigWith("[server]\n", "[server]\nallowed_origins = [\"https://quikpu.sh\", \"http://localhost:5173\"]\n"));
+    REQUIRE(options.has_value());
+    CHECK(options->Server.AllowedOrigins == std::vector<std::string>{ "https://quikpu.sh", "http://localhost:5173" });
+
+    for (const char* const invalid : { "\"https://quikpu.sh\"", "[7]", "[\"*\"]", "[\"quikpu.sh\"]", "[\"https://quikpu.sh/\"]", "[\"https://quikpu.sh/app\"]", "[\"https://QuikPu.sh\"]" })
+    {
+        INFO(invalid);
+        CHECK(ErrorFor(ConfigWith("[server]\n", std::string("[server]\nallowed_origins = ") + invalid + "\n")).find("server.allowed_origins") != std::string::npos);
+    }
 }
 
 TEST_CASE("ParseOptions never quotes a configured value", "[options]")

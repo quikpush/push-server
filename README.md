@@ -1,8 +1,8 @@
 # QuikPush Push Server
 
-The core push server for QuikPush. Apps register their devices with it, and backends
-send push messages as JSON to all devices of a user. Delivery goes through Firebase
-Cloud Messaging (FCM).
+The core push server for QuikPush. Apps register their devices with it, and push
+messages are sent as JSON to all devices of a user. Delivery goes through Firebase
+Cloud Messaging (FCM). Accounts and sessions are held by [Ory Kratos](https://www.ory.sh/kratos/).
 
 ## Status
 
@@ -15,9 +15,11 @@ You need:
 
 - A Postgres database. The server creates its table, not the database.
 - A Firebase service account, for its project id, client email and private key.
-- An HTTP endpoint that checks the session tokens of your app. The server sends it an
-  empty `POST` with `Authorization: Bearer <session token>`. It answers `200` with
-  `{"identity_id": "<user uuid>"}`, or `401` or `403` for an invalid session.
+- An Ory Kratos server, reachable over plain HTTP. In the `[kratos]` section, set
+  `public_url` and `admin_url` to its two APIs and `config` to the path of its
+  configuration file, which the server reads too. See
+  [config/kratos/kratos.yml](config/kratos/kratos.yml) for an example. The server waits
+  up to 30 seconds for Kratos at startup and stops if it is not ready.
 - A reverse proxy that handles TLS, because the server speaks plain HTTP.
 
 Copy [config/server.toml](config/server.toml), fill it in, and start the server:
@@ -31,7 +33,26 @@ on Windows.
 
 ## API
 
-Bodies are JSON, up to 64 KB. Errors are answered with `{"error": "<reason>"}`.
+The full description is in [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1), with a
+French version in [docs/openapi.fr.yaml](docs/openapi.fr.yaml). Change both together: a test
+checks that they have the same structure. The server also answers with them at
+`GET /openapi.yaml` and `GET /openapi.fr.yaml`.
+
+Bodies are JSON, up to 64 KB. Errors are answered with `{"error": "<reason>"}`, except
+`413`, which has no body.
+
+### Accounts and sessions
+
+| Request | Body | Answer |
+|---------|------|--------|
+| `POST /v1/auth/register` | `{"username": "...", "password": "...", "email": "..."}` | `200` with `username` and `identity_id`. It does not log in. |
+| `POST /v1/auth/login` | `{"username": "...", "password": "..."}` | `200` with `username`, `session_token` and `identity_id`. |
+| `POST /v1/auth/validate` | None | `200` with `identity_id` when the session is valid. |
+| `POST /v1/auth/logout` | None | `200` with `session_token` and `success`. The token stops working. |
+| `DELETE /v1/users/me` | None | `200` with `identity_id` and `success`. Deletes the account and its devices. |
+
+The last three need `Authorization: Bearer <session token>`. The `identity_id` is the
+user's UUID.
 
 ### Register a device
 
@@ -60,11 +81,12 @@ The answer is `204`, or `404` when the device is not registered for this user.
 
 ### Send a push
 
-Called by your backend with the API key from the configuration file.
+Called with a session token of the user in the path, so users can only send to their own
+devices.
 
 ```
 POST /v1/users/<user uuid>/messages
-Authorization: Bearer <API key>
+Authorization: Bearer <session token>
 
 {"data": {"type": "new_mail"}, "exclude_device_token": "<FCM token>", "wait": false}
 ```
@@ -82,12 +104,23 @@ to FCM. A skipped one is an iOS device.
 
 | Code | Meaning |
 |------|---------|
-| `400` | The body or the user id is invalid. |
-| `401` | The session token or the API key is missing or invalid. |
+| `400` | The body is invalid, or the username or password is wrong. |
+| `401` | The session token is missing or invalid, or belongs to another user. |
 | `413` | The body is too large. |
-| `503` | The database or the auth service is not available, too many sends are pending, or the server is shutting down. Try again later. |
+| `500` | An unexpected error, or the devices of an account could not be removed. |
+| `503` | The database or Kratos is not available, too many requests are in progress, or the server is shutting down. Try again later. |
+
+Other errors from Kratos keep their status code, such as `409` for a username that is
+already taken.
 
 `GET /health` answers `200` while the server runs.
+
+### Calls from a website
+
+Browsers only let a website call the API when its origin is allowed. List the origins in
+`allowed_origins` in the `[server]` section, for example `["https://quikpu.sh"]`; it is
+empty by default. This covers the requests under "Accounts and sessions" only. The two
+OpenAPI files can be read from any website.
 
 ## Build
 

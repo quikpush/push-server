@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <pushserver/http/cors.hpp>
 #include <pushserver/http/requests.hpp>
 #include <pushserver/kratos/kratosclient.hpp>
 #include <pushserver/push/pushserver.hpp>
@@ -114,6 +115,7 @@ private:
     Logger& m_Logger;
 
     KratosClient m_Kratos;
+    CorsPolicy m_Cors;
 };
 
 } // namespace QuikPush

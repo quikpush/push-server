@@ -5,6 +5,7 @@
 #include <pushserver/http/httpapi.hpp>
 
 #include <pushserver/data/ipushdevicestore.hpp>
+#include <pushserver/http/openapidocuments.hpp>
 #include <pushserver/http/requests.hpp>
 #include <pushserver/kratos/types.hpp>
 #include <pushserver/options.hpp>
@@ -224,6 +225,19 @@ drogon::HttpResponsePtr CreateNoContentResponse()
 }
 
 /**
+ * @brief Answers with the OpenAPI description, which is public, so every website may read it.
+ */
+drogon::HttpResponsePtr CreateOpenApiResponse(std::string_view document)
+{
+    drogon::HttpResponsePtr response = drogon::HttpResponse::newHttpResponse();
+    response->setContentTypeString("application/yaml; charset=utf-8");
+    response->addHeader("Access-Control-Allow-Origin", "*");
+    response->addHeader("Cache-Control", "public, max-age=300");
+    response->setBody(std::string{ document });
+    return response;
+}
+
+/**
  * @brief Picks the session token: the Authorization header wins over the body.
  * @return The token, or std::nullopt when there is none or it could not be passed on in a header.
  */
@@ -263,6 +277,7 @@ HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, siz
     , m_DeviceStore(std::move(deviceStore))
     , m_Logger(logger)
     , m_Kratos(options.Kratos.AdminUrl, options.Kratos.PublicUrl)
+    , m_Cors(options.Server.AllowedOrigins)
 {
 }
 
@@ -276,6 +291,10 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     const std::function<drogon::HttpResponsePtr(drogon::HttpStatusCode)> createErrorPage = [](drogon::HttpStatusCode status) { return CreateErrorResponse(status, drogon::statusCodeToString(status)); };
     app.setCustomErrorHandler(std::function<drogon::HttpResponsePtr(drogon::HttpStatusCode)>(createErrorPage));
 
+    // Before routing, because Drogon refuses an OPTIONS request with 403 when the path has no handler for it
+    app.registerSyncAdvice([this](const drogon::HttpRequestPtr& request) -> drogon::HttpResponsePtr { return m_Cors.AnswerPreflight(request); });
+    app.registerPreSendingAdvice([this](const drogon::HttpRequestPtr& request, const drogon::HttpResponsePtr& response) { m_Cors.AddHeaders(request, response); });
+
     // Moved in below, because Drogon keeps a mere reference to a handler that is passed as an lvalue
     auto subscribe = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Subscribe(std::move(request)); };
     auto unsubscribe = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Unsubscribe(std::move(request)); };
@@ -286,6 +305,8 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto validate = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Validate(std::move(request)); };
     auto deleteAccount = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteAccount(std::move(request)); };
     auto health = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateStatusResponse(drogon::k200OK, "ok")); };
+    auto openApiEnglish = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiEnglish())); };
+    auto openApiFrench = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiFrench())); };
 
     app.registerHandler("/v1/devices", std::move(subscribe), { drogon::Put });
     app.registerHandler("/v1/devices", std::move(unsubscribe), { drogon::Delete });
@@ -296,6 +317,8 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerHandler("/v1/auth/validate", std::move(validate), { drogon::Post });
     app.registerHandler("/v1/users/me", std::move(deleteAccount), { drogon::Delete });
     app.registerHandler("/health", std::move(health), { drogon::Get });
+    app.registerHandler("/openapi.yaml", std::move(openApiEnglish), { drogon::Get });
+    app.registerHandler("/openapi.fr.yaml", std::move(openApiFrench), { drogon::Get });
 }
 
 void HttpApi::Close()

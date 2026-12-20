@@ -190,6 +190,44 @@ bool IsProjectIdCharacter(char character)
     return (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '-';
 }
 
+/**
+ * @brief Reads the origins and checks that each is written the way browsers send it, or it would never match.
+ */
+void ReadAllowedOrigins(const toml::table& server, std::vector<std::string>& origins, FailureHolder& holder)
+{
+    constexpr const char* message = "server.allowed_origins must be a list of origins such as \"https://example.com\", in lower case and without a path";
+    if (!server.contains("allowed_origins"))
+    {
+        return;
+    }
+
+    const toml::value& entry = server.at("allowed_origins");
+    if (!entry.is_array())
+    {
+        holder.Fail(message);
+        return;
+    }
+
+    for (const toml::value& item : entry.as_array())
+    {
+        if (!item.is_string())
+        {
+            holder.Fail(message);
+            return;
+        }
+
+        const std::string& origin = item.as_string();
+        const std::expected<Url, Error> url = ParseUrl(origin);
+        const bool hasUpperCase = std::ranges::any_of(origin, [](char character) { return character >= 'A' && character <= 'Z'; });
+        if (!url.has_value() || url->Origin != origin || hasUpperCase)
+        {
+            holder.Fail(message);
+            return;
+        }
+        origins.push_back(origin);
+    }
+}
+
 void ReadServerOptions(const toml::value& data, Options::ServerConfig& options, FailureHolder& holder)
 {
     constexpr const char* category = "server";
@@ -202,6 +240,7 @@ void ReadServerOptions(const toml::value& data, Options::ServerConfig& options, 
         ReadTomlValue(server, "threads", options.Threads, category, holder);
         ReadTomlValue(server, "max_pending_sends", options.MaxPendingSends, category, holder);
         ReadTomlValue(server, "api_key", options.ApiKey, category, holder);
+        ReadAllowedOrigins(server, options.AllowedOrigins, holder);
     }
 
     if (options.ApiKey.size() < MIN_API_KEY_LENGTH)

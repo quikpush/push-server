@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace QuikPush
 {
@@ -29,6 +30,7 @@ struct Options
         uint16_t Threads = 0; // 0 means one per CPU core
         std::string ApiKey;
         uint32_t MaxPendingSends = 1000;
+        std::vector<std::string> AllowedOrigins; // websites that may call the account endpoints
     } Server;
 
     struct KratosConfig final
