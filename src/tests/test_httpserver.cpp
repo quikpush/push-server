@@ -163,6 +163,7 @@ private:
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Options.Kratos.PublicUrl = m_Kratos.Url();
         m_Options.Server.AllowedOrigins = { WEBSITE };
+        m_Options.Server.RegistrationAllowed = true;
 
         Options::PushConfig options;
         options.ProjectId = "quikpush-test";

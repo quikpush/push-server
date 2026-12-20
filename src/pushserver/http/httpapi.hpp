@@ -113,6 +113,7 @@ private:
     OperationLimiter m_DeviceRequests;
     std::shared_ptr<IPushDeviceStore> m_DeviceStore;
     Logger& m_Logger;
+    const Options& m_Options;
 
     KratosClient m_Kratos;
     CorsPolicy m_Cors;
