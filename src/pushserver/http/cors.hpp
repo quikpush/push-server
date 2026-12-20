@@ -14,7 +14,7 @@ namespace QuikPush
 {
 
 /**
- * @brief Lets the configured websites call the account endpoints from a browser. Cookies are never allowed.
+ * @brief Lets the configured websites call the account and messages endpoints from a browser. Cookies are never allowed.
  */
 class CorsPolicy final
 {
