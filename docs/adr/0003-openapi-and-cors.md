@@ -7,8 +7,9 @@ Proposed, 2026-12-19.
 ## Context
 
 The website shows an API reference built from the OpenAPI file, in English and French, and lets
-people manage their account. Both are requests from a browser to another origin, which the server
-did not allow. The reference should also describe the server that is running, not another version.
+people manage their account and send messages to their own devices. All are requests from a browser
+to another origin, which the server did not allow. The reference should also describe the server that
+is running, not another version.
 
 ## Decision
 
@@ -18,8 +19,8 @@ did not allow. The reference should also describe the server that is running, no
   the text can differ.
 - The two files are public and can be read from any origin.
 - Other cross-origin requests are allowed only for the origins in `allowed_origins`, and only to the
-  five account endpoints that the website uses. The list is empty by default. A value that is not an
-  exact origin stops the server at startup.
+  five account endpoints and the messages endpoint that the website uses. The list is empty by
+  default. A value that is not an exact origin stops the server at startup.
 - Cookies are never allowed in cross-origin requests. Sessions use the `Authorization` header.
 
 ## Consequences
@@ -27,5 +28,4 @@ did not allow. The reference should also describe the server that is running, no
 - A change to the API must be written in both files.
 - Changing the text of the description needs a new build of the server.
 - The website shows no reference while the server is down.
-- Websites cannot register devices or send pushes from a browser. That needs a change to the list of
-  endpoints.
+- Websites cannot register devices from a browser. That needs a change to the list of endpoints.
