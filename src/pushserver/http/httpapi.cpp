@@ -532,7 +532,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::RegisterUser(drogon::HttpRequestP
 {
     if (!m_Options.Server.RegistrationAllowed)
     {
-        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "/v1/auth/register is not current available");
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "/v1/auth/register is not currently available");
     }
 
     std::expected<RegisterRequest, Error> registerRequest = ParseRegisterRequest(request->getBody());

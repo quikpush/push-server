@@ -69,6 +69,8 @@ protected:
     {
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Kratos.AddSession(BOB_TOKEN, BOB);
+
+        m_Options.Server.RegistrationAllowed = true;
     }
 
     [[nodiscard]] static drogon::HttpRequestPtr CreateRequest(const std::string& body, const std::string& bearerToken = std::string())

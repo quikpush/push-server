@@ -67,6 +67,8 @@ protected:
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Kratos.AddSession(BOB_TOKEN, BOB);
         m_Kratos.AddIdentity(CAROL, "carol", "carol-password");
+
+        m_Options.Server.RegistrationAllowed = true;
     }
 
     [[nodiscard]] static drogon::HttpRequestPtr CreateRequest(const std::string& body, const std::string& authorization = std::string())
@@ -397,6 +399,7 @@ TEST_CASE_METHOD(HttpAuthFixture, "Logout gives 503 when Kratos is unreachable",
 
     CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
     CHECK(HasErrorMessage(response));
+    CHECK_FALSE(response->getBody().contains("/v1/auth/register is not currently available"));
 }
 
 // ---------------------------------------------------------------- Register
@@ -474,13 +477,17 @@ TEST_CASE_METHOD(HttpAuthFixture, "Register gives 503 when Kratos fails with 503
 
     CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
     CHECK(HasErrorMessage(response));
+    CHECK_FALSE(response->getBody().contains("/v1/auth/register is not currently available"));
 }
 
 TEST_CASE_METHOD(HttpAuthFixture, "Register gives 503 when Kratos is unavailable", "[http]")
 {
     m_Kratos.SetUnavailable(true);
 
-    CHECK(RegisterUser(REGISTER_BODY)->statusCode() == drogon::k503ServiceUnavailable);
+    const drogon::HttpResponsePtr response = RegisterUser(REGISTER_BODY);
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK_FALSE(response->getBody().contains("/v1/auth/register is not currently available"));
 }
 
 TEST_CASE_METHOD(HttpAuthFixture, "Register gives 503 when Kratos is unreachable", "[http]")
@@ -491,6 +498,21 @@ TEST_CASE_METHOD(HttpAuthFixture, "Register gives 503 when Kratos is unreachable
 
     CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
     CHECK(HasErrorMessage(response));
+    CHECK_FALSE(response->getBody().contains("/v1/auth/register is not currently available"));
+}
+
+TEST_CASE_METHOD(HttpAuthFixture, "RegisterUser is refused with 503 when RegisterUser in options is false", "[http]")
+{
+    const bool previous = m_Options.Server.RegistrationAllowed;
+    const std::function<void(bool*)> restore = [&previous](bool* ptr) { *ptr = previous; };
+    const std::unique_ptr<bool, decltype(restore)> guard{ &m_Options.Server.RegistrationAllowed, restore };
+
+    m_Options.Server.RegistrationAllowed = false;
+
+    const drogon::HttpResponsePtr response = RegisterUser(REGISTER_BODY);
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(response->getBody().contains("/v1/auth/register is not currently available"));
 }
 
 // ---------------------------------------------------------------- Validate
@@ -705,7 +727,7 @@ TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount gives 503 when Kratos is unreac
     CHECK(HasErrorMessage(response));
 }
 
-TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount is refused with 503 after Close and deletes nothing", "[http][bug]")
+TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount is refused with 503 after Close and deletes nothing", "[http]")
 {
     SeedDevices(m_AliceId, { "alice-phone" });
     m_Api.Close();
