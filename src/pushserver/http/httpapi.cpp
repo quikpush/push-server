@@ -5,6 +5,7 @@
 #include <pushserver/http/httpapi.hpp>
 
 #include <pushserver/data/ipushdevicestore.hpp>
+#include <pushserver/http/openapidocuments.hpp>
 #include <pushserver/http/requests.hpp>
 #include <pushserver/kratos/types.hpp>
 #include <pushserver/options.hpp>
@@ -224,6 +225,19 @@ drogon::HttpResponsePtr CreateNoContentResponse()
 }
 
 /**
+ * @brief Answers with the OpenAPI description, which is public, so every website may read it.
+ */
+drogon::HttpResponsePtr CreateOpenApiResponse(std::string_view document)
+{
+    drogon::HttpResponsePtr response = drogon::HttpResponse::newHttpResponse();
+    response->setContentTypeString("application/yaml; charset=utf-8");
+    response->addHeader("Access-Control-Allow-Origin", "*");
+    response->addHeader("Cache-Control", "public, max-age=300");
+    response->setBody(std::string{ document });
+    return response;
+}
+
+/**
  * @brief Picks the session token: the Authorization header wins over the body.
  * @return The token, or std::nullopt when there is none or it could not be passed on in a header.
  */
@@ -286,6 +300,8 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto validate = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Validate(std::move(request)); };
     auto deleteAccount = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteAccount(std::move(request)); };
     auto health = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateStatusResponse(drogon::k200OK, "ok")); };
+    auto openApiEnglish = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiEnglish())); };
+    auto openApiFrench = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiFrench())); };
 
     app.registerHandler("/v1/devices", std::move(subscribe), { drogon::Put });
     app.registerHandler("/v1/devices", std::move(unsubscribe), { drogon::Delete });
@@ -296,6 +312,8 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerHandler("/v1/auth/validate", std::move(validate), { drogon::Post });
     app.registerHandler("/v1/users/me", std::move(deleteAccount), { drogon::Delete });
     app.registerHandler("/health", std::move(health), { drogon::Get });
+    app.registerHandler("/openapi.yaml", std::move(openApiEnglish), { drogon::Get });
+    app.registerHandler("/openapi.fr.yaml", std::move(openApiFrench), { drogon::Get });
 }
 
 void HttpApi::Close()

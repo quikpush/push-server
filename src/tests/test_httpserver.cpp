@@ -8,6 +8,7 @@
 #include <pushserver/auth/httpsessionvalidator.hpp>
 #include <pushserver/auth/isessionvalidator.hpp>
 #include <pushserver/http/httpapi.hpp>
+#include <pushserver/http/openapidocuments.hpp>
 #include <pushserver/net/httpclientpool.hpp>
 #include <pushserver/net/url.hpp>
 #include <pushserver/push/httpfcmtransport.hpp>
@@ -17,6 +18,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <drogon/HttpAppFramework.h>
+#include <drogon/HttpClient.h>
 #include <drogon/HttpRequest.h>
 #include <drogon/HttpResponse.h>
 #include <drogon/HttpTypes.h>
@@ -223,6 +225,21 @@ HttpResult SendRequestTo(const std::string& path, drogon::HttpMethod method, con
     return drogon::sync_wait(clients.Send(request, 10.0));
 }
 
+/**
+ * @brief Sends a request the way a browser does for a page of the given origin, and returns the whole response.
+ */
+drogon::HttpResponsePtr SendFromWebsite(const std::string& path, drogon::HttpMethod method, const std::string& origin)
+{
+    const drogon::HttpClientPtr client = drogon::HttpClient::newHttpClient(TestServer::Instance().Origin(), TestServer::Instance().Loops().getNextLoop());
+    const drogon::HttpRequestPtr request = drogon::HttpRequest::newHttpRequest();
+    request->setMethod(method);
+    request->setPath(path);
+    request->addHeader("Origin", origin);
+    const std::pair<drogon::ReqResult, drogon::HttpResponsePtr> result = client->sendRequest(request, 10.0);
+    REQUIRE(result.first == drogon::ReqResult::Ok);
+    return result.second;
+}
+
 bool IsErrorJson(const std::string& body)
 {
     const nlohmann::json json = nlohmann::json::parse(body, nullptr, false);
@@ -364,6 +381,20 @@ TEST_CASE("The auth, account and health routes answer other methods with 405", "
         CHECK(result.Status == 405);
         CHECK(IsErrorJson(result.Body));
     }
+}
+
+TEST_CASE("The OpenAPI descriptions can be read from any website", "[server]")
+{
+    const drogon::HttpResponsePtr english = SendFromWebsite("/openapi.yaml", drogon::Get, "https://other.example.com");
+    CHECK(english->statusCode() == drogon::k200OK);
+    CHECK(english->getHeader("access-control-allow-origin") == "*");
+    CHECK(english->getHeader("content-type") == "application/yaml; charset=utf-8");
+    CHECK(english->getBody() == OpenApiEnglish());
+
+    const drogon::HttpResponsePtr french = SendFromWebsite("/openapi.fr.yaml", drogon::Get, "https://other.example.com");
+    CHECK(french->statusCode() == drogon::k200OK);
+    CHECK(french->getHeader("access-control-allow-origin") == "*");
+    CHECK(french->getBody() == OpenApiFrench());
 }
 
 TEST_CASE("A body of exactly 64 KB is not refused as too large", "[server]")

@@ -32,6 +32,8 @@ tags:
     description: Send pushes.
   - name: health
     description: Server status.
+  - name: docs
+    description: This description of the API.
 
 security:
   - sessionToken: []
@@ -333,6 +335,36 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /openapi.yaml:
+    get:
+      tags: [docs]
+      operationId: getOpenApi
+      summary: Get this description in English
+      description: Can be read from any website.
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI description.
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /openapi.fr.yaml:
+    get:
+      tags: [docs]
+      operationId: getOpenApiFrench
+      summary: Get this description in French
+      description: Can be read from any website.
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI description.
+          content:
+            application/yaml:
+              schema:
+                type: string
 
 components:
   securitySchemes:
