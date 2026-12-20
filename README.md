@@ -115,6 +115,13 @@ already taken.
 
 `GET /health` answers `200` while the server runs.
 
+### Calls from a website
+
+Browsers only let a website call the API when its origin is allowed. List the origins in
+`allowed_origins` in the `[server]` section, for example `["https://quikpu.sh"]`; it is
+empty by default. This covers the requests under "Accounts and sessions" only. The two
+OpenAPI files can be read from any website.
+
 ## Build
 
 Needs Git, CMake 3.20 or newer and a C++23 compiler, and on Linux also bison and flex.

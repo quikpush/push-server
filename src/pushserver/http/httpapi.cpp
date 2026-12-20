@@ -277,6 +277,7 @@ HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, siz
     , m_DeviceStore(std::move(deviceStore))
     , m_Logger(logger)
     , m_Kratos(options.Kratos.AdminUrl, options.Kratos.PublicUrl)
+    , m_Cors(options.Server.AllowedOrigins)
 {
 }
 
@@ -289,6 +290,10 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
 
     const std::function<drogon::HttpResponsePtr(drogon::HttpStatusCode)> createErrorPage = [](drogon::HttpStatusCode status) { return CreateErrorResponse(status, drogon::statusCodeToString(status)); };
     app.setCustomErrorHandler(std::function<drogon::HttpResponsePtr(drogon::HttpStatusCode)>(createErrorPage));
+
+    // Before routing, because Drogon refuses an OPTIONS request with 403 when the path has no handler for it
+    app.registerSyncAdvice([this](const drogon::HttpRequestPtr& request) -> drogon::HttpResponsePtr { return m_Cors.AnswerPreflight(request); });
+    app.registerPreSendingAdvice([this](const drogon::HttpRequestPtr& request, const drogon::HttpResponsePtr& response) { m_Cors.AddHeaders(request, response); });
 
     // Moved in below, because Drogon keeps a mere reference to a handler that is passed as an lvalue
     auto subscribe = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Subscribe(std::move(request)); };

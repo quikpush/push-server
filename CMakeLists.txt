@@ -52,6 +52,8 @@ set(PUSHSERVER_FILES
     src/pushserver/data/ipushdevicestore.hpp
     src/pushserver/data/pushdevicerepository.cpp
     src/pushserver/data/pushdevicerepository.hpp
+    src/pushserver/http/cors.cpp
+    src/pushserver/http/cors.hpp
     src/pushserver/http/httpapi.cpp
     src/pushserver/http/httpapi.hpp
     src/pushserver/http/openapidocuments.hpp

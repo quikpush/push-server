@@ -1,0 +1,95 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <pushserver/http/cors.hpp>
+
+#include <drogon/HttpRequest.h>
+#include <drogon/HttpResponse.h>
+#include <drogon/HttpTypes.h>
+
+#include <algorithm>
+#include <array>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace QuikPush
+{
+
+namespace
+{
+
+struct CorsRoute final
+{
+    std::string_view Path;
+    std::string_view Method;
+};
+
+// Only what a website needs. Devices and messages are left out on purpose.
+constexpr std::array<CorsRoute, 5> CORS_ROUTES{ {
+    { .Path = "/v1/auth/login", .Method = "POST" },
+    { .Path = "/v1/auth/logout", .Method = "POST" },
+    { .Path = "/v1/auth/register", .Method = "POST" },
+    { .Path = "/v1/auth/validate", .Method = "POST" },
+    { .Path = "/v1/users/me", .Method = "DELETE" },
+} };
+
+const CorsRoute* FindRoute(std::string_view path)
+{
+    const std::array<CorsRoute, 5>::const_iterator route = std::ranges::find(CORS_ROUTES, path, &CorsRoute::Path);
+    return route == CORS_ROUTES.end() ? nullptr : &*route;
+}
+
+} // namespace
+
+CorsPolicy::CorsPolicy(std::vector<std::string> allowedOrigins)
+    : m_AllowedOrigins(std::move(allowedOrigins))
+{
+}
+
+drogon::HttpResponsePtr CorsPolicy::AnswerPreflight(const drogon::HttpRequestPtr& request) const
+{
+    if (request->method() != drogon::Options)
+    {
+        return nullptr;
+    }
+
+    const CorsRoute* const route = FindRoute(request->path());
+    if (route == nullptr || !IsAllowed(request->getHeader("origin")))
+    {
+        return nullptr;
+    }
+
+    drogon::HttpResponsePtr response = drogon::HttpResponse::newHttpResponse();
+    response->setStatusCode(drogon::k204NoContent);
+    response->addHeader("Access-Control-Allow-Methods", std::string{ route->Method });
+    response->addHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    response->addHeader("Access-Control-Max-Age", "600");
+    AddHeaders(request, response);
+    return response;
+}
+
+void CorsPolicy::AddHeaders(const drogon::HttpRequestPtr& request, const drogon::HttpResponsePtr& response) const
+{
+    if (m_AllowedOrigins.empty() || FindRoute(request->path()) == nullptr)
+    {
+        return;
+    }
+
+    // The answer depends on the origin, so a cache must not give it to another website
+    response->addHeader("Vary", "Origin");
+    const std::string& origin = request->getHeader("origin");
+    if (IsAllowed(origin))
+    {
+        response->addHeader("Access-Control-Allow-Origin", origin);
+    }
+}
+
+bool CorsPolicy::IsAllowed(const std::string& origin) const
+{
+    return std::ranges::find(m_AllowedOrigins, origin) != m_AllowedOrigins.end();
+}
+
+} // namespace QuikPush

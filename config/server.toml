@@ -16,6 +16,11 @@ api_key = "replace-this-with-a-long-random-key"
 # Sends in progress beyond this number are refused with 503. The same limit applies separately to device requests.
 max_pending_sends = 1000
 
+# Websites whose pages may call the account endpoints (/v1/auth/... and /v1/users/me) from a browser. Each is an exact
+# origin: scheme, host and optional port, without a path. Empty allows none.
+allowed_origins = []
+# allowed_origins = ["https://quikpu.sh"]
+
 [kratos]
 # Ory Kratos holds the accounts and sessions. Both URLs must be plain HTTP. Keep the admin API on a private address,
 # because it has no access control of its own.

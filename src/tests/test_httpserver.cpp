@@ -55,6 +55,7 @@ namespace
 constexpr const char* API_KEY = "0123456789abcdef0123456789abcdef";
 constexpr const char* ALICE = "3d10043a-7658-4eac-aed6-f72fd0067f4b";
 constexpr const char* ALICE_TOKEN = "alice-session";
+constexpr const char* WEBSITE = "https://website.example.com";
 constexpr const char* ACCESS_TOKEN = "mock-access-token";
 
 using ResponseCallback = std::function<void(const drogon::HttpResponsePtr&)>;
@@ -161,6 +162,7 @@ private:
 
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Options.Kratos.PublicUrl = m_Kratos.Url();
+        m_Options.Server.AllowedOrigins = { WEBSITE };
 
         Options::PushConfig options;
         options.ProjectId = "quikpush-test";
@@ -235,6 +237,11 @@ drogon::HttpResponsePtr SendFromWebsite(const std::string& path, drogon::HttpMet
     request->setMethod(method);
     request->setPath(path);
     request->addHeader("Origin", origin);
+    if (method == drogon::Options)
+    {
+        request->addHeader("Access-Control-Request-Method", "POST");
+        request->addHeader("Access-Control-Request-Headers", "authorization,content-type");
+    }
     const std::pair<drogon::ReqResult, drogon::HttpResponsePtr> result = client->sendRequest(request, 10.0);
     REQUIRE(result.first == drogon::ReqResult::Ok);
     return result.second;
@@ -395,6 +402,54 @@ TEST_CASE("The OpenAPI descriptions can be read from any website", "[server]")
     CHECK(french->statusCode() == drogon::k200OK);
     CHECK(french->getHeader("access-control-allow-origin") == "*");
     CHECK(french->getBody() == OpenApiFrench());
+}
+
+TEST_CASE("An allowed website can call the account endpoints", "[server]")
+{
+    const std::vector<std::pair<std::string, std::string>> routes{
+        { "/v1/auth/login", "POST" },
+        { "/v1/auth/logout", "POST" },
+        { "/v1/auth/register", "POST" },
+        { "/v1/auth/validate", "POST" },
+        { "/v1/users/me", "DELETE" },
+    };
+
+    for (const auto& [path, method] : routes)
+    {
+        INFO(path);
+        const drogon::HttpResponsePtr preflight = SendFromWebsite(path, drogon::Options, WEBSITE);
+        CHECK(preflight->statusCode() == drogon::k204NoContent);
+        CHECK(preflight->getHeader("access-control-allow-origin") == WEBSITE);
+        CHECK(preflight->getHeader("access-control-allow-methods") == method);
+        CHECK(preflight->getHeader("access-control-allow-headers") == "Authorization, Content-Type");
+        CHECK(preflight->getHeader("access-control-allow-credentials").empty());
+    }
+
+    // The website must be able to read errors too
+    const drogon::HttpResponsePtr refused = SendFromWebsite("/v1/auth/validate", drogon::Post, WEBSITE);
+    CHECK(refused->statusCode() == drogon::k401Unauthorized);
+    CHECK(refused->getHeader("access-control-allow-origin") == WEBSITE);
+    CHECK(refused->getHeader("vary") == "Origin");
+}
+
+TEST_CASE("Other websites and other endpoints get no CORS headers", "[server]")
+{
+    const std::vector<std::pair<std::string, std::string>> refused{
+        { "/v1/auth/login", "https://other.example.com" },
+        { "/v1/auth/login", "null" },
+        { "/v1/devices", WEBSITE },
+        { std::string("/v1/users/") + ALICE + "/messages", WEBSITE },
+    };
+
+    for (const auto& [path, origin] : refused)
+    {
+        INFO(path << " from " << origin);
+        const drogon::HttpResponsePtr preflight = SendFromWebsite(path, drogon::Options, origin);
+        CHECK(preflight->statusCode() >= drogon::k400BadRequest);
+        CHECK(preflight->getHeader("access-control-allow-origin").empty());
+    }
+
+    CHECK(SendFromWebsite("/v1/auth/validate", drogon::Post, "https://other.example.com")->getHeader("access-control-allow-origin").empty());
 }
 
 TEST_CASE("A body of exactly 64 KB is not refused as too large", "[server]")
