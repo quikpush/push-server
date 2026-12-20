@@ -145,6 +145,7 @@ protected:
     [[nodiscard]] std::unique_ptr<HttpApi> CreateUnreachableApi()
     {
         m_UnreachableOptions = CreateOptions(UNREACHABLE_URL);
+        m_UnreachableOptions.Server.RegistrationAllowed = true;
         return std::make_unique<HttpApi>(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_UnreachableOptions);
     }
 
