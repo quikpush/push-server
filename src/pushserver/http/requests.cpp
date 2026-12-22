@@ -194,7 +194,7 @@ std::expected<UnsubscribeRequest, Error> ParseUnsubscribeRequest(std::string_vie
     {
         return std::unexpected(device.error());
     }
-    
+
     return UnsubscribeRequest(std::move(device->DeviceName), std::move(device->DeviceToken), std::move(*sessionToken));
 }
 

@@ -19,7 +19,7 @@ struct DeviceRequest
 {
     DeviceRequest() = default;
 
-    template<class T1Arg, class T2Arg>
+    template <class T1Arg, class T2Arg>
         requires std::constructible_from<std::string, T1Arg> && std::constructible_from<std::string, T2Arg>
     explicit DeviceRequest(T1Arg&& deviceName, T2Arg&& deviceToken)
         : DeviceName(std::forward<T1Arg>(deviceName))
