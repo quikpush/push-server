@@ -395,6 +395,15 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores the iOS platform", 
     CHECK(device->Platform == "ios");
 }
 
+TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores the device name", "[http]")
+{
+    CHECK(Subscribe(R"({"device_token":"fcm-token-phone","platform":"android","device_name":"Pixel 8"})", ALICE_TOKEN)->getStatusCode() == drogon::k204NoContent);
+
+    const std::optional<PushDevice> device = m_Store->FindDevice(m_AliceId, PHONE);
+    REQUIRE(device.has_value());
+    CHECK(device->DeviceName == "Pixel 8");
+}
+
 TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices registers a known device again with 204 and refreshes it", "[http]")
 {
     const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
@@ -1182,28 +1191,23 @@ TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices with another user's hea
     CHECK(body.at("num_devices") == 0);
 }
 
-TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices with an invalid body answers 400 and makes no auth service request", "[http]")
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices ignores the body", "[http]")
 {
     std::string body;
+    SECTION("no body")
+    {
+        body = "";
+    }
     SECTION("not JSON")
     {
         body = "not json";
     }
-    SECTION("a JSON array")
-    {
-        body = "[]";
-    }
-    SECTION("an empty object")
-    {
-        body = "{}";
-    }
-    const size_t requestsBefore = KratosRequestCount();
+    SeedPhone();
 
     const drogon::HttpResponsePtr response = ListDevices(body, ALICE_TOKEN);
 
-    CHECK(response->getStatusCode() == drogon::k400BadRequest);
-    CHECK(HasErrorReason(response));
-    CHECK(KratosRequestCount() == requestsBefore);
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(ParseBody(response).at("num_devices") == 1);
 }
 
 TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices answers 503 when the auth service answers 503", "[http]")
@@ -1277,10 +1281,6 @@ TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices frees its slot whether 
     SECTION("no token")
     {
         request = [this]() { return ListDevices(SUBSCRIBE_BODY); };
-    }
-    SECTION("an invalid body")
-    {
-        request = [this]() { return ListDevices("{}", ALICE_TOKEN); };
     }
     SECTION("a token the auth service rejects")
     {

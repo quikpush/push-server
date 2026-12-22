@@ -29,27 +29,35 @@ namespace
 
 // Postgres refuses index entries over about 2700 bytes, and the token shares one with the user id
 constexpr size_t MAX_DEVICE_TOKEN_LENGTH = 2048;
+constexpr size_t MAX_DEVICE_NAME_BYTES = 2048;
 constexpr size_t MAX_SESSION_TOKEN_LENGTH = 8192;
 constexpr size_t MAX_DATA_BYTES = 4096; // FCM's limit for a data message
 
-std::expected<std::string, Error> ReadDeviceName(const nlohmann::json& body, const char* const key, bool deviceNameRequired)
+bool IsWellFormedDeviceName(std::string_view name)
 {
-    const auto it = body.find(key);
-    std::optional<std::string> deviceName;
-    if (it == body.end() || !it->is_string() || !IsWellFormedToken(it->get_ref<const std::string&>(), MAX_DEVICE_TOKEN_LENGTH))
+    if (name.empty() || name.size() > MAX_DEVICE_NAME_BYTES)
     {
-        if (deviceNameRequired)
-        {
-            return std::unexpected(Error{ std::string(key) + " must be a string of 1 to 2048 visible ASCII characters" });
-        }
-    }
-    else
-    {
-        deviceName = it->get<std::string>();
+        return false;
     }
 
-    constexpr std::string_view DEFAULT_NAME = { "Unknown" };
-    return deviceName ? *deviceName : std::string{ DEFAULT_NAME };
+    // Spaces and UTF-8 text are fine; the JSON parser already refused invalid UTF-8
+    return std::ranges::none_of(name, [](char character) { return (character >= '\0' && character < ' ') || character == '\x7f'; });
+}
+
+std::expected<std::string, Error> ReadDeviceName(const nlohmann::json& body)
+{
+    const auto it = body.find("device_name");
+    if (it == body.end())
+    {
+        return "Unknown";
+    }
+
+    if (!it->is_string() || !IsWellFormedDeviceName(it->get_ref<const std::string&>()))
+    {
+        return std::unexpected(Error{ "device_name must be a string of 1 to 2048 bytes without control characters" });
+    }
+
+    return it->get<std::string>();
 }
 
 std::expected<std::string, Error> ReadDeviceToken(const nlohmann::json& body, const char* const key)
@@ -79,9 +87,9 @@ std::expected<std::optional<std::string>, Error> ReadSessionToken(const nlohmann
     return it->get<std::string>();
 }
 
-std::expected<DeviceRequest, Error> ReadDeviceRequest(const nlohmann::json& body, bool deviceNameRequired)
+std::expected<DeviceRequest, Error> ReadDeviceRequest(const nlohmann::json& body)
 {
-    std::expected<std::string, Error> deviceName = ReadDeviceName(body, "device_name", deviceNameRequired);
+    std::expected<std::string, Error> deviceName = ReadDeviceName(body);
     if (!deviceName.has_value())
     {
         return std::unexpected(deviceName.error());
@@ -146,13 +154,13 @@ std::expected<SubscribeRequest, Error> ParseSubscribeRequest(std::string_view bo
         return std::unexpected(json.error());
     }
 
-    std::expected<std::optional<std::string>, Error> sessionToken = ReadSessionToken(body);
+    std::expected<std::optional<std::string>, Error> sessionToken = ReadSessionToken(*json);
     if (!sessionToken.has_value())
     {
         return std::unexpected(sessionToken.error());
     }
 
-    std::expected<DeviceRequest, Error> device = ReadDeviceRequest(*json, true);
+    std::expected<DeviceRequest, Error> device = ReadDeviceRequest(*json);
     if (!device.has_value())
     {
         return std::unexpected(device.error());
@@ -175,13 +183,13 @@ std::expected<UnsubscribeRequest, Error> ParseUnsubscribeRequest(std::string_vie
         return std::unexpected(json.error());
     }
 
-    std::expected<std::optional<std::string>, Error> sessionToken = ReadSessionToken(body);
+    std::expected<std::optional<std::string>, Error> sessionToken = ReadSessionToken(*json);
     if (!sessionToken.has_value())
     {
         return std::unexpected(sessionToken.error());
     }
 
-    std::expected<DeviceRequest, Error> device = ReadDeviceRequest(*json, false);
+    std::expected<DeviceRequest, Error> device = ReadDeviceRequest(*json);
     if (!device.has_value())
     {
         return std::unexpected(device.error());

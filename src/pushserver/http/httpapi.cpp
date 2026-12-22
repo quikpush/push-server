@@ -361,7 +361,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ListDevices(drogon::HttpRequestPt
     const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(userId);
     if (!devices)
     {
-        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'. Account not deleted.", session->Identity.Id));
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'.", session->Identity.Id));
     }
 
     nlohmann::json result;
@@ -417,7 +417,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Subscribe(drogon::HttpRequestPtr 
         co_return CreateErrorResponse(drogon::k400BadRequest, "the user id must be a UUID");
     }
 
-    const SubscribeResult result = co_await m_PushServer->Subscribe(*identityId, body->DeviceToken, body->Platform);
+    const SubscribeResult result = co_await m_PushServer->Subscribe(*identityId, body->DeviceToken, body->Platform, body->DeviceName);
     switch (result)
     {
     case SubscribeResult::Subscribed:

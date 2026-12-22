@@ -92,12 +92,6 @@ struct RegisterRequest final
 };
 
 /**
- * @brief Parses and checks the body of PUT/DELETE /v1/devices.
- * @return The request, or an Error to show the caller. It names the invalid field and never quotes its value.
- */
-[[nodiscard]] std::expected<SubscribeRequest, Error> ParseDeviceRequest(std::string_view body);
-
-/**
  * @brief Parses and checks the body of PUT /v1/devices.
  * @return The request, or an Error to show the caller. It names the invalid field and never quotes its value.
  */

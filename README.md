@@ -62,11 +62,12 @@ Called by the app at every start, which also keeps the device from expiring.
 PUT /v1/devices
 Authorization: Bearer <session token>
 
-{"device_token": "<FCM token>", "platform": "android"}
+{"device_token": "<FCM token>", "platform": "android", "device_name": "Pixel 8"}
 ```
 
-`platform` is `android` or `ios`. The session token can also be sent in the body as
-`session_token`; the header wins when both are there. The answer is `204`.
+`platform` is `android` or `ios`. `device_name` is optional and defaults to `Unknown`.
+The session token can also be sent in the body as `session_token`; the header wins when both are
+there. The answer is `204`.
 
 ### Remove a device
 

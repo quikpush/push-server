@@ -193,13 +193,7 @@ paths:
       summary: Lister les appareils de l'utilisateur
       description: |
         Liste tous les appareils enregistrés pour l'utilisateur de la session. Le jeton de session doit être
-        envoyé dans l'en-tête `Authorization`. Ce `GET` a besoin d'un corps.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RegisterDeviceRequest"
+        envoyé dans l'en-tête `Authorization`.
       responses:
         "200":
           description: Les appareils de l'utilisateur, éventuellement aucun.
@@ -207,12 +201,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DeviceList"
-        "400":
-          $ref: "#/components/responses/InvalidDeviceRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "413":
-          $ref: "#/components/responses/BodyTooLarge"
         "500":
           description: Les appareils n'ont pas pu être lus, ou l'identifiant de l'utilisateur de la session n'est pas un UUID.
           content:
@@ -587,11 +577,18 @@ components:
           type: string
           enum: [android, ios]
           description: Les appareils iOS peuvent s'enregistrer, mais rien ne leur est encore envoyé.
+        device_name:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          default: Unknown
+          description: Le nom de l'appareil, jusqu'à 2048 octets en UTF-8, sans caractères de contrôle.
         session_token:
           $ref: "#/components/schemas/BodySessionToken"
       examples:
         - device_token: example-fcm-token
           platform: android
+          device_name: Pixel 8
 
     RemoveDeviceRequest:
       type: object
