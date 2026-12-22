@@ -15,12 +15,38 @@
 namespace QuikPush
 {
 
+struct DeviceRequest
+{
+    DeviceRequest() = default;
+
+    template<class T1Arg, class T2Arg>
+        requires std::constructible_from<std::string, T1Arg> && std::constructible_from<std::string, T2Arg>
+    explicit DeviceRequest(T1Arg&& deviceName, T2Arg&& deviceToken)
+        : DeviceName(std::forward<T1Arg>(deviceName))
+        , DeviceToken(std::forward<T2Arg>(deviceToken))
+    {
+    }
+
+    std::string DeviceName;
+    std::string DeviceToken;
+};
+
 /**
  * @brief The body of PUT /v1/devices.
  */
-struct SubscribeRequest final
+struct SubscribeRequest final : public DeviceRequest
 {
-    std::string DeviceToken;
+    SubscribeRequest() = default;
+
+    template <class T1Arg, class T2Arg, class T3Arg, class T4Arg>
+        requires std::constructible_from<std::string, T1Arg> && std::constructible_from<std::string, T2Arg>
+    explicit SubscribeRequest(T1Arg&& deviceName, T2Arg&& deviceToken, T3Arg&& platform, T4Arg&& sessionToken)
+        : DeviceRequest(std::forward<T1Arg>(deviceName), std::forward<T2Arg>(deviceToken))
+        , Platform(std::forward<T3Arg>(platform))
+        , SessionToken(std::forward<T4Arg>(sessionToken))
+    {
+    }
+
     std::string Platform;
     std::optional<std::string> SessionToken;
 };
@@ -28,9 +54,16 @@ struct SubscribeRequest final
 /**
  * @brief The body of DELETE /v1/devices.
  */
-struct UnsubscribeRequest final
+struct UnsubscribeRequest final : public DeviceRequest
 {
-    std::string DeviceToken;
+    template <class T1Arg, class T2Arg, class T3Arg>
+        requires std::constructible_from<std::string, T1Arg> && std::constructible_from<std::string, T2Arg>
+    explicit UnsubscribeRequest(T1Arg&& deviceName, T2Arg&& deviceToken, T3Arg&& sessionToken)
+        : DeviceRequest(std::forward<T1Arg>(deviceName), std::forward<T2Arg>(deviceToken))
+        , SessionToken(std::forward<T3Arg>(sessionToken))
+    {
+    }
+
     std::optional<std::string> SessionToken;
 };
 
@@ -57,6 +90,12 @@ struct RegisterRequest final
     std::string Password;
     std::string Email;
 };
+
+/**
+ * @brief Parses and checks the body of PUT/DELETE /v1/devices.
+ * @return The request, or an Error to show the caller. It names the invalid field and never quotes its value.
+ */
+[[nodiscard]] std::expected<SubscribeRequest, Error> ParseDeviceRequest(std::string_view body);
 
 /**
  * @brief Parses and checks the body of PUT /v1/devices.

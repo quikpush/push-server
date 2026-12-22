@@ -17,7 +17,7 @@
 namespace QuikPush::Tests
 {
 
-drogon::Task<PushDeviceUpsertResult> FakePushDeviceStore::UpsertDevice(uuids::uuid userId, PushDevice device)
+drogon::Task<PushDeviceUpsertResult> FakePushDeviceStore::UpsertDevice(std::string_view deviceName, uuids::uuid userId, PushDevice device)
 {
     const std::scoped_lock lock(m_Lock);
     if (m_UpsertFails)

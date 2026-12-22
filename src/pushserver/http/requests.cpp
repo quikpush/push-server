@@ -32,6 +32,26 @@ constexpr size_t MAX_DEVICE_TOKEN_LENGTH = 2048;
 constexpr size_t MAX_SESSION_TOKEN_LENGTH = 8192;
 constexpr size_t MAX_DATA_BYTES = 4096; // FCM's limit for a data message
 
+std::expected<std::string, Error> ReadDeviceName(const nlohmann::json& body, const char* const key, bool deviceNameRequired)
+{
+    const auto it = body.find(key);
+    std::optional<std::string> deviceName;
+    if (it == body.end() || !it->is_string() || !IsWellFormedToken(it->get_ref<const std::string&>(), MAX_DEVICE_TOKEN_LENGTH))
+    {
+        if (deviceNameRequired)
+        {
+            return std::unexpected(Error{ std::string(key) + " must be a string of 1 to 2048 visible ASCII characters" });
+        }
+    }
+    else
+    {
+        deviceName = it->get<std::string>();
+    }
+
+    constexpr std::string_view DEFAULT_NAME = { "Unknown" };
+    return deviceName ? *deviceName : std::string{ DEFAULT_NAME };
+}
+
 std::expected<std::string, Error> ReadDeviceToken(const nlohmann::json& body, const char* const key)
 {
     const auto it = body.find(key);
@@ -59,21 +79,21 @@ std::expected<std::optional<std::string>, Error> ReadSessionToken(const nlohmann
     return it->get<std::string>();
 }
 
-std::expected<UnsubscribeRequest, Error> ReadDeviceRequest(const nlohmann::json& body)
+std::expected<DeviceRequest, Error> ReadDeviceRequest(const nlohmann::json& body, bool deviceNameRequired)
 {
-    const std::expected<std::string, Error> deviceToken = ReadDeviceToken(body, "device_token");
+    std::expected<std::string, Error> deviceName = ReadDeviceName(body, "device_name", deviceNameRequired);
+    if (!deviceName.has_value())
+    {
+        return std::unexpected(deviceName.error());
+    }
+
+    std::expected<std::string, Error> deviceToken = ReadDeviceToken(body, "device_token");
     if (!deviceToken.has_value())
     {
         return std::unexpected(deviceToken.error());
     }
 
-    const std::expected<std::optional<std::string>, Error> sessionToken = ReadSessionToken(body);
-    if (!sessionToken.has_value())
-    {
-        return std::unexpected(sessionToken.error());
-    }
-
-    return UnsubscribeRequest{ .DeviceToken = *deviceToken, .SessionToken = *sessionToken };
+    return DeviceRequest(std::move(*deviceName), std::move(*deviceToken));
 }
 
 bool IsReservedDataKey(std::string_view key)
@@ -126,7 +146,13 @@ std::expected<SubscribeRequest, Error> ParseSubscribeRequest(std::string_view bo
         return std::unexpected(json.error());
     }
 
-    const std::expected<UnsubscribeRequest, Error> device = ReadDeviceRequest(*json);
+    std::expected<std::optional<std::string>, Error> sessionToken = ReadSessionToken(body);
+    if (!sessionToken.has_value())
+    {
+        return std::unexpected(sessionToken.error());
+    }
+
+    std::expected<DeviceRequest, Error> device = ReadDeviceRequest(*json, true);
     if (!device.has_value())
     {
         return std::unexpected(device.error());
@@ -138,7 +164,7 @@ std::expected<SubscribeRequest, Error> ParseSubscribeRequest(std::string_view bo
         return std::unexpected(Error{ "platform must be \"android\" or \"ios\"" });
     }
 
-    return SubscribeRequest{ .DeviceToken = device->DeviceToken, .Platform = platformIt->get<std::string>(), .SessionToken = device->SessionToken };
+    return SubscribeRequest(std::move(device->DeviceName), std::move(device->DeviceToken), platformIt->get<std::string>(), std::move(*sessionToken));
 }
 
 std::expected<UnsubscribeRequest, Error> ParseUnsubscribeRequest(std::string_view body)
@@ -149,7 +175,19 @@ std::expected<UnsubscribeRequest, Error> ParseUnsubscribeRequest(std::string_vie
         return std::unexpected(json.error());
     }
 
-    return ReadDeviceRequest(*json);
+    std::expected<std::optional<std::string>, Error> sessionToken = ReadSessionToken(body);
+    if (!sessionToken.has_value())
+    {
+        return std::unexpected(sessionToken.error());
+    }
+
+    std::expected<DeviceRequest, Error> device = ReadDeviceRequest(*json, false);
+    if (!device.has_value())
+    {
+        return std::unexpected(device.error());
+    }
+    
+    return UnsubscribeRequest(std::move(device->DeviceName), std::move(device->DeviceToken), std::move(*sessionToken));
 }
 
 std::expected<SendRequest, Error> ParseSendRequest(std::string_view body)

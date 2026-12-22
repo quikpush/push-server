@@ -166,7 +166,7 @@ protected:
 
     void SeedDevice(const uuids::uuid& userId, const std::string& deviceToken, std::chrono::system_clock::duration age)
     {
-        m_Store->SeedDevice(userId, PushDevice{ .DeviceToken = deviceToken, .Platform = "android", .LastSeen = std::chrono::system_clock::now() - age });
+        m_Store->SeedDevice(userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = deviceToken, .Platform = "android", .LastSeen = std::chrono::system_clock::now() - age });
     }
 
     [[nodiscard]] bool IsStored(const uuids::uuid& userId, const std::string& deviceToken) const

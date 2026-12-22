@@ -187,6 +187,42 @@ paths:
           $ref: "#/components/responses/KratosError"
 
   /v1/devices:
+    get:
+      tags: [appareils]
+      operationId: listDevices
+      summary: Lister les appareils de l'utilisateur
+      description: |
+        Liste tous les appareils enregistrés pour l'utilisateur de la session. Le jeton de session doit être
+        envoyé dans l'en-tête `Authorization`. Ce `GET` a besoin d'un corps.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterDeviceRequest"
+      responses:
+        "200":
+          description: Les appareils de l'utilisateur, éventuellement aucun.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceList"
+        "400":
+          $ref: "#/components/responses/InvalidDeviceRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "500":
+          description: Les appareils n'ont pas pu être lus, ou l'identifiant de l'utilisateur de la session n'est pas un UUID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
     put:
       tags: [appareils]
       operationId: registerDevice
@@ -375,9 +411,9 @@ components:
       type: http
       scheme: bearer
       description: |
-        Le `session_token` de `POST /v1/auth/login` : de 1 à 8192 caractères ASCII visibles. Les deux
-        opérations `/v1/devices` l'acceptent aussi dans le corps, sous le nom `session_token`; l'en-tête a
-        priorité lorsque les deux sont présents.
+        Le `session_token` de `POST /v1/auth/login` : de 1 à 8192 caractères ASCII visibles.
+        `PUT /v1/devices` et `DELETE /v1/devices` l'acceptent aussi dans le corps, sous le nom
+        `session_token`; l'en-tête a priorité lorsque les deux sont présents.
 
   headers:
     BearerChallenge:
@@ -567,6 +603,43 @@ components:
           $ref: "#/components/schemas/BodySessionToken"
       examples:
         - device_token: example-fcm-token
+
+    Device:
+      type: object
+      required: [name, token, last_seen, platform]
+      properties:
+        name:
+          type: string
+          description: Le nom de l'appareil.
+        token:
+          $ref: "#/components/schemas/DeviceToken"
+        last_seen:
+          type: integer
+          format: int64
+          description: Le dernier enregistrement de l'appareil, en millisecondes depuis le 1970-01-01 UTC.
+        platform:
+          type: string
+          enum: [android, ios]
+
+    DeviceList:
+      type: object
+      required: [num_devices, devices]
+      properties:
+        num_devices:
+          type: integer
+          minimum: 0
+          description: Le nombre d'appareils dans `devices`.
+        devices:
+          type: array
+          items:
+            $ref: "#/components/schemas/Device"
+      examples:
+        - num_devices: 1
+          devices:
+            - name: Pixel 8
+              token: example-fcm-token
+              last_seen: 1767225600123
+              platform: android
 
     SendRequest:
       type: object

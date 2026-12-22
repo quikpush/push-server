@@ -82,6 +82,7 @@ std::expected<void, Error> PushDeviceRepository::CreateTable()
         "device_token TEXT NOT NULL, "
         "platform TEXT NOT NULL, "
         "last_seen TIMESTAMPTZ NOT NULL, "
+        "device_name TEXT NOT NULL DEFAULT 'Unknown', "
         "PRIMARY KEY (identity_id, device_token))";
 
     try
@@ -95,7 +96,7 @@ std::expected<void, Error> PushDeviceRepository::CreateTable()
     }
 }
 
-drogon::Task<PushDeviceUpsertResult> PushDeviceRepository::UpsertDevice(uuids::uuid userId, PushDevice device)
+drogon::Task<PushDeviceUpsertResult> PushDeviceRepository::UpsertDevice(std::string_view deviceName, uuids::uuid userId, PushDevice device)
 {
     const std::string identity = uuids::to_string(userId);
 
@@ -104,14 +105,14 @@ drogon::Task<PushDeviceUpsertResult> PushDeviceRepository::UpsertDevice(uuids::u
 
     // xmax is 0 only on a row this statement inserted, not on one it updated
     const std::string upsertSql =
-        "INSERT INTO push_devices (identity_id, device_token, platform, last_seen) "
-        "VALUES ($1::uuid, $2, $3, 'epoch'::timestamptz + $4::bigint * INTERVAL '1 microsecond') "
-        "ON CONFLICT (identity_id, device_token) DO UPDATE SET platform = EXCLUDED.platform, last_seen = EXCLUDED.last_seen "
+        "INSERT INTO push_devices (device_name, identity_id, device_token, platform, last_seen) "
+        "VALUES ($1, $2::uuid, $3, $4, 'epoch'::timestamptz + $5::bigint * INTERVAL '1 microsecond') "
+        "ON CONFLICT (identity_id, device_token) DO UPDATE SET device_name = EXCLUDED.device_name, platform = EXCLUDED.platform, last_seen = EXCLUDED.last_seen "
         "RETURNING (xmax = 0) AS inserted";
 
     try
     {
-        const drogon::orm::Result result = co_await m_Client->execSqlCoro(upsertSql, identity, device.DeviceToken, device.Platform, lastSeenMicros);
+        const drogon::orm::Result result = co_await m_Client->execSqlCoro(upsertSql, deviceName, identity, device.DeviceToken, device.Platform, lastSeenMicros);
         if (!result.empty())
         {
             co_return result[0]["inserted"].as<bool>() ? PushDeviceUpsertResult::Inserted : PushDeviceUpsertResult::Updated;
@@ -148,7 +149,7 @@ drogon::Task<std::optional<std::vector<PushDevice>>> PushDeviceRepository::FindD
 {
     const std::string identity = uuids::to_string(userId);
     const std::string selectSql =
-        "SELECT device_token, platform, (EXTRACT(EPOCH FROM last_seen) * 1000000)::bigint AS last_seen_micros "
+        "SELECT device_name, device_token, platform, (EXTRACT(EPOCH FROM last_seen) * 1000000)::bigint AS last_seen_micros "
         "FROM push_devices WHERE identity_id = $1::uuid ORDER BY device_token";
 
     try
@@ -161,7 +162,7 @@ drogon::Task<std::optional<std::vector<PushDevice>>> PushDeviceRepository::FindD
         {
             const std::chrono::microseconds lastSeen(row["last_seen_micros"].as<int64_t>());
             const std::chrono::system_clock::time_point lastSeenTime(std::chrono::duration_cast<std::chrono::system_clock::duration>(lastSeen));
-            devices.push_back(PushDevice{ .DeviceToken = row["device_token"].as<std::string>(), .Platform = row["platform"].as<std::string>(), .LastSeen = lastSeenTime });
+            devices.push_back(PushDevice{ .DeviceName = row["device_name"].as<std::string>(), .DeviceToken = row["device_token"].as<std::string>(), .Platform = row["platform"].as<std::string>(), .LastSeen = lastSeenTime });
         }
         co_return devices;
     }

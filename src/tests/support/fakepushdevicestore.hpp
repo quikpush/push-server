@@ -23,7 +23,7 @@ namespace QuikPush::Tests
 class FakePushDeviceStore final : public IPushDeviceStore
 {
 public:
-    [[nodiscard]] drogon::Task<PushDeviceUpsertResult> UpsertDevice(uuids::uuid userId, PushDevice device) override;
+    [[nodiscard]] drogon::Task<PushDeviceUpsertResult> UpsertDevice(std::string_view deviceName, uuids::uuid userId, PushDevice device) override;
     [[nodiscard]] drogon::Task<PushDeviceRemoveResult> RemoveDevice(uuids::uuid userId, std::string deviceToken) override;
     [[nodiscard]] drogon::Task<std::optional<std::vector<PushDevice>>> FindDevices(uuids::uuid userId) override;
 

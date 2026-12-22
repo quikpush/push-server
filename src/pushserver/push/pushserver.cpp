@@ -128,7 +128,7 @@ drogon::Task<SubscribeResult> PushServer::Subscribe(uuids::uuid userId, std::str
     const std::string identity = uuids::to_string(userId);
     const std::string deviceHash = HashDeviceToken(deviceToken);
     PushDevice device{ .DeviceToken = std::move(deviceToken), .Platform = std::move(platform), .LastSeen = std::chrono::system_clock::now() };
-    const PushDeviceUpsertResult result = co_await m_DeviceStore->UpsertDevice(userId, std::move(device));
+    const PushDeviceUpsertResult result = co_await m_DeviceStore->UpsertDevice("unknown", userId, std::move(device));
 
     switch (result)
     {
