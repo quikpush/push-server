@@ -548,6 +548,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Login(drogon::HttpRequestPtr requ
     resp["username"] = loginRequest->Username;
     resp["session_token"] = sessionResult->Token;
     resp["identity_id"] = sessionResult->Identity.Id;
+    resp["email_address"] = sessionResult->Identity.Traits.RecoveryEmail;
     co_return CreateJsonResponse(drogon::k200OK, resp);
 }
 
