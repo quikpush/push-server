@@ -185,6 +185,32 @@ paths:
           $ref: "#/components/responses/KratosError"
 
   /v1/devices:
+    get:
+      tags: [devices]
+      operationId: listDevices
+      summary: List the devices of the user
+      description: |
+        Lists every device registered for the user of the session. The session token must be sent in the
+        `Authorization` header.
+      responses:
+        "200":
+          description: The devices of the user, which may be none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          description: The devices could not be read, or the session's user id is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
     put:
       tags: [devices]
       operationId: registerDevice
@@ -372,9 +398,9 @@ components:
       type: http
       scheme: bearer
       description: |
-        The `session_token` from `POST /v1/auth/login`: 1 to 8192 visible ASCII characters. The two
-        `/v1/devices` operations also accept it in the body as `session_token`; the header wins when
-        both are there.
+        The `session_token` from `POST /v1/auth/login`: 1 to 8192 visible ASCII characters.
+        `PUT /v1/devices` and `DELETE /v1/devices` also accept it in the body as `session_token`; the
+        header wins when both are there.
 
   headers:
     BearerChallenge:
@@ -548,11 +574,18 @@ components:
           type: string
           enum: [android, ios]
           description: iOS devices can register but are not sent to yet.
+        device_name:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          default: Unknown
+          description: The name of the device, up to 2048 bytes in UTF-8, without control characters.
         session_token:
           $ref: "#/components/schemas/BodySessionToken"
       examples:
         - device_token: example-fcm-token
           platform: android
+          device_name: Pixel 8
 
     RemoveDeviceRequest:
       type: object
@@ -564,6 +597,43 @@ components:
           $ref: "#/components/schemas/BodySessionToken"
       examples:
         - device_token: example-fcm-token
+
+    Device:
+      type: object
+      required: [name, token, last_seen, platform]
+      properties:
+        name:
+          type: string
+          description: The name of the device.
+        token:
+          $ref: "#/components/schemas/DeviceToken"
+        last_seen:
+          type: integer
+          format: int64
+          description: When the device last registered, in milliseconds since 1970-01-01 UTC.
+        platform:
+          type: string
+          enum: [android, ios]
+
+    DeviceList:
+      type: object
+      required: [num_devices, devices]
+      properties:
+        num_devices:
+          type: integer
+          minimum: 0
+          description: How many devices are in `devices`.
+        devices:
+          type: array
+          items:
+            $ref: "#/components/schemas/Device"
+      examples:
+        - num_devices: 1
+          devices:
+            - name: Pixel 8
+              token: example-fcm-token
+              last_seen: 1767225600123
+              platform: android
 
     SendRequest:
       type: object

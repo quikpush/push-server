@@ -26,6 +26,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -75,7 +76,7 @@ std::chrono::system_clock::time_point MicrosecondsAgo(std::chrono::microseconds 
 
 PushDevice CreateDevice(const std::string& deviceToken, const std::string& platform = "android")
 {
-    return PushDevice{ .DeviceToken = deviceToken, .Platform = platform, .LastSeen = MicrosecondsAgo(std::chrono::microseconds(0)) };
+    return PushDevice{ .DeviceName = "unknown", .DeviceToken = deviceToken, .Platform = platform, .LastSeen = MicrosecondsAgo(std::chrono::microseconds(0)) };
 }
 
 class RepositoryFixture
@@ -91,9 +92,9 @@ protected:
         REQUIRE(created.has_value());
     }
 
-    [[nodiscard]] PushDeviceUpsertResult Upsert(const uuids::uuid& userId, const PushDevice& device)
+    [[nodiscard]] PushDeviceUpsertResult Upsert(std::string_view deviceName, const uuids::uuid& userId, const PushDevice& device)
     {
-        return drogon::sync_wait(m_Repository->UpsertDevice(userId, device));
+        return drogon::sync_wait(m_Repository->UpsertDevice(deviceName, userId, device));
     }
 
     [[nodiscard]] PushDeviceRemoveResult Remove(const uuids::uuid& userId, const std::string& deviceToken)
@@ -155,8 +156,8 @@ TEST_CASE_METHOD(RepositoryFixture, "The repository keeps devices for a fresh in
 {
     const uuids::uuid userId = NewUserId();
     const std::chrono::system_clock::time_point lastSeen = MicrosecondsAgo(std::chrono::hours(2));
-    REQUIRE(Upsert(userId, PushDevice{ .DeviceToken = "phone", .Platform = "android", .LastSeen = lastSeen }) == PushDeviceUpsertResult::Inserted);
-    REQUIRE(Upsert(userId, PushDevice{ .DeviceToken = "iphone", .Platform = "ios", .LastSeen = lastSeen }) == PushDeviceUpsertResult::Inserted);
+    REQUIRE(Upsert("unknown", userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = "phone", .Platform = "android", .LastSeen = lastSeen }) == PushDeviceUpsertResult::Inserted);
+    REQUIRE(Upsert("unknown", userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = "iphone", .Platform = "ios", .LastSeen = lastSeen }) == PushDeviceUpsertResult::Inserted);
 
     m_Repository = std::make_unique<PushDeviceRepository>(m_Options, m_Logger);
     REQUIRE(m_Repository->CreateTable().has_value());
@@ -174,8 +175,8 @@ TEST_CASE_METHOD(RepositoryFixture, "Upserting a known device updates its platfo
 {
     const uuids::uuid userId = NewUserId();
     const std::chrono::system_clock::time_point seenAgain = MicrosecondsAgo(std::chrono::microseconds(0));
-    REQUIRE(Upsert(userId, PushDevice{ .DeviceToken = "phone", .Platform = "ios", .LastSeen = seenAgain - std::chrono::hours(72) }) == PushDeviceUpsertResult::Inserted);
-    REQUIRE(Upsert(userId, PushDevice{ .DeviceToken = "phone", .Platform = "android", .LastSeen = seenAgain }) == PushDeviceUpsertResult::Updated);
+    REQUIRE(Upsert("unknown", userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = "phone", .Platform = "ios", .LastSeen = seenAgain - std::chrono::hours(72) }) == PushDeviceUpsertResult::Inserted);
+    REQUIRE(Upsert("unknown", userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = "phone", .Platform = "android", .LastSeen = seenAgain }) == PushDeviceUpsertResult::Updated);
 
     const std::vector<PushDevice> devices = Find(userId);
     REQUIRE(devices.size() == 1);
@@ -187,9 +188,9 @@ TEST_CASE_METHOD(RepositoryFixture, "The repository keeps each user's devices ap
 {
     const uuids::uuid alice = NewUserId();
     const uuids::uuid bob = NewUserId();
-    REQUIRE(Upsert(alice, CreateDevice("phone")) == PushDeviceUpsertResult::Inserted);
-    REQUIRE(Upsert(alice, CreateDevice("tablet")) == PushDeviceUpsertResult::Inserted);
-    REQUIRE(Upsert(bob, CreateDevice("phone", "ios")) == PushDeviceUpsertResult::Inserted);
+    REQUIRE(Upsert("unknown", alice, CreateDevice("phone")) == PushDeviceUpsertResult::Inserted);
+    REQUIRE(Upsert("unknown", alice, CreateDevice("tablet")) == PushDeviceUpsertResult::Inserted);
+    REQUIRE(Upsert("unknown", bob, CreateDevice("phone", "ios")) == PushDeviceUpsertResult::Inserted);
 
     CHECK(Remove(alice, "phone") == PushDeviceRemoveResult::Removed);
     CHECK(Remove(alice, "phone") == PushDeviceRemoveResult::NotFound);
@@ -208,7 +209,7 @@ TEST_CASE_METHOD(RepositoryFixture, "The repository stores the longest token the
     std::ranges::generate(token, [&]() { return static_cast<char>(characters(generator)); });
 
     const uuids::uuid userId = NewUserId();
-    REQUIRE(Upsert(userId, CreateDevice(token)) == PushDeviceUpsertResult::Inserted);
+    REQUIRE(Upsert("unknwon", userId, CreateDevice(token)) == PushDeviceUpsertResult::Inserted);
     CHECK(FindTokens(userId) == std::vector<std::string>{ token });
 }
 
@@ -223,7 +224,7 @@ TEST_CASE_METHOD(RepositoryFixture, "The repository serves more calls than it ha
             threads.emplace_back([this, userId, thread]() {
                 for (int i = 0; i < 10; ++i)
                 {
-                    static_cast<void>(Upsert(userId, CreateDevice("device-" + std::to_string(thread) + "-" + std::to_string(i))));
+                    static_cast<void>(Upsert("unknown", userId, CreateDevice("device-" + std::to_string(thread) + "-" + std::to_string(i))));
                 }
             });
         }
@@ -235,7 +236,7 @@ TEST_CASE_METHOD(RepositoryFixture, "The repository serves more calls than it ha
 TEST_CASE_METHOD(RepositoryFixture, "The repository reports a blocked table as a failure and recovers", "[database]")
 {
     const uuids::uuid userId = NewUserId();
-    REQUIRE(Upsert(userId, CreateDevice("phone")) == PushDeviceUpsertResult::Inserted);
+    REQUIRE(Upsert("unknown", userId, CreateDevice("phone")) == PushDeviceUpsertResult::Inserted);
 
     const drogon::orm::DbClientPtr blocker = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
     {

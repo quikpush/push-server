@@ -154,7 +154,7 @@ protected:
     {
         for (const std::string& deviceToken : deviceTokens)
         {
-            m_Store->SeedDevice(userId, PushDevice{ .DeviceToken = deviceToken, .Platform = "android", .LastSeen = std::chrono::system_clock::now() });
+            m_Store->SeedDevice(userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = deviceToken, .Platform = "android", .LastSeen = std::chrono::system_clock::now() });
         }
     }
 

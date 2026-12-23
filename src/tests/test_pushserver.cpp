@@ -131,7 +131,7 @@ protected:
 
     [[nodiscard]] SubscribeResult Subscribe(uuids::uuid userId, const std::string& deviceToken, const std::string& platform = "android")
     {
-        return drogon::sync_wait(m_Server->Subscribe(userId, deviceToken, platform));
+        return drogon::sync_wait(m_Server->Subscribe(userId, deviceToken, platform, "unknown"));
     }
 
     [[nodiscard]] UnsubscribeResult Unsubscribe(uuids::uuid userId, const std::string& deviceToken)
@@ -166,7 +166,7 @@ protected:
 
     void SeedDevice(const uuids::uuid& userId, const std::string& deviceToken, std::chrono::system_clock::duration age)
     {
-        m_Store->SeedDevice(userId, PushDevice{ .DeviceToken = deviceToken, .Platform = "android", .LastSeen = std::chrono::system_clock::now() - age });
+        m_Store->SeedDevice(userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = deviceToken, .Platform = "android", .LastSeen = std::chrono::system_clock::now() - age });
     }
 
     [[nodiscard]] bool IsStored(const uuids::uuid& userId, const std::string& deviceToken) const
@@ -270,7 +270,7 @@ TEST_CASE_METHOD(PushFixture, "Unsubscribe reports a failed delete", "[push]")
 TEST_CASE_METHOD(PushFixture, "Devices registered through one instance are reached by another on the same store", "[push]")
 {
     const std::unique_ptr<PushServer> otherInstance = CreateServer();
-    REQUIRE(drogon::sync_wait(otherInstance->Subscribe(ALICE_USER_ID, PHONE, "android")) == SubscribeResult::Subscribed);
+    REQUIRE(drogon::sync_wait(otherInstance->Subscribe(ALICE_USER_ID, PHONE, "android", "unknown")) == SubscribeResult::Subscribed);
 
     CHECK(SendAndCollect(AliceId()) == std::vector<std::string>{ PHONE });
 
@@ -634,7 +634,7 @@ TEST_CASE_METHOD(PushFixture, "Subscribe and send can run in parallel", "[push][
             threads.emplace_back([this, thread]() {
                 for (int i = 0; i < devicesPerThread; ++i)
                 {
-                    static_cast<void>(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, "device-" + std::to_string(thread) + "-" + std::to_string(i), "android")));
+                    static_cast<void>(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, "device-" + std::to_string(thread) + "-" + std::to_string(i), "android", "unknown")));
                 }
             });
         }

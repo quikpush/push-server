@@ -21,6 +21,7 @@ namespace QuikPush
  */
 struct PushDevice
 {
+    std::string DeviceName;
     std::string DeviceToken;
     std::string Platform;
     std::chrono::system_clock::time_point LastSeen{};
@@ -62,7 +63,7 @@ public:
      *
      * The same device may be registered for several users; each registration is separate.
      */
-    [[nodiscard]] virtual drogon::Task<PushDeviceUpsertResult> UpsertDevice(uuids::uuid userId, PushDevice device) = 0;
+    [[nodiscard]] virtual drogon::Task<PushDeviceUpsertResult> UpsertDevice(std::string_view deviceName, uuids::uuid userId, PushDevice device) = 0;
 
     /**
      * @brief Removes one device of a user.

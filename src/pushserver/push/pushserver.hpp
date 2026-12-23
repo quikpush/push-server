@@ -82,12 +82,13 @@ public:
     PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger);
 
     /**
-     * @brief Registers a device for the session's user, or refreshes its platform and last-seen time.
+     * @brief Registers a device for the session's user, or refreshes its name, platform and last-seen time.
      * @param sessionToken The session token of the app's user.
      * @param deviceToken The device's FCM or APNs token.
      * @param platform "android" or "ios"; only android devices are sent to for now.
+     * @param deviceName The name shown when the user lists their devices.
      */
-    [[nodiscard]] drogon::Task<SubscribeResult> Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform);
+    [[nodiscard]] drogon::Task<SubscribeResult> Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform, std::string deviceName);
 
     /**
      * @brief Removes a device from the session's user. Other users registered on the same device keep it.

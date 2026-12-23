@@ -26,11 +26,13 @@
 #include <cctype>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace QuikPush::Tests
@@ -101,7 +103,7 @@ protected:
 
     void SeedPhone()
     {
-        m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceToken = PHONE, .Platform = "android", .LastSeen = std::chrono::system_clock::now() });
+        m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceName = "unknown", .DeviceToken = PHONE, .Platform = "android", .LastSeen = std::chrono::system_clock::now() });
     }
 
     [[nodiscard]] bool IsPhoneStored() const
@@ -313,7 +315,7 @@ protected:
 
     void SeedDeviceFor(const uuids::uuid& userId, const std::string& deviceToken, const std::string& platform)
     {
-        m_Store->SeedDevice(userId, PushDevice{ .DeviceToken = deviceToken, .Platform = platform, .LastSeen = std::chrono::system_clock::now() });
+        m_Store->SeedDevice(userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = deviceToken, .Platform = platform, .LastSeen = std::chrono::system_clock::now() });
     }
 
     [[nodiscard]] bool IsStoredFor(const uuids::uuid& userId, const std::string& deviceToken) const
@@ -393,10 +395,19 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores the iOS platform", 
     CHECK(device->Platform == "ios");
 }
 
+TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores the device name", "[http]")
+{
+    CHECK(Subscribe(R"({"device_token":"fcm-token-phone","platform":"android","device_name":"Pixel 8"})", ALICE_TOKEN)->getStatusCode() == drogon::k204NoContent);
+
+    const std::optional<PushDevice> device = m_Store->FindDevice(m_AliceId, PHONE);
+    REQUIRE(device.has_value());
+    CHECK(device->DeviceName == "Pixel 8");
+}
+
 TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices registers a known device again with 204 and refreshes it", "[http]")
 {
     const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
-    m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceToken = PHONE, .Platform = "android", .LastSeen = now - std::chrono::hours(1) });
+    m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceName = "unknown", .DeviceToken = PHONE, .Platform = "android", .LastSeen = now - std::chrono::hours(1) });
 
     CHECK(Subscribe(IOS_SUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k204NoContent);
 
@@ -720,7 +731,7 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages with wait counts skipped
     bool isPhoneKept = true;
     SECTION("an iOS device is skipped")
     {
-        m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceToken = PHONE, .Platform = "ios", .LastSeen = std::chrono::system_clock::now() });
+        m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceName = "unknown", .DeviceToken = PHONE, .Platform = "ios", .LastSeen = std::chrono::system_clock::now() });
         expected = nlohmann::json::parse(R"({"sent":0,"failed":0,"removed":0,"skipped":1})");
     }
     SECTION("an FCM failure is counted as failed")
@@ -934,6 +945,369 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "Closing the API refuses POST messages 
 
     CHECK(Send(SEND_AND_WAIT_BODY)->getStatusCode() == drogon::k503ServiceUnavailable);
     CHECK(m_Transport->GetSends().empty());
+}
+
+// ListDevices
+
+namespace
+{
+
+constexpr int64_t PHONE_LAST_SEEN_MS = 1767225600123;
+constexpr int64_t TABLET_LAST_SEEN_MS = 1767312000456;
+
+/**
+ * @brief The extended fixture plus a helper that calls GET /v1/devices.
+ */
+class HttpApiListDevicesFixture : public HttpApiExtendedFixture
+{
+protected:
+    HttpApiListDevicesFixture()
+        : m_OfflineListOptions(CreateOfflineListOptions())
+        , m_OfflineListApi(CreateOfflineListApi())
+    {
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr ListDevices(const std::string& body, const std::string& bearerToken = std::string())
+    {
+        return drogon::sync_wait(m_Api.ListDevices(CreateRequest(body, bearerToken)));
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr OfflineListDevices(const std::string& body, const std::string& bearerToken)
+    {
+        return drogon::sync_wait(m_OfflineListApi->ListDevices(CreateRequest(body, bearerToken)));
+    }
+
+    void SeedNamedDevice(const uuids::uuid& userId, const std::string& name, const std::string& deviceToken, const std::string& platform, int64_t lastSeenMs)
+    {
+        const std::chrono::system_clock::time_point lastSeen{ std::chrono::milliseconds(lastSeenMs) };
+        m_Store->SeedDevice(userId, PushDevice{ .DeviceName = name, .DeviceToken = deviceToken, .Platform = platform, .LastSeen = lastSeen });
+    }
+
+    /**
+     * @brief The entry of the "devices" array whose token matches, or null when there is none.
+     */
+    [[nodiscard]] static nlohmann::json FindListedDevice(const nlohmann::json& body, const std::string& deviceToken)
+    {
+        for (const nlohmann::json& device : body.at("devices"))
+        {
+            if (device.at("token") == deviceToken)
+            {
+                return device;
+            }
+        }
+        return nlohmann::json();
+    }
+
+private:
+    [[nodiscard]] static Options CreateOfflineListOptions()
+    {
+        Options options;
+        options.Kratos.PublicUrl = UNREACHABLE_KRATOS_URL;
+        options.Kratos.AdminUrl = UNREACHABLE_KRATOS_URL;
+        return options;
+    }
+
+    [[nodiscard]] std::unique_ptr<HttpApi> CreateOfflineListApi()
+    {
+        Options::PushConfig pushOptions;
+        pushOptions.ProjectId = "quikpush-test";
+        pushOptions.ClientEmail = "push@example.com";
+        pushOptions.FcmPrivateKeyPath = SharedSigningKey().Path();
+        std::shared_ptr<PushServer> pushServer = std::make_shared<PushServer>(pushOptions, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
+        return std::make_unique<HttpApi>(std::move(pushServer), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_OfflineListOptions);
+    }
+
+    Options m_OfflineListOptions;
+
+protected:
+    std::unique_ptr<HttpApi> m_OfflineListApi;
+};
+
+} // namespace
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices lists the caller's devices with name, token, last_seen and platform", "[http]")
+{
+    SeedNamedDevice(m_AliceId, "Alice's phone", PHONE, "android", PHONE_LAST_SEEN_MS);
+    SeedNamedDevice(m_AliceId, "Alice's tablet", TABLET, "ios", TABLET_LAST_SEEN_MS);
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN);
+
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(response->getContentType() == drogon::CT_APPLICATION_JSON);
+    const nlohmann::json body = ParseBody(response);
+    REQUIRE(body.is_object());
+    CHECK(body.at("num_devices") == 2);
+    REQUIRE(body.at("devices").is_array());
+    CHECK(body.at("devices").size() == 2);
+
+    const nlohmann::json phone = FindListedDevice(body, PHONE);
+    REQUIRE(phone.is_object());
+    CHECK(phone.at("name") == "Alice's phone");
+    CHECK(phone.at("platform") == "android");
+    CHECK(phone.at("last_seen") == PHONE_LAST_SEEN_MS);
+
+    const nlohmann::json tablet = FindListedDevice(body, TABLET);
+    REQUIRE(tablet.is_object());
+    CHECK(tablet.at("name") == "Alice's tablet");
+    CHECK(tablet.at("platform") == "ios");
+    CHECK(tablet.at("last_seen") == TABLET_LAST_SEEN_MS);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices answers 200 with an empty list when the user has no devices", "[http]")
+{
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN);
+
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    const nlohmann::json body = ParseBody(response);
+    CHECK(body.at("num_devices") == 0);
+    REQUIRE(body.at("devices").is_array());
+    CHECK(body.at("devices").empty());
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices lists only the session user's devices", "[http]")
+{
+    SeedNamedDevice(m_AliceId, "Alice's phone", PHONE, "android", PHONE_LAST_SEEN_MS);
+    SeedNamedDevice(m_BobId, "Bob's phone", BOB_PHONE, "android", TABLET_LAST_SEEN_MS);
+
+    SECTION("Alice sees only her device")
+    {
+        const nlohmann::json body = ParseBody(ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN));
+        CHECK(body.at("num_devices") == 1);
+        CHECK(FindListedDevice(body, PHONE).is_object());
+        CHECK(FindListedDevice(body, BOB_PHONE).is_null());
+    }
+    SECTION("Bob sees only his device")
+    {
+        const nlohmann::json body = ParseBody(ListDevices(SUBSCRIBE_BODY, BOB_TOKEN));
+        CHECK(body.at("num_devices") == 1);
+        CHECK(FindListedDevice(body, BOB_PHONE).is_object());
+        CHECK(FindListedDevice(body, PHONE).is_null());
+    }
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices lists the same device token once for each user who registered it", "[http]")
+{
+    SeedNamedDevice(m_AliceId, "Shared", PHONE, "android", PHONE_LAST_SEEN_MS);
+    SeedNamedDevice(m_BobId, "Shared", PHONE, "android", PHONE_LAST_SEEN_MS);
+
+    CHECK(ParseBody(ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN)).at("num_devices") == 1);
+    CHECK(ParseBody(ListDevices(SUBSCRIBE_BODY, BOB_TOKEN)).at("num_devices") == 1);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices num_devices matches the length of the devices array", "[http]")
+{
+    const std::vector<std::string> tokens{ "fcm-a", "fcm-b", "fcm-c", "fcm-d", "fcm-e" };
+    for (const std::string& token : tokens)
+    {
+        SeedNamedDevice(m_AliceId, token, token, "android", PHONE_LAST_SEEN_MS);
+    }
+
+    const nlohmann::json body = ParseBody(ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN));
+
+    CHECK(body.at("num_devices") == tokens.size());
+    CHECK(body.at("devices").size() == tokens.size());
+    for (const std::string& token : tokens)
+    {
+        CHECK(FindListedDevice(body, token).is_object());
+    }
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices does not change the stored devices", "[http]")
+{
+    SeedNamedDevice(m_AliceId, "Alice's phone", PHONE, "android", PHONE_LAST_SEEN_MS);
+
+    REQUIRE(ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k200OK);
+
+    const std::optional<PushDevice> device = m_Store->FindDevice(m_AliceId, PHONE);
+    REQUIRE(device.has_value());
+    CHECK(device->DeviceName == "Alice's phone");
+    CHECK(device->Platform == "android");
+    CHECK(std::chrono::duration_cast<std::chrono::milliseconds>(device->LastSeen.time_since_epoch()).count() == PHONE_LAST_SEEN_MS);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices without a token answers 401 with a challenge and a reason", "[http]")
+{
+    const size_t requestsBefore = KratosRequestCount();
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY);
+
+    CHECK(response->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(response->getHeader("WWW-Authenticate") == "Bearer");
+    CHECK(HasErrorReason(response));
+    CHECK(KratosRequestCount() == requestsBefore);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices adds WWW-Authenticate when the auth service rejects the token", "[http]")
+{
+    SeedPhone();
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY, "expired-session");
+
+    CHECK(response->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(response->getHeader("WWW-Authenticate") == "Bearer");
+    CHECK(HasErrorReason(response));
+    CHECK_FALSE(response->getBody().contains(PHONE));
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices refuses a malformed header token without asking the auth service", "[http]")
+{
+    std::string badToken;
+    SECTION("longer than 8192 characters")
+    {
+        badToken = std::string(BEARER_TOKEN_LIMIT + 1, 'a');
+    }
+    SECTION("with a control character")
+    {
+        badToken = std::string("abc\x01") + "def";
+    }
+    const size_t requestsBefore = KratosRequestCount();
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY_WITH_SESSION, badToken);
+
+    CHECK(response->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(response->getHeader("WWW-Authenticate") == "Bearer");
+    CHECK(HasErrorReason(response));
+    CHECK(KratosRequestCount() == requestsBefore);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices accepts a header token of the longest allowed length", "[http]")
+{
+    const std::string longestToken(BEARER_TOKEN_LIMIT, 'a');
+    m_Kratos.AddSession(longestToken, ALICE);
+    SeedPhone();
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY, longestToken);
+
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(ParseBody(response).at("num_devices") == 1);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices with another user's header token lists that user's devices, not the body's", "[http]")
+{
+    SeedPhone();
+
+    const nlohmann::json body = ParseBody(ListDevices(SUBSCRIBE_BODY_WITH_SESSION, BOB_TOKEN));
+
+    CHECK(body.at("num_devices") == 0);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices ignores the body", "[http]")
+{
+    std::string body;
+    SECTION("no body")
+    {
+        body = "";
+    }
+    SECTION("not JSON")
+    {
+        body = "not json";
+    }
+    SeedPhone();
+
+    const drogon::HttpResponsePtr response = ListDevices(body, ALICE_TOKEN);
+
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(ParseBody(response).at("num_devices") == 1);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices answers 503 when the auth service answers 503", "[http]")
+{
+    SeedPhone();
+    m_Kratos.FailRequests("GET", KRATOS_WHOAMI_PATH, 503, "the auth service is down");
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN);
+
+    CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorReason(response));
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices answers 503 when the auth service is unavailable", "[http]")
+{
+    m_Kratos.SetUnavailable(true);
+
+    CHECK(ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k503ServiceUnavailable);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices answers 503 when the auth service is unreachable", "[http]")
+{
+    const drogon::HttpResponsePtr response = OfflineListDevices(SUBSCRIBE_BODY, ALICE_TOKEN);
+
+    CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorReason(response));
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices answers 500 with a reason when the store lookup fails", "[http]")
+{
+    SeedPhone();
+    m_Store->SetFindFails(true);
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN);
+
+    CHECK(response->getStatusCode() == drogon::k500InternalServerError);
+    CHECK(HasErrorReason(response));
+    CHECK(IsPhoneStored());
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices refuses a session whose identity id is not a UUID", "[http]")
+{
+    m_Kratos.AddSession(LEGACY_TOKEN, LEGACY_IDENTITY);
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY, LEGACY_TOKEN);
+
+    CHECK(response->getStatusCode() >= drogon::k400BadRequest);
+    CHECK(HasErrorReason(response));
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "Closing the API refuses GET devices with 503", "[http]")
+{
+    SeedPhone();
+    m_Api.Close();
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN);
+
+    CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorReason(response));
+    CHECK(m_Api.ActiveCount() == 0);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices frees its slot whether it succeeds or is refused", "[http]")
+{
+    SeedPhone();
+    std::function<drogon::HttpResponsePtr()> request;
+    SECTION("a successful listing")
+    {
+        request = [this]() { return ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN); };
+    }
+    SECTION("no token")
+    {
+        request = [this]() { return ListDevices(SUBSCRIBE_BODY); };
+    }
+    SECTION("a token the auth service rejects")
+    {
+        request = [this]() { return ListDevices(SUBSCRIBE_BODY, "expired-session"); };
+    }
+    SECTION("an unavailable auth service")
+    {
+        m_Kratos.SetUnavailable(true);
+        request = [this]() { return ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN); };
+    }
+    SECTION("a failed store lookup")
+    {
+        m_Store->SetFindFails(true);
+        request = [this]() { return ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN); };
+    }
+
+    for (size_t i = 0; i < REFUSED_REQUEST_COUNT; ++i)
+    {
+        CHECK(request());
+    }
+    m_Kratos.SetUnavailable(false);
+    m_Store->SetFindFails(false);
+
+    CHECK(m_Api.ActiveCount() == 0);
+    CHECK(ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k200OK);
+    CHECK(Subscribe(SUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k204NoContent);
+    CHECK(m_Api.ActiveCount() == 0);
 }
 
 } // namespace QuikPush::Tests

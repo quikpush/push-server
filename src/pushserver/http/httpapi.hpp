@@ -58,6 +58,11 @@ public:
     [[nodiscard]] size_t ActiveCount() const;
 
     /**
+     * @brief GET /v1/devices
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ListDevices(drogon::HttpRequestPtr request);
+
+    /**
      * @brief PUT /v1/devices
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Subscribe(drogon::HttpRequestPtr request);

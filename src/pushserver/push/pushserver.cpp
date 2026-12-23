@@ -123,12 +123,12 @@ PushServer::PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmT
 {
 }
 
-drogon::Task<SubscribeResult> PushServer::Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform)
+drogon::Task<SubscribeResult> PushServer::Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform, std::string deviceName)
 {
     const std::string identity = uuids::to_string(userId);
     const std::string deviceHash = HashDeviceToken(deviceToken);
-    PushDevice device{ .DeviceToken = std::move(deviceToken), .Platform = std::move(platform), .LastSeen = std::chrono::system_clock::now() };
-    const PushDeviceUpsertResult result = co_await m_DeviceStore->UpsertDevice(userId, std::move(device));
+    PushDevice device{ .DeviceName = deviceName, .DeviceToken = std::move(deviceToken), .Platform = std::move(platform), .LastSeen = std::chrono::system_clock::now() };
+    const PushDeviceUpsertResult result = co_await m_DeviceStore->UpsertDevice(deviceName, userId, std::move(device));
 
     switch (result)
     {

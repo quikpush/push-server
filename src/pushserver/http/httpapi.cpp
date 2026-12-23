@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <expected>
@@ -297,6 +298,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerPreSendingAdvice([this](const drogon::HttpRequestPtr& request, const drogon::HttpResponsePtr& response) { m_Cors.AddHeaders(request, response); });
 
     // Moved in below, because Drogon keeps a mere reference to a handler that is passed as an lvalue
+    auto listDevices = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return ListDevices(std::move(request)); };
     auto subscribe = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Subscribe(std::move(request)); };
     auto unsubscribe = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Unsubscribe(std::move(request)); };
     auto send = [this](drogon::HttpRequestPtr request, std::string userId) -> drogon::Task<drogon::HttpResponsePtr> { return Send(std::move(request), std::move(userId)); };
@@ -309,6 +311,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto openApiEnglish = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiEnglish())); };
     auto openApiFrench = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiFrench())); };
 
+    app.registerHandler("/v1/devices", std::move(listDevices), { drogon::Get });
     app.registerHandler("/v1/devices", std::move(subscribe), { drogon::Put });
     app.registerHandler("/v1/devices", std::move(unsubscribe), { drogon::Delete });
     app.registerHandler("/v1/users/{user-id}/messages", std::move(send), { drogon::Post });
@@ -331,6 +334,54 @@ void HttpApi::Close()
 size_t HttpApi::ActiveCount() const
 {
     return m_Sends.ActiveCount() + m_DeviceRequests.ActiveCount();
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::ListDevices(drogon::HttpRequestPtr request)
+{
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
+    const std::optional<std::string> sessionToken = ChooseSessionToken(request, std::nullopt);
+    if (!sessionToken.has_value())
+    {
+        co_return CreateUnauthorizedResponse("a session token is required");
+    }
+
+    std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr> userIdAndSession = co_await ExtractUuidAndSession(request);
+    if (!userIdAndSession.has_value())
+    {
+        co_return userIdAndSession.error();
+    }
+
+    const auto& [userId, session] = userIdAndSession.value();
+
+    const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(userId);
+    if (!devices)
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'.", session->Identity.Id));
+    }
+
+    nlohmann::json result;
+    {
+        result["num_devices"] = devices->size();
+        nlohmann::json devicesArray = nlohmann::json::array();
+        for (const PushDevice& device : *devices)
+        {
+            nlohmann::json deviceJson;
+            deviceJson["name"] = device.DeviceName;
+            deviceJson["token"] = device.DeviceToken;
+            deviceJson["last_seen"] = std::chrono::duration_cast<std::chrono::milliseconds>(device.LastSeen.time_since_epoch()).count();
+            deviceJson["platform"] = device.Platform;
+            devicesArray.push_back(deviceJson);
+        }
+
+        result["devices"] = devicesArray;
+    }
+
+    co_return CreateJsonResponse(drogon::k200OK, result);
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::Subscribe(drogon::HttpRequestPtr request)
@@ -366,7 +417,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Subscribe(drogon::HttpRequestPtr 
         co_return CreateErrorResponse(drogon::k400BadRequest, "the user id must be a UUID");
     }
 
-    const SubscribeResult result = co_await m_PushServer->Subscribe(*identityId, body->DeviceToken, body->Platform);
+    const SubscribeResult result = co_await m_PushServer->Subscribe(*identityId, body->DeviceToken, body->Platform, body->DeviceName);
     switch (result)
     {
     case SubscribeResult::Subscribed:
