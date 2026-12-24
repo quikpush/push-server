@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -739,6 +740,316 @@ TEST_CASE_METHOD(HttpAuthFixture, "DeleteAccount is refused with 503 after Close
     CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
     CHECK(m_Kratos.HasIdentity(ALICE));
     CHECK(m_Store->FindDevice(m_AliceId, "alice-phone").has_value());
+}
+
+// ---------------------------------------------------------------- Tokens
+
+namespace
+{
+
+// The JSON names that the tests of /v1/auth/tokens rely on
+constexpr const char* TOKENS_FIELD = "tokens"; // GET: the array of tokens
+constexpr const char* TOKEN_ID_FIELD = "id"; // GET and POST: the id that DELETE takes
+constexpr const char* TOKEN_SECRET_FIELD = "token"; // POST only: the token itself
+constexpr const char* CREATE_TOKEN_BODY = R"({"name":"ci"})";
+constexpr const char* UNKNOWN_TOKEN_ID = "9e8d7c6b-5a49-4382-9716-05f4e3d2c1b0";
+
+enum class TokenEndpoint : uint8_t
+{
+    Get,
+    Create,
+    Delete
+};
+
+/**
+ * @brief The auth fixture plus helpers that call /v1/auth/tokens.
+ */
+class HttpTokensFixture : public HttpAuthFixture
+{
+protected:
+    [[nodiscard]] static drogon::HttpResponsePtr Call(HttpApi& api, TokenEndpoint endpoint, const drogon::HttpRequestPtr& request, const std::string& tokenId = UNKNOWN_TOKEN_ID)
+    {
+        drogon::HttpResponsePtr response;
+        switch (endpoint)
+        {
+        case TokenEndpoint::Get:
+            response = drogon::sync_wait(api.GetTokens(request));
+            break;
+        case TokenEndpoint::Create:
+            response = drogon::sync_wait(api.CreateToken(request));
+            break;
+        case TokenEndpoint::Delete:
+            response = drogon::sync_wait(api.DeleteToken(request, tokenId));
+            break;
+        }
+
+        // Stops the test here instead of crashing the whole run
+        REQUIRE(response != nullptr);
+        return response;
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr GetTokens(const std::string& sessionToken)
+    {
+        return Call(m_Api, TokenEndpoint::Get, CreateBearerRequest(sessionToken));
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr CreateToken(const std::string& sessionToken)
+    {
+        return Call(m_Api, TokenEndpoint::Create, CreateBearerRequest(sessionToken, CREATE_TOKEN_BODY));
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr DeleteToken(const std::string& sessionToken, const std::string& tokenId)
+    {
+        return Call(m_Api, TokenEndpoint::Delete, CreateBearerRequest(sessionToken), tokenId);
+    }
+
+    [[nodiscard]] static bool IsSuccess(const drogon::HttpResponsePtr& response)
+    {
+        return response->statusCode() >= 200 && response->statusCode() < 300;
+    }
+
+    /**
+     * @brief Creates a token, which must succeed, and returns the answer.
+     */
+    [[nodiscard]] nlohmann::json RequireCreatedToken(const std::string& sessionToken)
+    {
+        const drogon::HttpResponsePtr response = CreateToken(sessionToken);
+        CAPTURE(response->statusCode(), std::string(response->getBody()));
+        REQUIRE(IsSuccess(response));
+
+        const nlohmann::json body = ParseBody(response);
+        REQUIRE(body.is_object());
+        REQUIRE(IsNonEmptyString(body, TOKEN_ID_FIELD));
+        REQUIRE(IsNonEmptyString(body, TOKEN_SECRET_FIELD));
+        return body;
+    }
+
+    [[nodiscard]] std::string RequireCreatedTokenId(const std::string& sessionToken)
+    {
+        return RequireCreatedToken(sessionToken).at(TOKEN_ID_FIELD).get<std::string>();
+    }
+
+    /**
+     * @brief The sorted ids of the user's tokens; listing them must succeed.
+     */
+    [[nodiscard]] std::vector<std::string> RequireTokenIds(const std::string& sessionToken)
+    {
+        const drogon::HttpResponsePtr response = GetTokens(sessionToken);
+        CAPTURE(response->statusCode(), std::string(response->getBody()));
+        REQUIRE(response->statusCode() == drogon::k200OK);
+
+        const nlohmann::json body = ParseBody(response);
+        REQUIRE(body.is_object());
+        REQUIRE(body.contains(TOKENS_FIELD));
+        REQUIRE(body.at(TOKENS_FIELD).is_array());
+
+        std::vector<std::string> ids;
+        for (const nlohmann::json& token : body.at(TOKENS_FIELD))
+        {
+            REQUIRE(token.is_object());
+            REQUIRE(IsNonEmptyString(token, TOKEN_ID_FIELD));
+            ids.push_back(token.at(TOKEN_ID_FIELD).get<std::string>());
+        }
+        std::ranges::sort(ids);
+        return ids;
+    }
+
+    [[nodiscard]] static std::vector<std::string> Sorted(std::vector<std::string> values)
+    {
+        std::ranges::sort(values);
+        return values;
+    }
+
+private:
+    [[nodiscard]] static bool IsNonEmptyString(const nlohmann::json& object, const std::string& key)
+    {
+        const nlohmann::json::const_iterator value = object.find(key);
+        return value != object.end() && value->is_string() && !value->get_ref<const std::string&>().empty();
+    }
+};
+
+} // namespace
+
+TEST_CASE_METHOD(HttpTokensFixture, "The token endpoints without a usable session token give 401 with a Bearer challenge and no Kratos request", "[http]")
+{
+    const TokenEndpoint endpoint = GENERATE(TokenEndpoint::Get, TokenEndpoint::Create, TokenEndpoint::Delete);
+    CAPTURE(static_cast<int>(endpoint));
+
+    drogon::HttpRequestPtr request;
+    SECTION("missing")
+    {
+        request = CreateRequest(CREATE_TOKEN_BODY);
+    }
+    SECTION("control character")
+    {
+        request = CreateBearerRequest(std::string("bad\x01token"), CREATE_TOKEN_BODY);
+    }
+    SECTION("too long")
+    {
+        request = CreateBearerRequest(std::string(TOKEN_TOO_LONG, 'a'), CREATE_TOKEN_BODY);
+    }
+    SECTION("wrong scheme")
+    {
+        request = CreateRequest(CREATE_TOKEN_BODY, "Basic abc");
+    }
+
+    const drogon::HttpResponsePtr response = Call(m_Api, endpoint, request);
+
+    CHECK(IsBearerChallenge(response));
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.GetRequests().empty());
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "The token endpoints give 401 with a Bearer challenge for a session token that Kratos rejects", "[http]")
+{
+    const TokenEndpoint endpoint = GENERATE(TokenEndpoint::Get, TokenEndpoint::Create, TokenEndpoint::Delete);
+    CAPTURE(static_cast<int>(endpoint));
+
+    const drogon::HttpResponsePtr response = Call(m_Api, endpoint, CreateBearerRequest("unknown-token", CREATE_TOKEN_BODY));
+
+    CHECK(IsBearerChallenge(response));
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "The token endpoints give 503 when Kratos is unavailable", "[http]")
+{
+    const TokenEndpoint endpoint = GENERATE(TokenEndpoint::Get, TokenEndpoint::Create, TokenEndpoint::Delete);
+    CAPTURE(static_cast<int>(endpoint));
+    m_Kratos.SetUnavailable(true);
+
+    const drogon::HttpResponsePtr response = Call(m_Api, endpoint, CreateBearerRequest(ALICE_TOKEN, CREATE_TOKEN_BODY));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "The token endpoints give 503 when Kratos is unreachable", "[http]")
+{
+    const TokenEndpoint endpoint = GENERATE(TokenEndpoint::Get, TokenEndpoint::Create, TokenEndpoint::Delete);
+    CAPTURE(static_cast<int>(endpoint));
+    const std::unique_ptr<HttpApi> api = CreateUnreachableApi();
+
+    const drogon::HttpResponsePtr response = Call(*api, endpoint, CreateBearerRequest(ALICE_TOKEN, CREATE_TOKEN_BODY));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "The token endpoints are refused with 503 after Close", "[http]")
+{
+    const TokenEndpoint endpoint = GENERATE(TokenEndpoint::Get, TokenEndpoint::Create, TokenEndpoint::Delete);
+    CAPTURE(static_cast<int>(endpoint));
+    m_Api.Close();
+
+    const drogon::HttpResponsePtr response = Call(m_Api, endpoint, CreateBearerRequest(ALICE_TOKEN, CREATE_TOKEN_BODY));
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Api.ActiveCount() == 0);
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "GetTokens gives an empty list for a user without tokens", "[http]")
+{
+    CHECK(RequireTokenIds(ALICE_TOKEN).empty());
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "GetTokens lists every token that the user created", "[http]")
+{
+    const std::string first = RequireCreatedTokenId(ALICE_TOKEN);
+    const std::string second = RequireCreatedTokenId(ALICE_TOKEN);
+
+    CHECK(RequireTokenIds(ALICE_TOKEN) == Sorted({ first, second }));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "GetTokens lists only the caller's tokens", "[http]")
+{
+    const std::string aliceTokenId = RequireCreatedTokenId(ALICE_TOKEN);
+    const std::string bobTokenId = RequireCreatedTokenId(BOB_TOKEN);
+
+    CHECK(RequireTokenIds(ALICE_TOKEN) == std::vector<std::string>{ aliceTokenId });
+    CHECK(RequireTokenIds(BOB_TOKEN) == std::vector<std::string>{ bobTokenId });
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "GetTokens does not reveal the token itself", "[http]")
+{
+    const std::string secret = RequireCreatedToken(ALICE_TOKEN).at(TOKEN_SECRET_FIELD).get<std::string>();
+
+    const drogon::HttpResponsePtr response = GetTokens(ALICE_TOKEN);
+
+    REQUIRE(response->statusCode() == drogon::k200OK);
+    CHECK_FALSE(response->getBody().contains(secret));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives a new id and a new token each time", "[http]")
+{
+    const nlohmann::json first = RequireCreatedToken(ALICE_TOKEN);
+    const nlohmann::json second = RequireCreatedToken(ALICE_TOKEN);
+
+    CHECK(first.at(TOKEN_ID_FIELD) != second.at(TOKEN_ID_FIELD));
+    CHECK(first.at(TOKEN_SECRET_FIELD) != second.at(TOKEN_SECRET_FIELD));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken does not return the caller's session token", "[http]")
+{
+    CHECK(RequireCreatedToken(ALICE_TOKEN).at(TOKEN_SECRET_FIELD) != ALICE_TOKEN);
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken creates nothing when Kratos is unavailable", "[http]")
+{
+    m_Kratos.SetUnavailable(true);
+    CHECK(CreateToken(ALICE_TOKEN)->statusCode() == drogon::k503ServiceUnavailable);
+    m_Kratos.SetUnavailable(false);
+
+    CHECK(RequireTokenIds(ALICE_TOKEN).empty());
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteToken removes only the named token", "[http]")
+{
+    const std::string deleted = RequireCreatedTokenId(ALICE_TOKEN);
+    const std::string kept = RequireCreatedTokenId(ALICE_TOKEN);
+
+    CHECK(IsSuccess(DeleteToken(ALICE_TOKEN, deleted)));
+
+    CHECK(RequireTokenIds(ALICE_TOKEN) == std::vector<std::string>{ kept });
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteToken gives 404 for an unknown token id", "[http]")
+{
+    const drogon::HttpResponsePtr response = DeleteToken(ALICE_TOKEN, UNKNOWN_TOKEN_ID);
+
+    CHECK(response->statusCode() == drogon::k404NotFound);
+    CHECK(HasErrorMessage(response));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "A second DeleteToken with the same id gives 404", "[http]")
+{
+    const std::string tokenId = RequireCreatedTokenId(ALICE_TOKEN);
+    REQUIRE(IsSuccess(DeleteToken(ALICE_TOKEN, tokenId)));
+
+    CHECK(DeleteToken(ALICE_TOKEN, tokenId)->statusCode() == drogon::k404NotFound);
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteToken gives 404 for another user's token and keeps it", "[http]")
+{
+    const std::string aliceTokenId = RequireCreatedTokenId(ALICE_TOKEN);
+
+    const drogon::HttpResponsePtr response = DeleteToken(BOB_TOKEN, aliceTokenId);
+
+    CHECK(response->statusCode() == drogon::k404NotFound);
+    CHECK(HasErrorMessage(response));
+    CHECK(RequireTokenIds(ALICE_TOKEN) == std::vector<std::string>{ aliceTokenId });
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteToken keeps the token when the session is refused or Kratos is unavailable", "[http]")
+{
+    const std::string tokenId = RequireCreatedTokenId(ALICE_TOKEN);
+
+    CHECK(DeleteToken("unknown-token", tokenId)->statusCode() == drogon::k401Unauthorized);
+    m_Kratos.SetUnavailable(true);
+    CHECK(DeleteToken(ALICE_TOKEN, tokenId)->statusCode() == drogon::k503ServiceUnavailable);
+    m_Kratos.SetUnavailable(false);
+
+    CHECK(RequireTokenIds(ALICE_TOKEN) == std::vector<std::string>{ tokenId });
 }
 
 } // namespace QuikPush::Tests

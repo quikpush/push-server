@@ -306,6 +306,9 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto logout = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Logout(std::move(request)); };
     auto registerUser = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return RegisterUser(std::move(request)); };
     auto validate = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Validate(std::move(request)); };
+    auto getTokens = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return GetTokens(std::move(request)); };
+    auto createToken = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return CreateToken(std::move(request)); };
+    auto deleteToken = [this](drogon::HttpRequestPtr request, std::string tokenId) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteToken(std::move(request), std::move(tokenId)); };
     auto deleteAccount = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteAccount(std::move(request)); };
     auto health = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateStatusResponse(drogon::k200OK, "ok")); };
     auto openApiEnglish = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiEnglish())); };
@@ -319,6 +322,11 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerHandler("/v1/auth/logout", std::move(logout), { drogon::Post });
     app.registerHandler("/v1/auth/register", std::move(registerUser), { drogon::Post });
     app.registerHandler("/v1/auth/validate", std::move(validate), { drogon::Post });
+
+    app.registerHandler("/v1/auth/tokens", std::move(getTokens), { drogon::Get });
+    app.registerHandler("/v1/auth/tokens", std::move(createToken), { drogon::Post });
+    app.registerHandler("/v1/auth/tokens/{user-id}", std::move(deleteToken), { drogon::Delete });
+
     app.registerHandler("/v1/users/me", std::move(deleteAccount), { drogon::Delete });
     app.registerHandler("/health", std::move(health), { drogon::Get });
     app.registerHandler("/openapi.yaml", std::move(openApiEnglish), { drogon::Get });
@@ -623,6 +631,70 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Validate(drogon::HttpRequestPtr r
 
     nlohmann::json resp;
     resp["identity_id"] = result->Identity.Id;
+    co_return CreateJsonResponse(drogon::k200OK, resp);
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr request)
+{
+    /*
+    
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
+    const std::optional<std::string> sessionToken = ChooseSessionToken(request, std::nullopt);
+    if (!sessionToken.has_value())
+    {
+        co_return CreateUnauthorizedResponse("a session token is required");
+    }
+
+    std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr> userIdAndSession = co_await ExtractUuidAndSession(request);
+    if (!userIdAndSession.has_value())
+    {
+        co_return userIdAndSession.error();
+    }
+
+    const auto& [userId, session] = userIdAndSession.value();
+
+    const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(userId);
+    if (!devices)
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'.", session->Identity.Id));
+    }
+
+    nlohmann::json result;
+    {
+        result["num_devices"] = devices->size();
+        nlohmann::json devicesArray = nlohmann::json::array();
+        for (const PushDevice& device : *devices)
+        {
+            nlohmann::json deviceJson;
+            deviceJson["name"] = device.DeviceName;
+            deviceJson["token"] = device.DeviceToken;
+            deviceJson["last_seen"] = std::chrono::duration_cast<std::chrono::milliseconds>(device.LastSeen.time_since_epoch()).count();
+            deviceJson["platform"] = device.Platform;
+            devicesArray.push_back(deviceJson);
+        }
+
+        result["devices"] = devicesArray;
+    }
+    
+    */
+    nlohmann::json resp;
+    co_return CreateJsonResponse(drogon::k200OK, resp);
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPtr request)
+{
+    nlohmann::json resp;
+    co_return CreateJsonResponse(drogon::k200OK, resp);
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPtr request, std::string tokenId)
+{
+    nlohmann::json resp;
     co_return CreateJsonResponse(drogon::k200OK, resp);
 }
 

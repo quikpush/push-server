@@ -98,6 +98,21 @@ public:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Validate(drogon::HttpRequestPtr request);
 
     /**
+     * @brief GET /v1/auth/tokens
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> GetTokens(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief POST /v1/auth/tokens
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> CreateToken(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief DELETE /v1/auth/tokens/{token-id}
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteToken(drogon::HttpRequestPtr request, std::string tokenId);
+
+    /**
      * @brief DELETE /v1/users/me
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
