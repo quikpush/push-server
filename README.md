@@ -120,8 +120,9 @@ already taken.
 
 Browsers only let a website call the API when its origin is allowed. List the origins in
 `allowed_origins` in the `[server]` section, for example `["https://quikpu.sh"]`; it is
-empty by default. This covers sending messages and the requests under "Accounts and
-sessions", but not registering devices. The two OpenAPI files can be read from any website.
+empty by default. This covers sending messages, listing devices with `GET /v1/devices` and
+the requests under "Accounts and sessions", but not registering or removing devices. The
+two OpenAPI files can be read from any website.
 
 ## Build
 
