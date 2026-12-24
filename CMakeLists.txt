@@ -107,6 +107,8 @@ set(PUSHSERVER_TEST_FILES
     src/tests/support/fakepushdevicestore.hpp
     src/tests/support/fakesessionvalidator.cpp
     src/tests/support/fakesessionvalidator.hpp
+    src/tests/support/faketokenstore.cpp
+    src/tests/support/faketokenstore.hpp
     src/tests/support/gate.cpp
     src/tests/support/gate.hpp
     src/tests/support/signingkey.cpp

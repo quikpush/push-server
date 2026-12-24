@@ -6,6 +6,7 @@
 
 #include <pushserver/auth/isessionvalidator.hpp>
 #include <pushserver/data/ipushdevicestore.hpp>
+#include <pushserver/data/itokenstore.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/ifcmtransport.hpp>
 #include <pushserver/utils/error.hpp>
@@ -79,7 +80,7 @@ public:
      * @param deviceStore Holds the registered devices; every send reads them from it.
      * @param logger Must outlive the server.
      */
-    PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger);
+    PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, std::shared_ptr<ITokenStore> tokenStore, Logger& logger);
 
     /**
      * @brief Registers a device for the session's user, or refreshes its name, platform and last-seen time.
@@ -137,6 +138,7 @@ private:
     std::shared_ptr<IFcmTransport> m_Transport;
     std::shared_ptr<ISessionValidator> m_SessionValidator;
     std::shared_ptr<IPushDeviceStore> m_DeviceStore;
+    std::shared_ptr<ITokenStore> m_TokenStore;
     Logger& m_Logger;
 
     std::mutex m_AccessTokenLock; // guards m_AccessToken

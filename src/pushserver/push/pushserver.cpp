@@ -114,11 +114,12 @@ namespace
 
 } // namespace
 
-PushServer::PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger)
+PushServer::PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, std::shared_ptr<ITokenStore> tokenStore, Logger& logger)
     : m_Options(options)
     , m_Transport(std::move(transport))
     , m_SessionValidator(std::move(sessionValidator))
     , m_DeviceStore(std::move(deviceStore))
+    , m_TokenStore(std::move(tokenStore))
     , m_Logger(logger)
 {
 }

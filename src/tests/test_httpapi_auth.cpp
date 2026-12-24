@@ -20,6 +20,7 @@
 #include <tests/support/fakekratos.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/fakesessionvalidator.hpp>
+#include <tests/support/faketokenstore.hpp>
 #include <tests/support/signingkey.hpp>
 
 #include <algorithm>
@@ -190,7 +191,7 @@ private:
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
-        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, std::make_shared<FakeTokenStore>(), m_Logger);
     }
 };
 
