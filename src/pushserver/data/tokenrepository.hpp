@@ -50,6 +50,7 @@ public:
     [[nodiscard]] drogon::Task<std::optional<std::string>> CreateToken(uuids::uuid owner, NewUserToken token) override;
     [[nodiscard]] drogon::Task<std::optional<std::vector<UserToken>>> FindTokens(uuids::uuid owner) override;
     [[nodiscard]] drogon::Task<std::expected<UserToken, TokenValidationError>> ValidateToken(std::string token) override;
+    [[nodiscard]] drogon::Task<TokenRemoveResult> RemoveToken(uuids::uuid owner, std::string tokenHash) override;
 
 private:
     drogon::orm::DbClientPtr m_Client;

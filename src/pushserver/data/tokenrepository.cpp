@@ -207,4 +207,22 @@ drogon::Task<std::expected<UserToken, TokenValidationError>> TokenRepository::Va
     co_return std::unexpected(TokenValidationError::Failed);
 }
 
+drogon::Task<TokenRemoveResult> TokenRepository::RemoveToken(uuids::uuid owner, std::string tokenHash)
+{
+    const std::string identity = uuids::to_string(owner);
+    const std::string deleteSql = "DELETE FROM tokens WHERE owner = $1::uuid AND token_hash = $2";
+
+    try
+    {
+        const drogon::orm::Result result = co_await m_Client->execSqlCoro(deleteSql, identity, tokenHash);
+        co_return result.affectedRows() > 0 ? TokenRemoveResult::Removed : TokenRemoveResult::NotFound;
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[tokens] Failed to remove a token of {}: {}", identity, e.base().what());
+    }
+
+    co_return TokenRemoveResult::Failed;
+}
+
 } // namespace QuikPush

@@ -20,6 +20,8 @@ database must not be enough to use somebody's token.
   is also unique by itself, so a token leads to exactly one user.
 - `permissions` is a 16-bit unsigned value. Postgres has no unsigned types, so the column is an
   `INTEGER` with a check for 0 to 65535.
+- A token is removed by its owner and hash. The hash cannot be used as a token, so it is safe to show
+  to the owner as an id.
 - Validating a token and setting its last-used time are one statement, and Postgres's clock decides
   whether the token has expired.
 

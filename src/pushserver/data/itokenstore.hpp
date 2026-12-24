@@ -52,6 +52,16 @@ enum class TokenValidationError : uint8_t
 };
 
 /**
+ * @brief What ITokenStore::RemoveToken did.
+ */
+enum class TokenRemoveResult : uint8_t
+{
+    Removed,
+    NotFound,
+    Failed
+};
+
+/**
  * @brief Tokens that users generate, shared by every server instance.
  *
  * Calls may come from several threads at once.
@@ -80,6 +90,13 @@ public:
      * @return The stored token, which names the owner and the permissions.
      */
     [[nodiscard]] virtual drogon::Task<std::expected<UserToken, TokenValidationError>> ValidateToken(std::string token) = 0;
+
+    /**
+     * @brief Removes one token of a user, which stops working at once.
+     * @param tokenHash The hash from UserToken, not the token itself.
+     * @return NotFound also when the token belongs to another user.
+     */
+    [[nodiscard]] virtual drogon::Task<TokenRemoveResult> RemoveToken(uuids::uuid owner, std::string tokenHash) = 0;
 };
 
 } // namespace QuikPush

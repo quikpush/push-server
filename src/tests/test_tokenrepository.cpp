@@ -107,6 +107,11 @@ protected:
         return drogon::sync_wait(m_Repository->ValidateToken(token));
     }
 
+    [[nodiscard]] TokenRemoveResult Remove(const uuids::uuid& owner, const std::string& tokenHash)
+    {
+        return drogon::sync_wait(m_Repository->RemoveToken(owner, tokenHash));
+    }
+
     Options::DatabaseConfig m_Options;
     Logger m_Logger;
     std::unique_ptr<TokenRepository> m_Repository;
@@ -239,6 +244,47 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "ValidateToken refuses unknown and malf
     }
 }
 
+TEST_CASE_METHOD(TokenRepositoryFixture, "RemoveToken removes only the named token, which stops working", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    const std::string removed = Create(owner, NewUserToken{ .Name = "a-removed" });
+    const std::string kept = Create(owner, NewUserToken{ .Name = "b-kept" });
+    const std::string removedHash = Find(owner).front().TokenHash;
+
+    CHECK(Remove(owner, removedHash) == TokenRemoveResult::Removed);
+    CHECK(Remove(owner, removedHash) == TokenRemoveResult::NotFound);
+
+    const std::expected<UserToken, TokenValidationError> validated = Validate(removed);
+    REQUIRE_FALSE(validated.has_value());
+    CHECK(validated.error() == TokenValidationError::Invalid);
+    CHECK(Validate(kept).has_value());
+    REQUIRE(Find(owner).size() == 1);
+    CHECK(Find(owner).front().Name == "b-kept");
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "RemoveToken does not remove another user's token", "[database]")
+{
+    const uuids::uuid alice = NewUserId();
+    const std::string secret = Create(alice, NewUserToken{ .Name = "ci" });
+
+    CHECK(Remove(NewUserId(), Find(alice).front().TokenHash) == TokenRemoveResult::NotFound);
+
+    CHECK(Validate(secret).has_value());
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "RemoveToken finds nothing for text that is not a stored hash", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    const std::string secret = Create(owner, NewUserToken{ .Name = "ci" });
+
+    for (const std::string& text : { secret, std::string(), std::string("' OR true --") })
+    {
+        CHECK(Remove(owner, text) == TokenRemoveResult::NotFound);
+    }
+
+    CHECK(Find(owner).size() == 1);
+}
+
 TEST_CASE_METHOD(TokenRepositoryFixture, "The tokens table never holds the token itself and rejects a duplicate hash", "[database]")
 {
     const uuids::uuid owner = NewUserId();
@@ -269,6 +315,7 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "The token repository reports a blocked
         const std::expected<UserToken, TokenValidationError> validated = Validate(secret);
         REQUIRE_FALSE(validated.has_value());
         CHECK(validated.error() == TokenValidationError::Failed);
+        CHECK(Remove(owner, *HashUserToken(secret)) == TokenRemoveResult::Failed);
     }
 
     CHECK(Validate(secret).has_value());
