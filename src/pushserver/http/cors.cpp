@@ -27,8 +27,9 @@ struct CorsRoute final
     std::string_view Method;
 };
 
-// Only what a website needs. Devices are left out on purpose.
-constexpr std::array<CorsRoute, 5> CORS_ROUTES{ {
+// Only what a website needs. Devices (except GET) are left out on purpose.
+constexpr std::array<CorsRoute, 6> CORS_ROUTES{ {
+    { .Path = "/v1/devices", .Method = "GET" },
     { .Path = "/v1/auth/login", .Method = "POST" },
     { .Path = "/v1/auth/logout", .Method = "POST" },
     { .Path = "/v1/auth/register", .Method = "POST" },
@@ -59,7 +60,7 @@ const CorsRoute* FindRoute(std::string_view path)
         return &MESSAGES_ROUTE;
     }
 
-    const std::array<CorsRoute, 5>::const_iterator route = std::ranges::find(CORS_ROUTES, path, &CorsRoute::Path);
+    const decltype(CORS_ROUTES)::const_iterator route = std::ranges::find(CORS_ROUTES, path, &CorsRoute::Path);
     return route == CORS_ROUTES.end() ? nullptr : &*route;
 }
 

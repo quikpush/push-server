@@ -405,7 +405,7 @@ TEST_CASE("The OpenAPI descriptions can be read from any website", "[server]")
     CHECK(french->getBody() == OpenApiFrench());
 }
 
-TEST_CASE("An allowed website can call the account and messages endpoints", "[server]")
+TEST_CASE("An allowed website can call the account and messages endpoints and list devices", "[server]")
 {
     const std::vector<std::pair<std::string, std::string>> routes{
         { "/v1/auth/login", "POST" },
@@ -413,6 +413,7 @@ TEST_CASE("An allowed website can call the account and messages endpoints", "[se
         { "/v1/auth/register", "POST" },
         { "/v1/auth/validate", "POST" },
         { "/v1/users/me", "DELETE" },
+        { "/v1/devices", "GET" },
         { std::string("/v1/users/") + ALICE + "/messages", "POST" },
     };
 
@@ -439,7 +440,7 @@ TEST_CASE("Other websites and other endpoints get no CORS headers", "[server]")
     const std::vector<std::pair<std::string, std::string>> refused{
         { "/v1/auth/login", "https://other.example.com" },
         { "/v1/auth/login", "null" },
-        { "/v1/devices", WEBSITE },
+        { "/v1/devices", "https://other.example.com" },
         { std::string("/v1/users/") + ALICE + "/messages", "https://other.example.com" },
         { "/v1/users/messages", WEBSITE },
         { "/v1/users//messages", WEBSITE },
