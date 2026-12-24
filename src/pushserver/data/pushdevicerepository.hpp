@@ -19,6 +19,11 @@ namespace QuikPush
 class Logger;
 
 /**
+ * @brief How long a client waits for a query. Longer than the statement timeout that BuildConnectionString() sets.
+ */
+constexpr double QUERY_TIMEOUT_SECONDS = 7.0;
+
+/**
  * @brief Builds the libpq connection string for the configured database, quoting every value.
  */
 [[nodiscard]] std::string BuildConnectionString(const Options::DatabaseConfig& options);

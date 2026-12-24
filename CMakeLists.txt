@@ -49,9 +49,14 @@ set(PUSHSERVER_FILES
     src/pushserver/auth/isessionvalidator.hpp
     src/pushserver/auth/sessionidentity.cpp
     src/pushserver/auth/sessionidentity.hpp
+    src/pushserver/auth/usertoken.cpp
+    src/pushserver/auth/usertoken.hpp
     src/pushserver/data/ipushdevicestore.hpp
+    src/pushserver/data/itokenstore.hpp
     src/pushserver/data/pushdevicerepository.cpp
     src/pushserver/data/pushdevicerepository.hpp
+    src/pushserver/data/tokenrepository.cpp
+    src/pushserver/data/tokenrepository.hpp
     src/pushserver/http/cors.cpp
     src/pushserver/http/cors.hpp
     src/pushserver/http/httpapi.cpp
@@ -118,6 +123,8 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_pushserver.cpp
     src/tests/test_requests.cpp
     src/tests/test_sessionidentity.cpp
+    src/tests/test_tokenrepository.cpp
+    src/tests/test_usertoken.cpp
     src/tests/test_utils.cpp
 )
 

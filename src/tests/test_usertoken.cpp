@@ -1,0 +1,61 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <pushserver/auth/usertoken.hpp>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <optional>
+#include <set>
+#include <string>
+
+namespace QuikPush::Tests
+{
+
+TEST_CASE("GenerateUserToken returns a different well-formed token each time", "[auth]")
+{
+    std::set<std::string> tokens;
+    for (int i = 0; i < 100; ++i)
+    {
+        const std::optional<std::string> token = GenerateUserToken();
+        REQUIRE(token.has_value());
+        CHECK(token->starts_with("token_"));
+        CHECK(token->size() == 49);
+        CHECK(IsUserToken(*token));
+        tokens.insert(*token);
+    }
+
+    CHECK(tokens.size() == 100);
+}
+
+TEST_CASE("IsUserToken rejects text that GenerateUserToken cannot have created", "[auth]")
+{
+    const std::string random(43, 'a');
+    REQUIRE(IsUserToken("token_" + random));
+
+    const std::string text = GENERATE_COPY(
+        std::string(),
+        std::string("token_"),
+        random,
+        "TOKEN_" + random,
+        "token_" + random + "a",
+        "token_" + random.substr(1),
+        "token_" + random.substr(1) + "=",
+        "token_" + random.substr(1) + "+",
+        "token_" + random.substr(1) + " ",
+        "token_" + random.substr(1) + std::string(1, '\0'));
+    CAPTURE(text);
+
+    CHECK_FALSE(IsUserToken(text));
+}
+
+TEST_CASE("HashUserToken returns the SHA-256 in lowercase hex", "[auth]")
+{
+    CHECK(HashUserToken("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(HashUserToken("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+} // namespace QuikPush::Tests

@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#pragma once
+
+#include <drogon/utils/coroutine.h>
+#include <stduuid/uuid.h>
+
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace QuikPush
+{
+
+/**
+ * @brief What a user chooses about a new token.
+ */
+struct NewUserToken
+{
+    std::string Name;
+    std::optional<std::string> Description{};
+    std::optional<std::chrono::system_clock::time_point> ExpiresAt{}; // never expires when empty
+    uint16_t Permissions = 0;
+};
+
+/**
+ * @brief One stored token. The token itself is not kept, only its hash.
+ */
+struct UserToken
+{
+    std::string TokenHash; // see HashUserToken()
+    uuids::uuid Owner{}; // the identity id
+    std::string Name;
+    std::optional<std::string> Description{};
+    std::optional<std::chrono::system_clock::time_point> ExpiresAt{}; // never expires when empty
+    std::optional<std::chrono::system_clock::time_point> LastUsed{}; // empty until the token is first validated
+    uint16_t Permissions = 0;
+};
+
+/**
+ * @brief Why ITokenStore::ValidateToken did not accept a token.
+ */
+enum class TokenValidationError : uint8_t
+{
+    Invalid, // malformed, unknown or expired
+    Failed // the store could not be read, so the token may still be valid
+};
+
+/**
+ * @brief Tokens that users generate, shared by every server instance.
+ *
+ * Calls may come from several threads at once.
+ */
+class ITokenStore
+{
+public:
+    virtual ~ITokenStore() = default;
+
+    /**
+     * @brief Generates a token for a user and stores its hash.
+     * @return The token, or std::nullopt when it could not be stored. It cannot be read again later, and it is a
+     *         secret: never log it.
+     */
+    [[nodiscard]] virtual drogon::Task<std::optional<std::string>> CreateToken(uuids::uuid owner, NewUserToken token) = 0;
+
+    /**
+     * @brief Lists the tokens of a user, expired ones included, ordered by name.
+     * @return The tokens, empty when there are none, or std::nullopt when the store could not be read.
+     */
+    [[nodiscard]] virtual drogon::Task<std::optional<std::vector<UserToken>>> FindTokens(uuids::uuid owner) = 0;
+
+    /**
+     * @brief Checks a token that a caller presented and, when it is valid, sets its last-used time to now.
+     * @param token The token itself, not its hash.
+     * @return The stored token, which names the owner and the permissions.
+     */
+    [[nodiscard]] virtual drogon::Task<std::expected<UserToken, TokenValidationError>> ValidateToken(std::string token) = 0;
+};
+
+} // namespace QuikPush

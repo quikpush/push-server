@@ -32,7 +32,7 @@ namespace
 
 // The server cancels a statement first, so a call that reports a failure has not changed the table behind our back
 constexpr uint32_t STATEMENT_TIMEOUT_MILLISECONDS = 5000;
-constexpr double QUERY_TIMEOUT_SECONDS = 7.0;
+static_assert(STATEMENT_TIMEOUT_MILLISECONDS < QUERY_TIMEOUT_SECONDS * 1000);
 
 // libpq reads a value in single quotes literally, except for backslash and the quote itself
 std::string QuoteConnectionValue(std::string_view value)

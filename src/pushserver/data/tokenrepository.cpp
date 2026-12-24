@@ -1,0 +1,210 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <pushserver/data/tokenrepository.hpp>
+
+#include <pushserver/auth/usertoken.hpp>
+#include <pushserver/data/itokenstore.hpp>
+#include <pushserver/data/pushdevicerepository.hpp>
+#include <pushserver/options.hpp>
+#include <pushserver/utils/error.hpp>
+#include <pushserver/utils/logger.hpp>
+
+#include <drogon/orm/DbClient.h>
+#include <drogon/orm/Exception.h>
+#include <drogon/orm/Field.h>
+#include <drogon/orm/Result.h>
+#include <drogon/orm/Row.h>
+#include <drogon/utils/coroutine.h>
+#include <stduuid/uuid.h>
+
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace QuikPush
+{
+
+namespace
+{
+
+// Times go over as microseconds since the epoch, so no time zone or text format is involved
+constexpr const char* TOKEN_COLUMNS =
+    "token_hash, name, description, permissions, "
+    "(EXTRACT(EPOCH FROM expires_at) * 1000000)::bigint AS expires_at_micros, "
+    "(EXTRACT(EPOCH FROM last_used) * 1000000)::bigint AS last_used_micros";
+
+std::optional<std::chrono::system_clock::time_point> ReadTime(const drogon::orm::Field& micros)
+{
+    if (micros.isNull())
+    {
+        return std::nullopt;
+    }
+
+    const std::chrono::microseconds sinceEpoch(micros.as<int64_t>());
+    return std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(sinceEpoch));
+}
+
+UserToken ReadToken(const drogon::orm::Row& row, const uuids::uuid& owner)
+{
+    UserToken token;
+    token.TokenHash = row["token_hash"].as<std::string>();
+    token.Owner = owner;
+    token.Name = row["name"].as<std::string>();
+    if (!row["description"].isNull())
+    {
+        token.Description = row["description"].as<std::string>();
+    }
+    token.ExpiresAt = ReadTime(row["expires_at_micros"]);
+    token.LastUsed = ReadTime(row["last_used_micros"]);
+    token.Permissions = static_cast<uint16_t>(row["permissions"].as<int32_t>()); // the table only accepts 0 to 65535
+    return token;
+}
+
+} // namespace
+
+TokenRepository::TokenRepository(const Options::DatabaseConfig& options, Logger& logger)
+    : m_Client(drogon::orm::DbClient::newPgClient(BuildConnectionString(options), options.Connections))
+    , m_Logger(logger)
+{
+    m_Client->setTimeout(QUERY_TIMEOUT_SECONDS);
+}
+
+TokenRepository::~TokenRepository()
+{
+    // Leaves the last reference to the client to this thread; see ~PushDeviceRepository()
+    m_Client->closeAll();
+}
+
+std::expected<void, Error> TokenRepository::CreateTable()
+{
+    // The primary key starts with the owner so that its index also serves FindTokens(); the unique constraint has the
+    // index for ValidateToken(). Postgres has no unsigned types, and SMALLINT cannot hold every 16-bit value.
+    const std::string createSql =
+        "CREATE TABLE IF NOT EXISTS tokens ("
+        "token_hash TEXT NOT NULL UNIQUE, "
+        "owner UUID NOT NULL, "
+        "name TEXT NOT NULL, "
+        "description TEXT, "
+        "expires_at TIMESTAMPTZ, "
+        "last_used TIMESTAMPTZ, "
+        "permissions INTEGER NOT NULL DEFAULT 0 CHECK (permissions BETWEEN 0 AND 65535), "
+        "PRIMARY KEY (owner, token_hash))";
+
+    try
+    {
+        static_cast<void>(m_Client->execSqlSync(createSql));
+        return {};
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        return std::unexpected(Error{ std::format("could not create the tokens table: {}", e.base().what()) });
+    }
+}
+
+drogon::Task<std::optional<std::string>> TokenRepository::CreateToken(uuids::uuid owner, NewUserToken token)
+{
+    const std::string identity = uuids::to_string(owner);
+
+    const std::optional<std::string> secret = GenerateUserToken();
+    const std::optional<std::string> hash = secret.has_value() ? HashUserToken(*secret) : std::nullopt;
+    if (!hash.has_value())
+    {
+        m_Logger.Error("[tokens] Failed to generate a token for {}", identity);
+        co_return std::nullopt;
+    }
+
+    std::optional<std::string> expiresAtMicros;
+    if (token.ExpiresAt.has_value())
+    {
+        expiresAtMicros = std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(token.ExpiresAt->time_since_epoch()).count());
+    }
+
+    const std::string insertSql =
+        "INSERT INTO tokens (token_hash, owner, name, description, expires_at, permissions) "
+        "VALUES ($1, $2::uuid, $3, $4, 'epoch'::timestamptz + $5::bigint * INTERVAL '1 microsecond', $6::integer)";
+
+    try
+    {
+        static_cast<void>(co_await m_Client->execSqlCoro(insertSql, *hash, identity, token.Name, token.Description, expiresAtMicros, std::to_string(token.Permissions)));
+        co_return secret;
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[tokens] Failed to store a token for {}: {}", identity, e.base().what());
+    }
+
+    co_return std::nullopt;
+}
+
+drogon::Task<std::optional<std::vector<UserToken>>> TokenRepository::FindTokens(uuids::uuid owner)
+{
+    const std::string identity = uuids::to_string(owner);
+    const std::string selectSql = std::format("SELECT {} FROM tokens WHERE owner = $1::uuid ORDER BY name, token_hash", TOKEN_COLUMNS);
+
+    try
+    {
+        const drogon::orm::Result result = co_await m_Client->execSqlCoro(selectSql, identity);
+
+        std::vector<UserToken> tokens;
+        tokens.reserve(result.size());
+        for (const drogon::orm::Row& row : result)
+        {
+            tokens.push_back(ReadToken(row, owner));
+        }
+        co_return tokens;
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[tokens] Failed to read the tokens of {}: {}", identity, e.base().what());
+    }
+
+    co_return std::nullopt;
+}
+
+drogon::Task<std::expected<UserToken, TokenValidationError>> TokenRepository::ValidateToken(std::string token)
+{
+    if (!IsUserToken(token))
+    {
+        co_return std::unexpected(TokenValidationError::Invalid);
+    }
+
+    const std::optional<std::string> hash = HashUserToken(token);
+    if (!hash.has_value())
+    {
+        m_Logger.Error("[tokens] Failed to hash a token");
+        co_return std::unexpected(TokenValidationError::Failed);
+    }
+
+    // One statement checks the token and records its use, so it cannot expire or disappear in between
+    const std::string validateSql = std::format("UPDATE tokens SET last_used = now() WHERE token_hash = $1 AND (expires_at IS NULL OR expires_at > now()) RETURNING owner, {}", TOKEN_COLUMNS);
+
+    try
+    {
+        const drogon::orm::Result result = co_await m_Client->execSqlCoro(validateSql, *hash);
+        if (result.empty())
+        {
+            co_return std::unexpected(TokenValidationError::Invalid);
+        }
+
+        const std::optional<uuids::uuid> owner = uuids::uuid::from_string(result[0]["owner"].as<std::string>());
+        if (owner.has_value())
+        {
+            co_return ReadToken(result[0], *owner);
+        }
+        m_Logger.Error("[tokens] A stored token has an owner that is not a UUID");
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[tokens] Failed to validate a token: {}", e.base().what());
+    }
+
+    co_return std::unexpected(TokenValidationError::Failed);
+}
+
+} // namespace QuikPush
