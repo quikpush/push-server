@@ -669,7 +669,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr 
     const std::optional<std::vector<UserToken>> tokens = co_await m_TokenStore->FindTokens(*userId);
     if (!tokens)
     {
-        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'.", uuids::to_string(*userId)));
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching tokens for '{}'.", uuids::to_string(*userId)));
     }
 
     nlohmann::json result;
@@ -734,6 +734,18 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
     if (!newTokenRequest.has_value())
     {
         co_return CreateErrorResponse(drogon::k400BadRequest, newTokenRequest.error().Message);
+    }
+
+    const std::optional<std::vector<UserToken>> tokens = co_await m_TokenStore->FindTokens(*userId);
+    if (!tokens)
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching tokens for '{}'.", uuids::to_string(*userId)));
+    }
+
+    const std::vector<UserToken>::const_iterator iter = std::find_if(tokens->begin(), tokens->end(), [&newTokenRequest](const UserToken& rhs) { return newTokenRequest->Name == rhs.Name; });
+    if (iter != tokens->end())
+    {
+        co_return CreateErrorResponse(drogon::k409Conflict, fmt::format("A token with the name '{}' already exists.", newTokenRequest->Name));
     }
 
     std::optional<std::string> token = co_await m_TokenStore->CreateToken(*userId, *newTokenRequest);

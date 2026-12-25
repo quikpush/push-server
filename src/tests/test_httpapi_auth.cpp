@@ -753,6 +753,8 @@ constexpr const char* TOKENS_FIELD = "tokens"; // GET: the array of tokens
 constexpr const char* TOKEN_ID_FIELD = "id"; // GET and POST: the id that DELETE takes
 constexpr const char* TOKEN_SECRET_FIELD = "token"; // POST only: the token itself
 constexpr const char* CREATE_TOKEN_BODY = R"({"name":"ci", "permissions":0})";
+constexpr const char* TOKEN_NAME = "ci"; // the name in CREATE_TOKEN_BODY
+constexpr const char* OTHER_TOKEN_NAME = "deploy";
 constexpr const char* UNKNOWN_TOKEN_ID = "9e8d7c6b-5a49-4382-9716-05f4e3d2c1b0";
 
 enum class TokenEndpoint : uint8_t
@@ -794,9 +796,10 @@ protected:
         return Call(m_Api, TokenEndpoint::Get, CreateBearerRequest(sessionToken));
     }
 
-    [[nodiscard]] drogon::HttpResponsePtr CreateToken(const std::string& sessionToken)
+    [[nodiscard]] drogon::HttpResponsePtr CreateToken(const std::string& sessionToken, const std::string& name = TOKEN_NAME)
     {
-        return Call(m_Api, TokenEndpoint::Create, CreateBearerRequest(sessionToken, CREATE_TOKEN_BODY));
+        const nlohmann::json body = { { "name", name }, { "permissions", 0 } };
+        return Call(m_Api, TokenEndpoint::Create, CreateBearerRequest(sessionToken, body.dump()));
     }
 
     [[nodiscard]] drogon::HttpResponsePtr DeleteToken(const std::string& sessionToken, const std::string& tokenId)
@@ -812,9 +815,9 @@ protected:
     /**
      * @brief Creates a token, which must succeed, and returns the answer.
      */
-    [[nodiscard]] nlohmann::json RequireCreatedToken(const std::string& sessionToken)
+    [[nodiscard]] nlohmann::json RequireCreatedToken(const std::string& sessionToken, const std::string& name = TOKEN_NAME)
     {
-        const drogon::HttpResponsePtr response = CreateToken(sessionToken);
+        const drogon::HttpResponsePtr response = CreateToken(sessionToken, name);
         CAPTURE(response->statusCode(), std::string(response->getBody()));
         REQUIRE(IsSuccess(response));
 
@@ -825,9 +828,9 @@ protected:
         return body;
     }
 
-    [[nodiscard]] std::string RequireCreatedTokenId(const std::string& sessionToken)
+    [[nodiscard]] std::string RequireCreatedTokenId(const std::string& sessionToken, const std::string& name = TOKEN_NAME)
     {
-        return RequireCreatedToken(sessionToken).at(TOKEN_ID_FIELD).get<std::string>();
+        return RequireCreatedToken(sessionToken, name).at(TOKEN_ID_FIELD).get<std::string>();
     }
 
     /**
@@ -957,7 +960,7 @@ TEST_CASE_METHOD(HttpTokensFixture, "GetTokens gives an empty list for a user wi
 TEST_CASE_METHOD(HttpTokensFixture, "GetTokens lists every token that the user created", "[http]")
 {
     const std::string first = RequireCreatedTokenId(ALICE_TOKEN);
-    const std::string second = RequireCreatedTokenId(ALICE_TOKEN);
+    const std::string second = RequireCreatedTokenId(ALICE_TOKEN, OTHER_TOKEN_NAME);
 
     CHECK(RequireTokenIds(ALICE_TOKEN) == Sorted({ first, second }));
 }
@@ -984,7 +987,7 @@ TEST_CASE_METHOD(HttpTokensFixture, "GetTokens does not reveal the token itself"
 TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives a new id and a new token each time", "[http]")
 {
     const nlohmann::json first = RequireCreatedToken(ALICE_TOKEN);
-    const nlohmann::json second = RequireCreatedToken(ALICE_TOKEN);
+    const nlohmann::json second = RequireCreatedToken(ALICE_TOKEN, OTHER_TOKEN_NAME);
 
     CHECK(first.at(TOKEN_ID_FIELD) != second.at(TOKEN_ID_FIELD));
     CHECK(first.at(TOKEN_SECRET_FIELD) != second.at(TOKEN_SECRET_FIELD));
@@ -1004,10 +1007,49 @@ TEST_CASE_METHOD(HttpTokensFixture, "CreateToken creates nothing when Kratos is 
     CHECK(RequireTokenIds(ALICE_TOKEN).empty());
 }
 
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 409 for a name that the user already has and creates nothing", "[http]")
+{
+    const std::string first = RequireCreatedTokenId(ALICE_TOKEN);
+    const std::string second = RequireCreatedTokenId(ALICE_TOKEN, OTHER_TOKEN_NAME);
+
+    // Both names, so that the check has to look at every token of the user
+    for (const char* const name : { TOKEN_NAME, OTHER_TOKEN_NAME })
+    {
+        CAPTURE(name);
+        const drogon::HttpResponsePtr response = CreateToken(ALICE_TOKEN, name);
+
+        CHECK(response->statusCode() == drogon::k409Conflict);
+        CHECK(HasErrorMessage(response));
+    }
+
+    CHECK(RequireTokenIds(ALICE_TOKEN) == Sorted({ first, second }));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken accepts a name that only another user has", "[http]")
+{
+    const std::string aliceTokenId = RequireCreatedTokenId(ALICE_TOKEN);
+    const std::string bobTokenId = RequireCreatedTokenId(BOB_TOKEN);
+
+    CHECK(aliceTokenId != bobTokenId);
+    CHECK(CreateToken(BOB_TOKEN)->statusCode() == drogon::k409Conflict);
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken accepts the name of a deleted token", "[http]")
+{
+    const std::string deleted = RequireCreatedTokenId(ALICE_TOKEN);
+    REQUIRE(CreateToken(ALICE_TOKEN)->statusCode() == drogon::k409Conflict);
+    REQUIRE(IsSuccess(DeleteToken(ALICE_TOKEN, deleted)));
+
+    const std::string created = RequireCreatedTokenId(ALICE_TOKEN);
+
+    CHECK(created != deleted);
+    CHECK(RequireTokenIds(ALICE_TOKEN) == std::vector<std::string>{ created });
+}
+
 TEST_CASE_METHOD(HttpTokensFixture, "DeleteToken removes only the named token", "[http]")
 {
     const std::string deleted = RequireCreatedTokenId(ALICE_TOKEN);
-    const std::string kept = RequireCreatedTokenId(ALICE_TOKEN);
+    const std::string kept = RequireCreatedTokenId(ALICE_TOKEN, OTHER_TOKEN_NAME);
 
     CHECK(IsSuccess(DeleteToken(ALICE_TOKEN, deleted)));
 
