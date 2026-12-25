@@ -303,7 +303,8 @@ template <class T>
 std::expected<std::optional<T>, Error> ReadOptionalJsonValue(const nlohmann::json& json, std::string_view fieldName)
 {
     const nlohmann::json::const_iterator iter = json.find(fieldName);
-    if (iter == json.end())
+    // An explicit null means the same as leaving the field out
+    if (iter == json.end() || iter->is_null())
     {
         return std::nullopt;
     }

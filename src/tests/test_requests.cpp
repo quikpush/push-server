@@ -151,6 +151,18 @@ TEST_CASE("ParseNewUserTokenRequest reads every field and leaves optional ones e
     CHECK_FALSE(minimal->ExpiresAt.has_value());
 }
 
+TEST_CASE("ParseNewUserTokenRequest treats a null optional field like a missing one", "[http]")
+{
+    for (const char* const fields : { R"("description":null)", R"("expires_at":null)", R"("description":null,"expires_at":null)" })
+    {
+        CAPTURE(fields);
+        const std::expected<NewUserToken, Error> request = ParseNewUserTokenRequest(std::string(R"({"name":"ci","permissions":0,)") + fields + "}");
+        REQUIRE(request.has_value());
+        CHECK_FALSE(request->Description.has_value());
+        CHECK_FALSE(request->ExpiresAt.has_value());
+    }
+}
+
 TEST_CASE("ParseNewUserTokenRequest accepts an expiry up to the last second of the clock", "[http]")
 {
     const int64_t last = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::time_point::max()).time_since_epoch().count();
@@ -170,7 +182,7 @@ TEST_CASE("ParseNewUserTokenRequest rejects an expiry that is not a future time 
     const std::string milliseconds = std::to_string(SecondsFromNow(std::chrono::hours(1)) * 1000);
 
     // Also both ends of int64_t, one past it and the largest uint64_t, which would wrap to -1
-    for (const std::string& value : { past, now, milliseconds, std::string("0"), std::string("-1"), std::string("9999999999999999"), std::string("9223372036854775807"), std::string("-9223372036854775808"), std::string("9223372036854775808"), std::string("18446744073709551615"), std::string("1.5"), std::string(R"("4102444800")"), std::string("null") })
+    for (const std::string& value : { past, now, milliseconds, std::string("0"), std::string("-1"), std::string("9999999999999999"), std::string("9223372036854775807"), std::string("-9223372036854775808"), std::string("9223372036854775808"), std::string("18446744073709551615"), std::string("1.5"), std::string(R"("4102444800")") })
     {
         CAPTURE(value);
         CHECK_FALSE(ParseTokenWithField("expires_at", value).has_value());
