@@ -175,7 +175,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
 
     const std::shared_ptr<QuikPush::HttpFcmTransport> transport = std::make_shared<QuikPush::HttpFcmTransport>(QuikPush::HttpFcmTransport::GOOGLE_OAUTH_ORIGIN, QuikPush::HttpFcmTransport::GOOGLE_FCM_ORIGIN, outboundLoops);
     const std::shared_ptr<QuikPush::HttpSessionValidator> sessionValidator = std::make_shared<QuikPush::HttpSessionValidator>(*authUrl, outboundLoops, logger);
-    const std::shared_ptr<QuikPush::PushServer> pushServer = std::make_shared<QuikPush::PushServer>(options->Push, transport, sessionValidator, deviceStore, tokenRepository, logger);
+    const std::shared_ptr<QuikPush::PushServer> pushServer = std::make_shared<QuikPush::PushServer>(options->Push, transport, sessionValidator, deviceStore, logger);
 
     // Devices can still register while Google is down, so a failed login does not stop the server; sends retry it
     const std::expected<void, QuikPush::Error> login = drogon::sync_wait(pushServer->Login());
@@ -184,7 +184,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
         logger.Error("FCM login failed, pushes fail until a send logs in: {}", login.error().Message);
     }
 
-    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, deviceStore, logger, options.value());
+    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, deviceStore, tokenRepository, logger, options.value());
     if (!RunUntilStopped(options->Server, api, logger))
     {
         // The unfinished work still uses the objects in this function, so they must not be destroyed

@@ -55,6 +55,7 @@ set(PUSHSERVER_FILES
     src/pushserver/data/itokenstore.hpp
     src/pushserver/data/pushdevicerepository.cpp
     src/pushserver/data/pushdevicerepository.hpp
+    src/pushserver/data/token.hpp
     src/pushserver/data/tokenrepository.cpp
     src/pushserver/data/tokenrepository.hpp
     src/pushserver/http/cors.cpp

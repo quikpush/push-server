@@ -18,7 +18,6 @@
 #include <tests/support/fakefcmtransport.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/fakesessionvalidator.hpp>
-#include <tests/support/faketokenstore.hpp>
 #include <tests/support/signingkey.hpp>
 #include <trantor/net/EventLoop.h>
 #include <trantor/net/EventLoopThread.h>
@@ -127,7 +126,7 @@ protected:
 
     [[nodiscard]] std::unique_ptr<PushServer> CreateServer()
     {
-        return std::make_unique<PushServer>(m_Options, m_Transport, m_Sessions, m_Store, std::make_shared<FakeTokenStore>(), m_Logger);
+        return std::make_unique<PushServer>(m_Options, m_Transport, m_Sessions, m_Store, m_Logger);
     }
 
     [[nodiscard]] SubscribeResult Subscribe(uuids::uuid userId, const std::string& deviceToken, const std::string& platform = "android")

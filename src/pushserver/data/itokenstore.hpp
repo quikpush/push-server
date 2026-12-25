@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <pushserver/data/token.hpp>
+
 #include <drogon/utils/coroutine.h>
 #include <stduuid/uuid.h>
 
@@ -16,17 +18,6 @@
 
 namespace QuikPush
 {
-
-/**
- * @brief What a user chooses about a new token.
- */
-struct NewUserToken
-{
-    std::string Name;
-    std::optional<std::string> Description{};
-    std::optional<std::chrono::system_clock::time_point> ExpiresAt{}; // never expires when empty
-    uint16_t Permissions = 0;
-};
 
 /**
  * @brief One stored token. The token itself is not kept, only its hash.

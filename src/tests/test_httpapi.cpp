@@ -68,7 +68,7 @@ protected:
         , m_Store(std::make_shared<FakePushDeviceStore>())
         , m_Logger(LogLevel::Fatal)
         , m_Options(CreateOptions())
-        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_Options)
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_Options)
     {
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Kratos.AddSession(BOB_TOKEN, BOB);
@@ -134,7 +134,7 @@ private:
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
-        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, std::make_shared<FakeTokenStore>(), m_Logger);
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
     }
 };
 
@@ -295,7 +295,7 @@ protected:
     HttpApiExtendedFixture()
         : m_BobId(uuids::uuid::from_string(BOB).value())
         , m_OfflineOptions(CreateOfflineOptions())
-        , m_OfflineApi(CreateOfflinePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_OfflineOptions)
+        , m_OfflineApi(CreateOfflinePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_OfflineOptions)
     {
     }
 
@@ -376,7 +376,7 @@ private:
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
-        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, std::make_shared<FakeTokenStore>(), m_Logger);
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
     }
 
     Options m_OfflineOptions;
@@ -1014,8 +1014,8 @@ private:
         pushOptions.ProjectId = "quikpush-test";
         pushOptions.ClientEmail = "push@example.com";
         pushOptions.FcmPrivateKeyPath = SharedSigningKey().Path();
-        std::shared_ptr<PushServer> pushServer = std::make_shared<PushServer>(pushOptions, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, std::make_shared<FakeTokenStore>(), m_Logger);
-        return std::make_unique<HttpApi>(std::move(pushServer), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_OfflineListOptions);
+        std::shared_ptr<PushServer> pushServer = std::make_shared<PushServer>(pushOptions, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
+        return std::make_unique<HttpApi>(std::move(pushServer), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_OfflineListOptions);
     }
 
     Options m_OfflineListOptions;

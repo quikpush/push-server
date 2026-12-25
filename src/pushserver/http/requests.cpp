@@ -4,6 +4,7 @@
 
 #include <pushserver/http/requests.hpp>
 
+#include <pushserver/data/token.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/json.hpp>
@@ -15,8 +16,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -255,6 +259,74 @@ std::expected<T, Error> ReadJsonValue(const nlohmann::json& json, std::string_vi
 
         return iter->get<T>();
     }
+    else if constexpr (std::numeric_limits<T>::is_integer)
+    {
+        if (!iter->is_number_integer())
+        {
+            return std::unexpected(Error{ fmt::format("type of '{}' is {} (expected integer)", fieldName, iter->type_name()) });
+        }
+        else if (iter->get<uint64_t>() > std::numeric_limits<T>::max())
+        {
+            return std::unexpected(Error{ fmt::format("value of '{}' is {} (greater than max value for type)", fieldName, iter->get<uint64_t>()) });
+        }
+
+        return iter->get<T>();
+    }
+    else if constexpr (std::is_same_v<T, std::chrono::system_clock::time_point>)
+    {
+        std::expected<uint64_t, Error> val = ReadJsonValue<uint64_t>(json, fieldName);
+        if (!val.has_value())
+        {
+            return std::unexpected(val.error());
+        }
+        return T{ val.value() };
+    }
+    else
+    {
+        static_assert(false, "Unhandled type");
+    }
+}
+
+template <class T>
+std::expected<std::optional<T>, Error> ReadOptionalJsonValue(const nlohmann::json& json, std::string_view fieldName)
+{
+    const nlohmann::json::const_iterator iter = json.find(fieldName);
+    if (iter == json.end())
+    {
+        return std::nullopt;
+    }
+
+    if constexpr (std::is_same_v<T, std::string>)
+    {
+        if (!iter->is_string())
+        {
+            return std::unexpected(Error{ fmt::format("type of '{}' is {} (expected string)", fieldName, iter->type_name()) });
+        }
+
+        return iter->get<T>();
+    }
+    else if constexpr (std::numeric_limits<T>::is_integer)
+    {
+        if (!iter->is_number_integer())
+        {
+            return std::unexpected(Error{ fmt::format("type of '{}' is {} (expected integer)", fieldName, iter->type_name()) });
+        }
+        else if (iter->get<uint64_t>() > std::numeric_limits<T>::max())
+        {
+            return std::unexpected(Error{ fmt::format("value of '{}' is {} (greater than max value for type)", fieldName, iter->get<uint64_t>()) });
+        }
+
+        return iter->get<T>();
+    }
+    else if constexpr (std::is_same_v<T, std::chrono::system_clock::time_point>)
+    {
+        std::expected<uint64_t, Error> val = ReadJsonValue<uint64_t>(json, fieldName);
+        if (!val.has_value())
+        {
+            return std::unexpected(val.error());
+        }
+        return T{ std::chrono::milliseconds{ val.value() } };
+    }
     else
     {
         static_assert(false, "Unhandled type");
@@ -311,6 +383,53 @@ std::expected<RegisterRequest, Error> ParseRegisterRequest(std::string_view body
     }
 
     return RegisterRequest{ .Username = usernameValue.value(), .Password = passwordValue.value(), .Email = emailValue.value() };
+}
+
+std::expected<NewUserToken, Error> ParseNewUserTokenRequest(std::string_view body)
+{
+    const std::expected<nlohmann::json, Error> json = ParseJsonObject(body);
+    if (!json.has_value())
+    {
+        return std::unexpected(json.error());
+    }
+
+    NewUserToken newUserToken;
+    std::expected<std::string, Error> nameValue = ReadJsonValue<std::string>(json.value(), "name");
+    if (!nameValue.has_value())
+    {
+        return std::unexpected(nameValue.error());
+    }
+
+    newUserToken.Name = std::move(nameValue.value());
+
+    std::expected<std::optional<std::string>, Error> descriptionValue = ReadOptionalJsonValue<std::string>(json.value(), "description");
+    if (!descriptionValue.has_value())
+    {
+        return std::unexpected(descriptionValue.error());
+    }
+    else if (descriptionValue->has_value())
+    {
+        newUserToken.Description = std::move(**descriptionValue);
+    }
+
+    const std::expected<std::optional<std::chrono::system_clock::time_point>, Error> expiresAtValue = ReadOptionalJsonValue<std::chrono::system_clock::time_point>(json.value(), "expires_at");
+    if (!expiresAtValue.has_value())
+    {
+        return std::unexpected(expiresAtValue.error());
+    }
+    else if (expiresAtValue->has_value())
+    {
+        newUserToken.ExpiresAt = expiresAtValue.value();
+    }
+
+    const std::expected<uint16_t, Error> permissionsValue = ReadJsonValue<uint16_t>(json.value(), "permissions");
+    if (!permissionsValue.has_value())
+    {
+        return std::unexpected(permissionsValue.error());
+    }
+    newUserToken.Permissions = permissionsValue.value();
+
+    return newUserToken;
 }
 
 std::optional<std::string> ReadBearerToken(std::string_view authorization)

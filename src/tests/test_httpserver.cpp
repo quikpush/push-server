@@ -172,7 +172,7 @@ private:
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
         const std::shared_ptr<HttpFcmTransport> transport = std::make_shared<HttpFcmTransport>(m_Origin, m_Origin, m_Loops);
         const std::shared_ptr<HttpSessionValidator> sessions = std::make_shared<HttpSessionValidator>(Url{ .Origin = m_Origin, .Path = "/mock/session" }, m_Loops, m_Logger);
-        m_Api = std::make_unique<HttpApi>(std::make_shared<PushServer>(options, transport, sessions, m_Store, std::make_shared<FakeTokenStore>(), m_Logger), API_KEY, 100, m_Store, m_Logger, m_Options);
+        m_Api = std::make_unique<HttpApi>(std::make_shared<PushServer>(options, transport, sessions, m_Store, m_Logger), API_KEY, 100, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_Options);
 
         drogon::HttpAppFramework& app = drogon::app();
         m_Api->Register(app);

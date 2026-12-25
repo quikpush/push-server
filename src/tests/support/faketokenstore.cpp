@@ -6,6 +6,7 @@
 
 #include <pushserver/auth/usertoken.hpp>
 #include <pushserver/data/itokenstore.hpp>
+#include <pushserver/data/token.hpp>
 
 #include <drogon/utils/coroutine.h>
 #include <stduuid/uuid.h>

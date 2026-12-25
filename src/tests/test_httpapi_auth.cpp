@@ -65,7 +65,7 @@ protected:
         , m_Store(std::make_shared<FakePushDeviceStore>())
         , m_Logger(LogLevel::Fatal)
         , m_Options(CreateOptions(m_Kratos.Url()))
-        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_Options)
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_Options)
     {
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Kratos.AddSession(BOB_TOKEN, BOB);
@@ -149,7 +149,7 @@ protected:
     {
         m_UnreachableOptions = CreateOptions(UNREACHABLE_URL);
         m_UnreachableOptions.Server.RegistrationAllowed = true;
-        return std::make_unique<HttpApi>(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_Logger, m_UnreachableOptions);
+        return std::make_unique<HttpApi>(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_UnreachableOptions);
     }
 
     void SeedDevices(const uuids::uuid& userId, const std::vector<std::string>& deviceTokens)
@@ -191,7 +191,7 @@ private:
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
-        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, std::make_shared<FakeTokenStore>(), m_Logger);
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
     }
 };
 

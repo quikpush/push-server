@@ -8,6 +8,7 @@
 #include <pushserver/auth/usertoken.hpp>
 #include <pushserver/data/itokenstore.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
+#include <pushserver/data/token.hpp>
 #include <pushserver/data/tokenrepository.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/utils/error.hpp>
