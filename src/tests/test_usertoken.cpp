@@ -22,8 +22,8 @@ TEST_CASE("GenerateUserToken returns a different well-formed token each time", "
     {
         const std::optional<std::string> token = GenerateUserToken();
         REQUIRE(token.has_value());
-        CHECK(token->starts_with("token_"));
-        CHECK(token->size() == 49);
+        CHECK(token->starts_with("qkp_"));
+        CHECK(token->size() == 36);
         CHECK(IsUserToken(*token));
         tokens.insert(*token);
     }
@@ -33,20 +33,22 @@ TEST_CASE("GenerateUserToken returns a different well-formed token each time", "
 
 TEST_CASE("IsUserToken rejects text that GenerateUserToken cannot have created", "[auth]")
 {
-    const std::string random(43, 'a');
-    REQUIRE(IsUserToken("token_" + random));
+    const std::string random(32, 'a');
+    REQUIRE(IsUserToken("qkp_" + random));
 
     const std::string text = GENERATE_COPY(
         std::string(),
-        std::string("token_"),
+        std::string("qkp_"),
         random,
-        "TOKEN_" + random,
-        "token_" + random + "a",
-        "token_" + random.substr(1),
-        "token_" + random.substr(1) + "=",
-        "token_" + random.substr(1) + "+",
-        "token_" + random.substr(1) + " ",
-        "token_" + random.substr(1) + std::string(1, '\0'));
+        "QKP_" + random,
+        "qkp_" + random + "a",
+        "qkp_" + random.substr(1),
+        "qkp_" + random.substr(1) + "=",
+        "qkp_" + random.substr(1) + "+",
+        "qkp_" + random.substr(1) + "-",
+        "qkp_" + random.substr(1) + "_",
+        "qkp_" + random.substr(1) + " ",
+        "qkp_" + random.substr(1) + std::string(1, '\0'));
     CAPTURE(text);
 
     CHECK_FALSE(IsUserToken(text));

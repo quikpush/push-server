@@ -4,8 +4,6 @@
 
 #include <pushserver/auth/usertoken.hpp>
 
-#include <pushserver/utils/base64.hpp>
-
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 
@@ -24,39 +22,53 @@ namespace QuikPush
 namespace
 {
 
-constexpr std::string_view TOKEN_PREFIX = "token_";
-constexpr size_t RANDOM_BYTES = 32;
-constexpr size_t ENCODED_RANDOM_LENGTH = 43; // 32 bytes in unpadded Base64
+constexpr std::string_view TOKEN_PREFIX = "qkp_";
+constexpr std::string_view ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+constexpr size_t RANDOM_LENGTH = 32;
+constexpr size_t TOKEN_LENGTH = TOKEN_PREFIX.size() + RANDOM_LENGTH;
+constexpr size_t BYTE_VALUES = 256;
+constexpr size_t USABLE_BYTE_VALUES = BYTE_VALUES - (BYTE_VALUES % ALPHABET.size()); // higher bytes would favor the first characters
 constexpr size_t SHA256_BYTES = 32;
 
-bool IsBase64UrlCharacter(char character)
+bool IsLetterOrDigit(char character)
 {
-    const bool isLetter = (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z');
-    const bool isDigit = character >= '0' && character <= '9';
-    return isLetter || isDigit || character == '-' || character == '_';
+    return ALPHABET.contains(character);
 }
 
 } // namespace
 
 std::optional<std::string> GenerateUserToken()
 {
-    std::array<uint8_t, RANDOM_BYTES> random{};
-    if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1)
+    std::string token(TOKEN_PREFIX);
+    token.reserve(TOKEN_LENGTH);
+    while (token.size() < TOKEN_LENGTH)
     {
-        return std::nullopt;
+        std::array<uint8_t, RANDOM_LENGTH> random{};
+        if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1)
+        {
+            return std::nullopt;
+        }
+
+        for (const uint8_t byte : random)
+        {
+            if (byte < USABLE_BYTE_VALUES && token.size() < TOKEN_LENGTH)
+            {
+                token.push_back(ALPHABET[byte % ALPHABET.size()]);
+            }
+        }
     }
 
-    return std::string(TOKEN_PREFIX) + EncodeBase64Url(random);
+    return token;
 }
 
 bool IsUserToken(std::string_view text)
 {
-    if (text.size() != TOKEN_PREFIX.size() + ENCODED_RANDOM_LENGTH || !text.starts_with(TOKEN_PREFIX))
+    if (text.size() != TOKEN_LENGTH || !text.starts_with(TOKEN_PREFIX))
     {
         return false;
     }
 
-    return std::ranges::all_of(text.substr(TOKEN_PREFIX.size()), IsBase64UrlCharacter);
+    return std::ranges::all_of(text.substr(TOKEN_PREFIX.size()), IsLetterOrDigit);
 }
 
 std::optional<std::string> HashUserToken(std::string_view token)
