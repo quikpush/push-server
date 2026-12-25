@@ -83,50 +83,6 @@ std::chrono::system_clock::time_point MicrosecondsAgo(std::chrono::microseconds 
     return std::chrono::floor<std::chrono::microseconds>(std::chrono::system_clock::now()) - age;
 }
 
-/**
- * @brief An empty database of its own on the test server, dropped again when this goes out of scope.
- */
-class TemporaryDatabase
-{
-public:
-    explicit TemporaryDatabase(const Options::DatabaseConfig& server)
-        : m_Admin(drogon::orm::DbClient::newPgClient(BuildConnectionString(server), 1))
-        , m_Options(server)
-    {
-        m_Options.Name = "quikpush_test_" + uuids::to_string(NewUserId());
-        std::erase(m_Options.Name, '-');
-        static_cast<void>(m_Admin->execSqlSync("CREATE DATABASE " + m_Options.Name));
-    }
-
-    ~TemporaryDatabase()
-    {
-        try
-        {
-            // FORCE, because the server may not yet have ended the sessions of clients that have just closed
-            static_cast<void>(m_Admin->execSqlSync("DROP DATABASE " + m_Options.Name + " WITH (FORCE)"));
-        }
-        catch (const drogon::orm::DrogonDbException& e)
-        {
-            WARN("could not drop " << m_Options.Name << ": " << e.base().what());
-        }
-        m_Admin->closeAll();
-    }
-
-    TemporaryDatabase(const TemporaryDatabase&) = delete;
-    TemporaryDatabase& operator=(const TemporaryDatabase&) = delete;
-    TemporaryDatabase(TemporaryDatabase&&) = delete;
-    TemporaryDatabase& operator=(TemporaryDatabase&&) = delete;
-
-    [[nodiscard]] const Options::DatabaseConfig& Config() const
-    {
-        return m_Options;
-    }
-
-private:
-    drogon::orm::DbClientPtr m_Admin;
-    Options::DatabaseConfig m_Options;
-};
-
 class TokenRepositoryFixture
 {
 protected:
@@ -222,51 +178,6 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "The token repository records when a to
     REQUIRE(validated.has_value());
     CHECK(validated->CreatedAt == createdAt);
     CHECK(Find(owner).front().CreatedAt == createdAt);
-}
-
-TEST_CASE_METHOD(TokenRepositoryFixture, "CreateTable adds the creation time to an older table and keeps its tokens", "[database]")
-{
-    const TemporaryDatabase database(m_Options);
-    const uuids::uuid owner = NewUserId();
-    const std::optional<std::string> secret = GenerateUserToken();
-    REQUIRE(secret.has_value());
-    const std::optional<std::string> hash = HashUserToken(*secret);
-    REQUIRE(hash.has_value());
-
-    {
-        const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(BuildConnectionString(database.Config()), 1);
-        static_cast<void>(client->execSqlSync(
-            "CREATE TABLE tokens (token_hash TEXT NOT NULL UNIQUE, owner UUID NOT NULL, name TEXT NOT NULL, description TEXT, "
-            "expires_at TIMESTAMPTZ, last_used TIMESTAMPTZ, permissions INTEGER NOT NULL DEFAULT 0 CHECK (permissions BETWEEN 0 AND 65535), "
-            "PRIMARY KEY (owner, token_hash))"));
-        static_cast<void>(client->execSqlSync("INSERT INTO tokens (token_hash, owner, name, description, permissions) VALUES ($1, $2::uuid, 'old', 'From before', 7)", *hash, uuids::to_string(owner)));
-        client->closeAll();
-    }
-
-    const std::chrono::system_clock::time_point before = MicrosecondsAgo(CLOCK_MARGIN);
-    m_Repository = std::make_unique<TokenRepository>(database.Config(), m_Logger);
-    const std::expected<void, Error> upgraded = m_Repository->CreateTable();
-    INFO((upgraded.has_value() ? std::string() : upgraded.error().Message));
-    REQUIRE(upgraded.has_value());
-    const std::chrono::system_clock::time_point after = MicrosecondsAgo(-CLOCK_MARGIN);
-
-    const std::vector<UserToken> tokens = Find(owner);
-    REQUIRE(tokens.size() == 1);
-    CHECK(tokens.front().TokenHash == *hash);
-    CHECK(tokens.front().Name == "old");
-    CHECK(tokens.front().Description == "From before");
-    CHECK(tokens.front().Permissions == 7);
-    CHECK(tokens.front().CreatedAt >= before);
-    CHECK(tokens.front().CreatedAt <= after);
-    CHECK(Validate(*secret).has_value());
-
-    // A later start leaves the time of the upgrade alone
-    REQUIRE(m_Repository->CreateTable().has_value());
-    CHECK(Find(owner).front().CreatedAt == tokens.front().CreatedAt);
-    static_cast<void>(Create(owner, NewUserToken{ .Name = "new" }));
-    CHECK(Find(owner).size() == 2);
-
-    m_Repository.reset(); // closes its connections before the database is dropped
 }
 
 TEST_CASE_METHOD(TokenRepositoryFixture, "The token repository tells a missing description from an empty one", "[database]")

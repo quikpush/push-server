@@ -181,7 +181,6 @@ ctest --test-dir build -C Debug --output-on-failure
 The database tests are skipped unless `QUIKPUSH_TEST_PG_HOST` names a Postgres server.
 `QUIKPUSH_TEST_PG_PORT`, `QUIKPUSH_TEST_PG_USER`, `QUIKPUSH_TEST_PG_PASSWORD` and
 `QUIKPUSH_TEST_PG_DATABASE` default to `5432`, `postgres`, no password and `postgres`.
-The user must be allowed to create databases, because one test creates its own.
 Use a database made for testing, because the tests leave rows behind:
 
 ```

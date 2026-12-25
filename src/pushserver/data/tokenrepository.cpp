@@ -127,23 +127,16 @@ std::expected<void, Error> TokenRepository::CreateTable()
         "owner UUID NOT NULL, "
         "name TEXT NOT NULL, "
         "description TEXT, "
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
         "expires_at TIMESTAMPTZ, "
         "last_used TIMESTAMPTZ, "
         "permissions INTEGER NOT NULL DEFAULT 0 CHECK (permissions BETWEEN 0 AND 65535), "
-        "PRIMARY KEY (owner, token_hash))";
-
-    // Separate from the table, so that a table from before this column gets it too. The tokens that already exist get
-    // the time of that upgrade, because their creation time was never recorded.
-    const std::string addCreatedAtSql = "ALTER TABLE tokens ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now()";
-
-    // Separate from the table, so that a table from before this rule gets it too
-    const std::string createIndexSql = "CREATE UNIQUE INDEX IF NOT EXISTS tokens_owner_name_key ON tokens (owner, name)";
+        "PRIMARY KEY (owner, token_hash), "
+        "UNIQUE (owner, name))";
 
     try
     {
         static_cast<void>(m_Client->execSqlSync(createSql));
-        static_cast<void>(m_Client->execSqlSync(addCreatedAtSql));
-        static_cast<void>(m_Client->execSqlSync(createIndexSql));
         return {};
     }
     catch (const drogon::orm::DrogonDbException& e)
