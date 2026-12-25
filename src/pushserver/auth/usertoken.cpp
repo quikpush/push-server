@@ -24,7 +24,7 @@ namespace QuikPush
 namespace
 {
 
-constexpr std::string_view TOKEN_PREFIX = "token_";
+constexpr std::string_view TOKEN_PREFIX = "qkp_";
 constexpr size_t RANDOM_BYTES = 32;
 constexpr size_t ENCODED_RANDOM_LENGTH = 43; // 32 bytes in unpadded Base64
 constexpr size_t SHA256_BYTES = 32;

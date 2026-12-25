@@ -75,7 +75,7 @@ not one of these tokens.
 | `description` | Optional. Up to 2048 bytes without control characters, and may be empty. `null` is the same as leaving it out. |
 | `expires_at` | Optional. Must be in the future. When left out or `null`, the token never expires. |
 
-The `token` is `token_` followed by 43 URL-safe Base64 characters. It is shown only once,
+The `token` is `qkp_` followed by 43 URL-safe Base64 characters. It is shown only once,
 when it is created. The `id` is its SHA-256 as 64 lowercase hex characters.
 
 Each listed token has `id`, `name`, `created_at` and `permissions`, and `description`,

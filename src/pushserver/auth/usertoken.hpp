@@ -12,7 +12,7 @@ namespace QuikPush
 {
 
 /**
- * @brief Creates a new secret token: "token_" and 32 random bytes in unpadded URL-safe Base64, 49 characters in all.
+ * @brief Creates a new secret token: "qkp_" and 32 random bytes in unpadded URL-safe Base64, 47 characters in all.
  * @return The token, or std::nullopt when the system has no secure random bytes to give.
  */
 [[nodiscard]] std::optional<std::string> GenerateUserToken();

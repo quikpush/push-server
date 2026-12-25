@@ -856,11 +856,11 @@ components:
           $ref: "#/components/schemas/TokenId"
         token:
           type: string
-          pattern: "^token_[A-Za-z0-9_-]{43}$"
-          description: "`token_` followed by 43 URL-safe Base64 characters. Shown only this once."
+          pattern: "^qkp_[A-Za-z0-9_-]{43}$"
+          description: "`qkp_` followed by 43 URL-safe Base64 characters. Shown only this once."
       examples:
         - id: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
-          token: token_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          token: qkp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     SendRequest:
       type: object
