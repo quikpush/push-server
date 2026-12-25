@@ -1016,6 +1016,14 @@ TEST_CASE_METHOD(HttpTokensFixture, "GetTokens does not reveal the token itself"
     CHECK_FALSE(response->getBody().contains(secret));
 }
 
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 201 and forbids caching the secret", "[http]")
+{
+    const drogon::HttpResponsePtr response = CreateToken(ALICE_TOKEN);
+
+    CHECK(response->statusCode() == drogon::k201Created);
+    CHECK(response->getHeader("cache-control") == "no-store");
+}
+
 TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives a new id and a new token each time", "[http]")
 {
     const nlohmann::json first = RequireCreatedToken(ALICE_TOKEN);

@@ -729,7 +729,10 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
     nlohmann::json resp;
     resp["id"] = *tokenId;
     resp["token"] = std::move(*token);
-    co_return CreateJsonResponse(drogon::k200OK, resp);
+    drogon::HttpResponsePtr response = CreateJsonResponse(drogon::k201Created, resp);
+    // The body holds the token secret, so nothing may cache it.
+    response->addHeader("Cache-Control", "no-store");
+    co_return response;
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPtr request, std::string tokenId)
