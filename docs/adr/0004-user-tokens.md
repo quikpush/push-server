@@ -12,9 +12,9 @@ database must not be enough to use somebody's token.
 
 ## Decision
 
-- A token is `qkp_` followed by 32 bytes from OpenSSL's random generator, in unpadded URL-safe
-  Base64.
-- Only the SHA-256 of the whole token is stored, as lowercase hex. The token holds 256 random bits,
+- A token is `qkp_` followed by 32 characters from A-Z, a-z and 0-9, chosen with OpenSSL's random
+  generator. Without punctuation, a token is easy to select and copy.
+- Only the SHA-256 of the whole token is stored, as lowercase hex. The token holds 190 random bits,
   so it cannot be guessed from the hash and needs no salt or slow hash.
 - Tokens are in the Postgres table `tokens`. The primary key is the owner and the hash, and the hash
   is also unique by itself, so a token leads to exactly one user.
