@@ -24,7 +24,7 @@ namespace
 
 constexpr std::string_view TOKEN_PREFIX = "qkp_";
 constexpr std::string_view ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-constexpr size_t RANDOM_LENGTH = 32;
+constexpr size_t RANDOM_LENGTH = 43; // 256 random bits, as many as the SHA-256 that is stored
 constexpr size_t TOKEN_LENGTH = TOKEN_PREFIX.size() + RANDOM_LENGTH;
 constexpr size_t BYTE_VALUES = 256;
 constexpr size_t USABLE_BYTE_VALUES = BYTE_VALUES - (BYTE_VALUES % ALPHABET.size()); // higher bytes would favor the first characters
