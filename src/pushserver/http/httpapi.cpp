@@ -687,11 +687,11 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr 
             }
             if (token.ExpiresAt.has_value())
             {
-                tokenJson["expires_at"] = std::chrono::duration_cast<std::chrono::milliseconds>(token.ExpiresAt->time_since_epoch()).count();
+                tokenJson["expires_at"] = std::chrono::duration_cast<std::chrono::seconds>(token.ExpiresAt->time_since_epoch()).count();
             }
             if (token.LastUsed.has_value())
             {
-                tokenJson["last_used"] = std::chrono::duration_cast<std::chrono::milliseconds>(token.LastUsed->time_since_epoch()).count();
+                tokenJson["last_used"] = std::chrono::duration_cast<std::chrono::seconds>(token.LastUsed->time_since_epoch()).count();
             }
             tokenJson["permissions"] = token.Permissions;
 

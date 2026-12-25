@@ -2,12 +2,15 @@
 // This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+#include <pushserver/data/token.hpp>
 #include <pushserver/http/requests.hpp>
 #include <pushserver/utils/error.hpp>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <cstdint>
 #include <expected>
 #include <string>
 
@@ -109,6 +112,113 @@ TEST_CASE("ParseSendRequest rejects invalid fields and data FCM would refuse", "
     const std::string largest(4095, 'x');
     CHECK(ParseSendRequest(R"({"data":{"a":")" + largest + R"("}})").has_value());
     CHECK_FALSE(ParseSendRequest(R"({"data":{"a":")" + largest + R"(x"}})").has_value());
+}
+
+namespace
+{
+
+int64_t SecondsFromNow(std::chrono::seconds offset)
+{
+    return std::chrono::duration_cast<std::chrono::seconds>((std::chrono::system_clock::now() + offset).time_since_epoch()).count();
+}
+
+std::expected<NewUserToken, Error> ParseTokenWithField(const std::string& field, const std::string& value)
+{
+    return ParseNewUserTokenRequest(R"({"name":"ci","permissions":0,")" + field + "\":" + value + "}");
+}
+
+std::expected<NewUserToken, Error> ParseTokenWithName(const std::string& value)
+{
+    return ParseNewUserTokenRequest(R"({"permissions":0,"name":)" + value + "}");
+}
+
+} // namespace
+
+TEST_CASE("ParseNewUserTokenRequest reads every field and leaves optional ones empty", "[http]")
+{
+    const int64_t expiresAt = SecondsFromNow(std::chrono::hours(1));
+    const std::expected<NewUserToken, Error> full = ParseNewUserTokenRequest(R"({"name":"ci","description":"For the build","permissions":65535,"expires_at":)" + std::to_string(expiresAt) + "}");
+    REQUIRE(full.has_value());
+    CHECK(full->Name == "ci");
+    CHECK(full->Description == "For the build");
+    CHECK(full->Permissions == 65535);
+    REQUIRE(full->ExpiresAt.has_value());
+    CHECK(full->ExpiresAt->time_since_epoch() == std::chrono::seconds(expiresAt));
+
+    const std::expected<NewUserToken, Error> minimal = ParseNewUserTokenRequest(R"({"name":"ci","permissions":0})");
+    REQUIRE(minimal.has_value());
+    CHECK_FALSE(minimal->Description.has_value());
+    CHECK_FALSE(minimal->ExpiresAt.has_value());
+}
+
+TEST_CASE("ParseNewUserTokenRequest accepts an expiry up to the last second of the clock", "[http]")
+{
+    const int64_t last = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::time_point::max()).time_since_epoch().count();
+
+    const std::expected<NewUserToken, Error> request = ParseTokenWithField("expires_at", std::to_string(last));
+    REQUIRE(request.has_value());
+    REQUIRE(request->ExpiresAt.has_value());
+    CHECK(request->ExpiresAt->time_since_epoch() == std::chrono::seconds(last));
+
+    CHECK_FALSE(ParseTokenWithField("expires_at", std::to_string(last + 1)).has_value());
+}
+
+TEST_CASE("ParseNewUserTokenRequest rejects an expiry that is not a future time in seconds", "[http]")
+{
+    const std::string past = std::to_string(SecondsFromNow(-std::chrono::hours(1)));
+    const std::string now = std::to_string(SecondsFromNow(std::chrono::seconds(0)));
+    const std::string milliseconds = std::to_string(SecondsFromNow(std::chrono::hours(1)) * 1000);
+
+    // Also both ends of int64_t, one past it and the largest uint64_t, which would wrap to -1
+    for (const std::string& value : { past, now, milliseconds, std::string("0"), std::string("-1"), std::string("9999999999999999"), std::string("9223372036854775807"), std::string("-9223372036854775808"), std::string("9223372036854775808"), std::string("18446744073709551615"), std::string("1.5"), std::string(R"("4102444800")"), std::string("null") })
+    {
+        CAPTURE(value);
+        CHECK_FALSE(ParseTokenWithField("expires_at", value).has_value());
+    }
+}
+
+TEST_CASE("ParseNewUserTokenRequest checks the name", "[http]")
+{
+    for (const std::string& name : { std::string("My laptop"), std::string("T\xC3\xA9l\xC3\xA9phone"), std::string(2048, 'a') })
+    {
+        CAPTURE(name);
+        const std::expected<NewUserToken, Error> request = ParseTokenWithName("\"" + name + "\"");
+        REQUIRE(request.has_value());
+        CHECK(request->Name == name);
+    }
+
+    for (const std::string& name : { std::string(R"("")"), std::string("7"), std::string("null"), std::string(R"("a\nb")"), std::string(R"("a\u0000b")"), std::string(R"("a\u007fb")"), "\"" + std::string(2049, 'a') + "\"" })
+    {
+        CAPTURE(name);
+        CHECK_FALSE(ParseTokenWithName(name).has_value());
+    }
+    CHECK_FALSE(ParseNewUserTokenRequest(R"({"permissions":0})").has_value());
+}
+
+TEST_CASE("ParseNewUserTokenRequest checks the description, which may be empty", "[http]")
+{
+    for (const std::string& description : { std::string(), std::string("For the \xC3\xA9quipe"), std::string(2048, 'a') })
+    {
+        CAPTURE(description);
+        const std::expected<NewUserToken, Error> request = ParseTokenWithField("description", "\"" + description + "\"");
+        REQUIRE(request.has_value());
+        CHECK(request->Description == description);
+    }
+
+    for (const std::string& description : { std::string("7"), std::string(R"("a\nb")"), std::string(R"("a\u0000b")"), std::string(R"("a\u007fb")"), "\"" + std::string(2049, 'a') + "\"" })
+    {
+        CAPTURE(description);
+        CHECK_FALSE(ParseTokenWithField("description", description).has_value());
+    }
+}
+
+TEST_CASE("ParseNewUserTokenRequest rejects permissions outside 16 bits", "[http]")
+{
+    for (const char* const value : { "-1", "65536", "18446744073709551615", "1.5", "null" })
+    {
+        CAPTURE(value);
+        CHECK_FALSE(ParseNewUserTokenRequest(std::string(R"({"name":"ci","permissions":)") + value + "}").has_value());
+    }
 }
 
 TEST_CASE("ReadBearerToken reads the token of the Bearer scheme only", "[http]")

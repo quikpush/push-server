@@ -1027,6 +1027,36 @@ TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 409 for a name that the u
     CHECK(RequireTokenIds(ALICE_TOKEN) == Sorted({ first, second }));
 }
 
+TEST_CASE_METHOD(HttpTokensFixture, "GetTokens gives the times of a token in seconds", "[http]")
+{
+    const int64_t before = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const int64_t expiresAt = before + 3600;
+    const nlohmann::json body = { { "name", TOKEN_NAME }, { "permissions", 0 }, { "expires_at", expiresAt } };
+    const drogon::HttpResponsePtr created = Call(m_Api, TokenEndpoint::Create, CreateBearerRequest(ALICE_TOKEN, body.dump()));
+    REQUIRE(IsSuccess(created));
+    REQUIRE(drogon::sync_wait(m_TokenStore->ValidateToken(ParseBody(created).at(TOKEN_SECRET_FIELD).get<std::string>())).has_value());
+
+    const nlohmann::json token = ParseBody(GetTokens(ALICE_TOKEN)).at(TOKENS_FIELD).at(0);
+
+    CHECK(token.at("expires_at") == expiresAt);
+    CHECK(token.at("last_used").get<int64_t>() >= before);
+    CHECK(token.at("last_used").get<int64_t>() < expiresAt);
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 400 for an invalid name, description or expiry and creates nothing", "[http]")
+{
+    for (const char* const body : { R"({"name":"","permissions":0})", R"({"name":"a\u0000b","permissions":0})", R"({"name":"ci","permissions":0,"description":"a\nb"})", R"({"name":"ci","permissions":0,"expires_at":-1})", R"({"name":"ci","permissions":0,"expires_at":9999999999999999})" })
+    {
+        CAPTURE(body);
+        const drogon::HttpResponsePtr response = Call(m_Api, TokenEndpoint::Create, CreateBearerRequest(ALICE_TOKEN, body));
+
+        CHECK(response->statusCode() == drogon::k400BadRequest);
+        CHECK(HasErrorMessage(response));
+    }
+
+    CHECK(RequireTokenIds(ALICE_TOKEN).empty());
+}
+
 TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 400 for a name that is too long and creates nothing", "[http]")
 {
     CHECK(CreateToken(ALICE_TOKEN, std::string(2049, 'a'))->statusCode() == drogon::k400BadRequest);

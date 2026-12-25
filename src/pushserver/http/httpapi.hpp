@@ -101,7 +101,7 @@ public:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Validate(drogon::HttpRequestPtr request);
 
     /**
-     * @brief GET /v1/auth/tokens
+     * @brief GET /v1/auth/tokens. Its times are in seconds since the epoch.
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> GetTokens(drogon::HttpRequestPtr request);
 

@@ -128,7 +128,7 @@ struct RegisterRequest final
 [[nodiscard]] std::optional<std::string> ReadBearerToken(std::string_view authorization);
 
 /**
- * @brief Parses and checks the body of POST /v1/auth/token.
+ * @brief Parses and checks the body of POST /v1/auth/tokens. Its expires_at is in seconds since the epoch.
  * @return The request, or an Error to show the caller. It names the invalid field and never quotes its value.
  */
 [[nodiscard]] std::expected<NewUserToken, Error> ParseNewUserTokenRequest(std::string_view body);
