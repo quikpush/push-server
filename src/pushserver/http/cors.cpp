@@ -68,7 +68,7 @@ const CorsRoute* FindRoute(std::string_view path)
     {
         return &MESSAGES_ROUTE;
     }
-    else if(IsDeleteTokenPath(path))
+    else if (IsDeleteTokenPath(path))
     {
         return &DELETE_TOKEN_ROUTE;
     }

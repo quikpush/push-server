@@ -4,8 +4,10 @@
 
 #include <pushserver/http/httpapi.hpp>
 
+#include <pushserver/auth/usertoken.hpp>
 #include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/data/itokenstore.hpp>
+#include <pushserver/data/token.hpp>
 #include <pushserver/http/openapidocuments.hpp>
 #include <pushserver/http/requests.hpp>
 #include <pushserver/kratos/types.hpp>
@@ -49,6 +51,7 @@ namespace
 
 constexpr size_t MAX_BODY_BYTES = 65536;
 constexpr size_t MAX_BEARER_TOKEN_LENGTH = 8192;
+constexpr size_t TOKEN_ID_LENGTH = 64; // the id of a user token is its hash, see HashUserToken()
 constexpr std::pair<std::string_view, std::string_view> AUTHENTICATION_HEADER{ "WWW-Authenticate", "Bearer" };
 
 [[nodiscard]] std::optional<drogon::HttpStatusCode> ToHttpStatusCode(int code)
@@ -638,7 +641,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Validate(drogon::HttpRequestPtr r
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr request)
 {
-    std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
+    const std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
     if (!slot.has_value())
     {
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
@@ -676,6 +679,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr 
         for (const UserToken& token : *tokens)
         {
             nlohmann::json tokenJson;
+            tokenJson["id"] = token.TokenHash;
             tokenJson["name"] = token.Name;
             if (token.Description.has_value())
             {
@@ -701,7 +705,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr 
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPtr request)
 {
-    std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
+    const std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
     if (!slot.has_value())
     {
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
@@ -733,21 +737,22 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
     }
 
     std::optional<std::string> token = co_await m_TokenStore->CreateToken(*userId, *newTokenRequest);
-    if (!token.has_value())
+    const std::optional<std::string> tokenId = token.has_value() ? HashUserToken(*token) : std::nullopt;
+    if (!tokenId.has_value())
     {
         const std::string errorMessage = fmt::format("Could not create token for user '{}'", uuids::to_string(*userId));
         co_return CreateErrorResponse(drogon::k500InternalServerError, errorMessage);
     }
 
     nlohmann::json resp;
-    resp["id"] = newTokenRequest->Name;
+    resp["id"] = *tokenId;
     resp["token"] = std::move(*token);
     co_return CreateJsonResponse(drogon::k200OK, resp);
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPtr request, std::string tokenId)
 {
-    std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
+    const std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
     if (!slot.has_value())
     {
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
@@ -773,7 +778,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
     }
 
     static constexpr std::string_view ERROR_NOT_FOUND_MESSAGE = { "Token could not be found" };
-    if (tokenId.size() != 32)
+    if (tokenId.size() != TOKEN_ID_LENGTH)
     {
         co_return CreateErrorResponse(drogon::k404NotFound, ERROR_NOT_FOUND_MESSAGE);
     }
@@ -783,7 +788,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
     {
     case TokenRemoveResult::Removed:
     {
-        nlohmann::json resp;
+        const nlohmann::json resp;
         co_return CreateJsonResponse(drogon::k200OK, resp);
     }
     break;
