@@ -756,21 +756,14 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
     switch (removeTokenResult)
     {
     case TokenRemoveResult::Removed:
-    {
-        const nlohmann::json resp;
-        co_return CreateJsonResponse(drogon::k200OK, resp);
-    }
-    break;
+        co_return CreateNoContentResponse();
 
     case TokenRemoveResult::NotFound:
         co_return CreateErrorResponse(drogon::k404NotFound, ERROR_NOT_FOUND_MESSAGE);
-        break;
 
     case TokenRemoveResult::Failed:
     default:
-        static constexpr std::string_view DEFAULT_ERROR_MESSAGE = { "Unhandled case in delete token." };
-        co_return CreateErrorResponse(drogon::k500InternalServerError, DEFAULT_ERROR_MESSAGE);
-        break;
+        co_return CreateErrorResponse(drogon::k500InternalServerError, "the token could not be removed; try again later");
     }
 }
 

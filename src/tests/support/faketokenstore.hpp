@@ -26,6 +26,11 @@ public:
     [[nodiscard]] drogon::Task<bool> RemoveTokens(uuids::uuid owner) override;
 
     /**
+     * @brief Makes RemoveToken() fail from now on.
+     */
+    void SetRemoveFails(bool fails);
+
+    /**
      * @brief Makes RemoveTokens() fail from now on.
      */
     void SetRemoveAllFails(bool fails);
@@ -38,6 +43,7 @@ public:
 private:
     mutable std::mutex m_Lock; // guards everything below
     bool m_RemoveAllFails = false;
+    bool m_RemoveFails = false;
     size_t m_RemoveCallCount = 0;
     std::vector<UserToken> m_Tokens;
 };

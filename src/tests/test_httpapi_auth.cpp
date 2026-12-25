@@ -1168,6 +1168,29 @@ TEST_CASE_METHOD(HttpTokensFixture, "DeleteToken removes only the named token", 
     CHECK(RequireTokenIds(ALICE_TOKEN) == std::vector<std::string>{ kept });
 }
 
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteToken gives 204 without a body", "[http]")
+{
+    const std::string tokenId = RequireCreatedTokenId(ALICE_TOKEN);
+
+    const drogon::HttpResponsePtr response = DeleteToken(ALICE_TOKEN, tokenId);
+
+    CHECK(response->statusCode() == drogon::k204NoContent);
+    CHECK(response->getBody().empty());
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteToken gives 500 and keeps the token when the store fails", "[http]")
+{
+    const std::string tokenId = RequireCreatedTokenId(ALICE_TOKEN);
+    m_TokenStore->SetRemoveFails(true);
+
+    const drogon::HttpResponsePtr response = DeleteToken(ALICE_TOKEN, tokenId);
+
+    CHECK(response->statusCode() == drogon::k500InternalServerError);
+    REQUIRE(HasErrorMessage(response));
+    CHECK(ParseBody(response).at("error").get<std::string>().find("Unhandled") == std::string::npos);
+    CHECK(RequireTokenIds(ALICE_TOKEN) == std::vector<std::string>{ tokenId });
+}
+
 TEST_CASE_METHOD(HttpTokensFixture, "DeleteToken gives 404 for an unknown token id", "[http]")
 {
     const drogon::HttpResponsePtr response = DeleteToken(ALICE_TOKEN, UNKNOWN_TOKEN_ID);

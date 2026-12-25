@@ -82,6 +82,11 @@ drogon::Task<TokenRemoveResult> FakeTokenStore::RemoveToken(uuids::uuid owner, s
 {
     const std::scoped_lock lock(m_Lock);
     ++m_RemoveCallCount;
+    if (m_RemoveFails)
+    {
+        co_return TokenRemoveResult::Failed;
+    }
+
     const size_t removed = std::erase_if(m_Tokens, [&](const UserToken& token) { return token.Owner == owner && token.TokenHash == tokenHash; });
     co_return removed > 0 ? TokenRemoveResult::Removed : TokenRemoveResult::NotFound;
 }
@@ -102,6 +107,12 @@ void FakeTokenStore::SetRemoveAllFails(bool fails)
 {
     const std::scoped_lock lock(m_Lock);
     m_RemoveAllFails = fails;
+}
+
+void FakeTokenStore::SetRemoveFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_RemoveFails = fails;
 }
 
 size_t FakeTokenStore::RemoveCallCount() const
