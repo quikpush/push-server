@@ -861,11 +861,11 @@ components:
           $ref: "#/components/schemas/TokenId"
         token:
           type: string
-          pattern: "^qkp_[A-Za-z0-9]{32}$"
-          description: "`qkp_` suivi de 32 lettres et chiffres aléatoires. Affiché cette seule fois."
+          pattern: "^qkp_[A-Za-z0-9]{43}$"
+          description: "`qkp_` suivi de 43 lettres et chiffres aléatoires. Affiché cette seule fois."
       examples:
         - id: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
-          token: qkp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          token: qkp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     SendRequest:
       type: object
