@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 #include <pushserver/data/ipushdevicestore.hpp>
+#include <pushserver/data/itokenstore.hpp>
+#include <pushserver/data/token.hpp>
 #include <pushserver/http/httpapi.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/logger.hpp>

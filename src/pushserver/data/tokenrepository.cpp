@@ -86,6 +86,7 @@ public:
     {
     }
 
+    // NOLINTNEXTLINE(readability-identifier-naming): the language prescribes this name
     void await_suspend(std::coroutine_handle<> handle)
     {
         // Local, because the callback may resume the coroutine and destroy this object before reset() returns

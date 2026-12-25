@@ -313,17 +313,18 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "CreateToken refuses a name that the us
 
 TEST_CASE_METHOD(TokenRepositoryFixture, "Only one of several simultaneous CreateToken calls with the same name succeeds", "[database]")
 {
-    constexpr size_t CALLS = 8;
-    m_Options.Connections = CALLS;
+    constexpr size_t callCount = 8;
+    m_Options.Connections = callCount;
     m_Repository = std::make_unique<TokenRepository>(m_Options, m_Logger);
     const uuids::uuid owner = NewUserId();
 
     std::atomic<size_t> created = 0;
     std::atomic<size_t> refused = 0;
     {
-        std::latch start(CALLS);
+        std::latch start(callCount);
         std::vector<std::jthread> threads;
-        for (size_t i = 0; i < CALLS; ++i)
+        threads.reserve(callCount);
+        for (size_t i = 0; i < callCount; ++i)
         {
             threads.emplace_back([&] {
                 start.arrive_and_wait();
@@ -335,7 +336,7 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "Only one of several simultaneous Creat
     }
 
     CHECK(created == 1);
-    CHECK(refused == CALLS - 1);
+    CHECK(refused == callCount - 1);
     CHECK(Find(owner).size() == 1);
 }
 
@@ -363,12 +364,12 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "CreateToken refuses a token over the l
 
 TEST_CASE_METHOD(TokenRepositoryFixture, "Simultaneous CreateToken calls cannot exceed the limit", "[database]")
 {
-    constexpr size_t CALLS = 8;
-    constexpr size_t FREE_PLACES = 3;
-    m_Options.Connections = CALLS;
+    constexpr size_t callCount = 8;
+    constexpr size_t freePlaces = 3;
+    m_Options.Connections = callCount;
     m_Repository = std::make_unique<TokenRepository>(m_Options, m_Logger);
     const uuids::uuid owner = NewUserId();
-    for (size_t i = 0; i < MAX_TOKENS_PER_USER - FREE_PLACES; ++i)
+    for (size_t i = 0; i < MAX_TOKENS_PER_USER - freePlaces; ++i)
     {
         static_cast<void>(Create(owner, NewUserToken{ .Name = std::to_string(i) }));
     }
@@ -376,9 +377,10 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "Simultaneous CreateToken calls cannot 
     std::atomic<size_t> created = 0;
     std::atomic<size_t> refused = 0;
     {
-        std::latch start(CALLS);
+        std::latch start(callCount);
         std::vector<std::jthread> threads;
-        for (size_t i = 0; i < CALLS; ++i)
+        threads.reserve(callCount);
+        for (size_t i = 0; i < callCount; ++i)
         {
             threads.emplace_back([&, i] {
                 start.arrive_and_wait();
@@ -389,8 +391,8 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "Simultaneous CreateToken calls cannot 
         }
     }
 
-    CHECK(created == FREE_PLACES);
-    CHECK(refused == CALLS - FREE_PLACES);
+    CHECK(created == freePlaces);
+    CHECK(refused == callCount - freePlaces);
     CHECK(Find(owner).size() == MAX_TOKENS_PER_USER);
 }
 
