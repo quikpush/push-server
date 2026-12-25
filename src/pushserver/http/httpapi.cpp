@@ -638,10 +638,23 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Validate(drogon::HttpRequestPtr r
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr request)
 {
+    std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
     const std::optional<std::string> sessionToken = ChooseSessionToken(request, std::nullopt);
     if (!sessionToken.has_value())
     {
         co_return CreateUnauthorizedResponse("a session token is required");
+    }
+
+    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
+    if (!session.Success())
+    {
+        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
+        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, SelectErrorMessage(session.Error));
     }
 
     std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request);
@@ -683,16 +696,28 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr 
         result["tokens"] = tokensArray;
     }
 
-    nlohmann::json resp;
-    co_return CreateJsonResponse(drogon::k200OK, resp);
+    co_return CreateJsonResponse(drogon::k200OK, result);
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPtr request)
 {
+    std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
     const std::optional<std::string> sessionToken = ChooseSessionToken(request, std::nullopt);
     if (!sessionToken.has_value())
     {
         co_return CreateUnauthorizedResponse("a session token is required");
+    }
+
+    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
+    if (!session.Success())
+    {
+        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
+        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, SelectErrorMessage(session.Error));
     }
 
     std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request);
@@ -701,22 +726,31 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
         co_return userId.error();
     }
 
-    const std::expected<NewUserToken, Error> body = ParseNewUserTokenRequest(request->getBody());
-    if (!body.has_value())
+    const std::expected<NewUserToken, Error> newTokenRequest = ParseNewUserTokenRequest(request->getBody());
+    if (!newTokenRequest.has_value())
     {
-        co_return CreateErrorResponse(drogon::k400BadRequest, body.error().Message);
+        co_return CreateErrorResponse(drogon::k400BadRequest, newTokenRequest.error().Message);
+    }
+
+    std::optional<std::string> token = co_await m_TokenStore->CreateToken(*userId, *newTokenRequest);
+    if (!token.has_value())
+    {
+        const std::string errorMessage = fmt::format("Could not create token for user '{}'", uuids::to_string(*userId));
+        co_return CreateErrorResponse(drogon::k500InternalServerError, errorMessage);
     }
 
     nlohmann::json resp;
+    resp["id"] = newTokenRequest->Name;
+    resp["token"] = std::move(*token);
     co_return CreateJsonResponse(drogon::k200OK, resp);
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPtr request, std::string tokenId)
 {
-    static constexpr std::string_view ERROR_NOT_FOUND_MESSAGE = { "" };
-    if (tokenId.size() != 32)
+    std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
+    if (!slot.has_value())
     {
-        co_return CreateErrorResponse(drogon::k404NotFound, ERROR_NOT_FOUND_MESSAGE);
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
     const std::optional<std::string> sessionToken = ChooseSessionToken(request, std::nullopt);
@@ -725,10 +759,23 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
         co_return CreateUnauthorizedResponse("a session token is required");
     }
 
+    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
+    if (!session.Success())
+    {
+        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
+        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, SelectErrorMessage(session.Error));
+    }
+
     std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request);
     if (!userId.has_value())
     {
         co_return userId.error();
+    }
+
+    static constexpr std::string_view ERROR_NOT_FOUND_MESSAGE = { "Token could not be found" };
+    if (tokenId.size() != 32)
+    {
+        co_return CreateErrorResponse(drogon::k404NotFound, ERROR_NOT_FOUND_MESSAGE);
     }
 
     const TokenRemoveResult removeTokenResult = co_await m_TokenStore->RemoveToken(*userId, tokenId);

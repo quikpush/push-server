@@ -752,7 +752,7 @@ namespace
 constexpr const char* TOKENS_FIELD = "tokens"; // GET: the array of tokens
 constexpr const char* TOKEN_ID_FIELD = "id"; // GET and POST: the id that DELETE takes
 constexpr const char* TOKEN_SECRET_FIELD = "token"; // POST only: the token itself
-constexpr const char* CREATE_TOKEN_BODY = R"({"name":"ci"})";
+constexpr const char* CREATE_TOKEN_BODY = R"({"name":"ci", "permissions":0})";
 constexpr const char* UNKNOWN_TOKEN_ID = "9e8d7c6b-5a49-4382-9716-05f4e3d2c1b0";
 
 enum class TokenEndpoint : uint8_t
