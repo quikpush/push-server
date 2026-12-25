@@ -88,8 +88,7 @@ public:
     {
         // Local, because the callback may resume the coroutine and destroy this object before reset() returns
         std::shared_ptr<drogon::orm::Transaction> transaction = std::move(m_Transaction);
-        transaction->setCommitCallback([this, handle](bool isCommitted)
-        {
+        transaction->setCommitCallback([this, handle](bool isCommitted) {
             setValue(isCommitted);
             handle.resume();
         });

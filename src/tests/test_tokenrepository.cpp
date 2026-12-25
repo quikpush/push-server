@@ -214,8 +214,7 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "Only one of several simultaneous Creat
         std::vector<std::jthread> threads;
         for (size_t i = 0; i < CALLS; ++i)
         {
-            threads.emplace_back([&]
-            {
+            threads.emplace_back([&] {
                 start.arrive_and_wait();
                 const std::expected<std::string, TokenCreateError> token = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = "ci" }));
                 created += token.has_value() ? 1 : 0;
@@ -270,8 +269,7 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "Simultaneous CreateToken calls cannot 
         std::vector<std::jthread> threads;
         for (size_t i = 0; i < CALLS; ++i)
         {
-            threads.emplace_back([&, i]
-            {
+            threads.emplace_back([&, i] {
                 start.arrive_and_wait();
                 const std::expected<std::string, TokenCreateError> token = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = "extra-" + std::to_string(i) }));
                 created += token.has_value() ? 1 : 0;
