@@ -164,11 +164,12 @@ paths:
       operationId: deleteAccount
       summary: Supprimer le compte de la session
       description: |
-        N'accepte aucun corps. Retire d'abord tous les appareils enregistrés de l'utilisateur, puis supprime
-        le compte. Si une étape ultérieure échoue, les appareils déjà retirés le restent.
+        N'accepte aucun corps. Retire d'abord tous les appareils enregistrés et les jetons de l'utilisateur,
+        puis supprime le compte. Si une étape ultérieure échoue, les appareils et jetons déjà retirés le
+        restent.
       responses:
         "200":
-          description: Le compte et ses appareils ont été supprimés.
+          description: Le compte, ses appareils et ses jetons ont été supprimés.
           content:
             application/json:
               schema:
@@ -176,7 +177,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "500":
-          description: Les appareils n'ont pas pu être lus ou retirés. Le compte n'a pas été supprimé.
+          description: Les appareils ou les jetons n'ont pas pu être lus ou retirés. Le compte n'a pas été supprimé.
           content:
             application/json:
               schema:

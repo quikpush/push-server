@@ -42,15 +42,16 @@ public:
     TokenRepository& operator=(TokenRepository&&) = delete;
 
     /**
-     * @brief Creates the tokens table if it does not exist. Blocks, so it is only for startup.
-     * @return An Error when the database cannot be reached within a few seconds or rejects the statement.
+     * @brief Creates the tokens table and its index if they do not exist. Blocks, so it is only for startup.
+     * @return An Error when the database cannot be reached within a few seconds or rejects a statement.
      */
     [[nodiscard]] std::expected<void, Error> CreateTable();
 
-    [[nodiscard]] drogon::Task<std::optional<std::string>> CreateToken(uuids::uuid owner, NewUserToken token) override;
+    [[nodiscard]] drogon::Task<std::expected<std::string, TokenCreateError>> CreateToken(uuids::uuid owner, NewUserToken token) override;
     [[nodiscard]] drogon::Task<std::optional<std::vector<UserToken>>> FindTokens(uuids::uuid owner) override;
     [[nodiscard]] drogon::Task<std::expected<UserToken, TokenValidationError>> ValidateToken(std::string token) override;
     [[nodiscard]] drogon::Task<TokenRemoveResult> RemoveToken(uuids::uuid owner, std::string tokenHash) override;
+    [[nodiscard]] drogon::Task<bool> RemoveTokens(uuids::uuid owner) override;
 
 private:
     drogon::orm::DbClientPtr m_Client;

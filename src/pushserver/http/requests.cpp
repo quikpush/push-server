@@ -35,6 +35,7 @@ namespace
 // Postgres refuses index entries over about 2700 bytes, and the token shares one with the user id
 constexpr size_t MAX_DEVICE_TOKEN_LENGTH = 2048;
 constexpr size_t MAX_DEVICE_NAME_BYTES = 2048;
+constexpr size_t MAX_TOKEN_NAME_BYTES = 2048; // shares an index entry with the user id too
 constexpr size_t MAX_SESSION_TOKEN_LENGTH = 8192;
 constexpr size_t MAX_DATA_BYTES = 4096; // FCM's limit for a data message
 
@@ -398,6 +399,10 @@ std::expected<NewUserToken, Error> ParseNewUserTokenRequest(std::string_view bod
     if (!nameValue.has_value())
     {
         return std::unexpected(nameValue.error());
+    }
+    else if (nameValue->size() > MAX_TOKEN_NAME_BYTES)
+    {
+        return std::unexpected(Error{ "name must not be longer than 2048 bytes" });
     }
 
     newUserToken.Name = std::move(nameValue.value());

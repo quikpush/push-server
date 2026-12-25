@@ -49,7 +49,7 @@ Bodies are JSON, up to 64 KB. Errors are answered with `{"error": "<reason>"}`, 
 | `POST /v1/auth/login` | `{"username": "...", "password": "..."}` | `200` with `username`, `session_token` and `identity_id`. |
 | `POST /v1/auth/validate` | None | `200` with `identity_id` when the session is valid. |
 | `POST /v1/auth/logout` | None | `200` with `session_token` and `success`. The token stops working. |
-| `DELETE /v1/users/me` | None | `200` with `identity_id` and `success`. Deletes the account and its devices. |
+| `DELETE /v1/users/me` | None | `200` with `identity_id` and `success`. Deletes the account, its devices and its tokens. |
 
 The last three need `Authorization: Bearer <session token>`. The `identity_id` is the
 user's UUID.

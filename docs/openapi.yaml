@@ -162,11 +162,11 @@ paths:
       operationId: deleteAccount
       summary: Delete the account of the session
       description: |
-        Takes no body. Removes all registered devices of the user first, then the account. When a later
-        step fails, devices that were already removed stay removed.
+        Takes no body. Removes all registered devices and tokens of the user first, then the account. When
+        a later step fails, devices and tokens that were already removed stay removed.
       responses:
         "200":
-          description: The account and its devices were deleted.
+          description: The account, its devices and its tokens were deleted.
           content:
             application/json:
               schema:
@@ -174,7 +174,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "500":
-          description: The devices could not be read or removed. The account was not deleted.
+          description: The devices or tokens could not be read or removed. The account was not deleted.
           content:
             application/json:
               schema:

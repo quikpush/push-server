@@ -63,9 +63,10 @@ protected:
         , m_BobId(uuids::uuid::from_string(BOB).value())
         , m_Transport(std::make_shared<FakeFcmTransport>())
         , m_Store(std::make_shared<FakePushDeviceStore>())
+        , m_TokenStore(std::make_shared<FakeTokenStore>())
         , m_Logger(LogLevel::Fatal)
         , m_Options(CreateOptions(m_Kratos.Url()))
-        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_Options)
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_TokenStore, m_Logger, m_Options)
     {
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Kratos.AddSession(BOB_TOKEN, BOB);
@@ -171,6 +172,7 @@ protected:
     std::shared_ptr<FakeFcmTransport> m_Transport;
     FakeKratos m_Kratos;
     std::shared_ptr<FakePushDeviceStore> m_Store;
+    std::shared_ptr<FakeTokenStore> m_TokenStore;
     Logger m_Logger;
     Options m_Options;
     HttpApi m_Api;
@@ -1023,6 +1025,38 @@ TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 409 for a name that the u
     }
 
     CHECK(RequireTokenIds(ALICE_TOKEN) == Sorted({ first, second }));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 400 for a name that is too long and creates nothing", "[http]")
+{
+    CHECK(CreateToken(ALICE_TOKEN, std::string(2049, 'a'))->statusCode() == drogon::k400BadRequest);
+    CHECK(RequireTokenIds(ALICE_TOKEN).empty());
+
+    CHECK(IsSuccess(CreateToken(ALICE_TOKEN, std::string(2048, 'a'))));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount removes all tokens of the user and leaves other users alone", "[http]")
+{
+    const std::string aliceSecret = RequireCreatedToken(ALICE_TOKEN).at(TOKEN_SECRET_FIELD).get<std::string>();
+    static_cast<void>(RequireCreatedToken(ALICE_TOKEN, OTHER_TOKEN_NAME));
+    const std::string bobSecret = RequireCreatedToken(BOB_TOKEN).at(TOKEN_SECRET_FIELD).get<std::string>();
+
+    REQUIRE(DeleteAccountAsAlice()->statusCode() == drogon::k200OK);
+
+    CHECK(drogon::sync_wait(m_TokenStore->FindTokens(m_AliceId))->empty());
+    CHECK_FALSE(drogon::sync_wait(m_TokenStore->ValidateToken(aliceSecret)).has_value());
+    CHECK(drogon::sync_wait(m_TokenStore->ValidateToken(bobSecret)).has_value());
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount gives 500 and keeps the identity when removing the tokens fails", "[http]")
+{
+    m_TokenStore->SetRemoveAllFails(true);
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k500InternalServerError);
+    CHECK(HasErrorMessage(response));
+    CHECK(m_Kratos.HasIdentity(ALICE));
 }
 
 TEST_CASE_METHOD(HttpTokensFixture, "CreateToken accepts a name that only another user has", "[http]")

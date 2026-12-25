@@ -34,6 +34,15 @@ struct UserToken
 };
 
 /**
+ * @brief Why ITokenStore::CreateToken did not create a token.
+ */
+enum class TokenCreateError : uint8_t
+{
+    DuplicateName, // the user already has a token with this name
+    Failed
+};
+
+/**
  * @brief Why ITokenStore::ValidateToken did not accept a token.
  */
 enum class TokenValidationError : uint8_t
@@ -63,11 +72,11 @@ public:
     virtual ~ITokenStore() = default;
 
     /**
-     * @brief Generates a token for a user and stores its hash.
-     * @return The token, or std::nullopt when it could not be stored. It cannot be read again later, and it is a
-     *         secret: never log it.
+     * @brief Generates a token for a user and stores its hash. The store itself refuses a name that the user already
+     *        has, so of several calls at once with the same name only one succeeds.
+     * @return The token. It cannot be read again later, and it is a secret: never log it.
      */
-    [[nodiscard]] virtual drogon::Task<std::optional<std::string>> CreateToken(uuids::uuid owner, NewUserToken token) = 0;
+    [[nodiscard]] virtual drogon::Task<std::expected<std::string, TokenCreateError>> CreateToken(uuids::uuid owner, NewUserToken token) = 0;
 
     /**
      * @brief Lists the tokens of a user, expired ones included, ordered by name.
@@ -88,6 +97,12 @@ public:
      * @return NotFound also when the token belongs to another user.
      */
     [[nodiscard]] virtual drogon::Task<TokenRemoveResult> RemoveToken(uuids::uuid owner, std::string tokenHash) = 0;
+
+    /**
+     * @brief Removes every token of a user, which stop working at once.
+     * @return Whether it worked, also when there was nothing to remove. On false no token was removed.
+     */
+    [[nodiscard]] virtual drogon::Task<bool> RemoveTokens(uuids::uuid owner) = 0;
 };
 
 } // namespace QuikPush

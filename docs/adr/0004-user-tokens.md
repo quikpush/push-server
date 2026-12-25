@@ -18,10 +18,13 @@ database must not be enough to use somebody's token.
   so it cannot be guessed from the hash and needs no salt or slow hash.
 - Tokens are in the Postgres table `tokens`. The primary key is the owner and the hash, and the hash
   is also unique by itself, so a token leads to exactly one user.
+- A user cannot have two tokens with the same name. A unique index on the owner and the name enforces
+  this, because a check before the insert would let two simultaneous requests through.
 - `permissions` is a 16-bit unsigned value. Postgres has no unsigned types, so the column is an
   `INTEGER` with a check for 0 to 65535.
 - A token is removed by its owner and hash. The hash cannot be used as a token, so it is safe to show
   to the owner as an id.
+- Deleting an account removes its tokens before the identity. If that fails, the account is kept.
 - Validating a token and setting its last-used time are one statement, and Postgres's clock decides
   whether the token has expired.
 
@@ -31,4 +34,4 @@ database must not be enough to use somebody's token.
 - Every validation writes to the database.
 - An unknown and an expired token give the same answer. A database error gives a different one, so
   callers can answer 503 instead of 401.
-- Expired tokens stay in the table and in the user's list.
+- Expired tokens stay in the table and in the user's list, and keep their name taken until removed.

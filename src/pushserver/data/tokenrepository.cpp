@@ -97,9 +97,13 @@ std::expected<void, Error> TokenRepository::CreateTable()
         "permissions INTEGER NOT NULL DEFAULT 0 CHECK (permissions BETWEEN 0 AND 65535), "
         "PRIMARY KEY (owner, token_hash))";
 
+    // Separate from the table, so that a table from before this rule gets it too
+    const std::string createIndexSql = "CREATE UNIQUE INDEX IF NOT EXISTS tokens_owner_name_key ON tokens (owner, name)";
+
     try
     {
         static_cast<void>(m_Client->execSqlSync(createSql));
+        static_cast<void>(m_Client->execSqlSync(createIndexSql));
         return {};
     }
     catch (const drogon::orm::DrogonDbException& e)
@@ -108,7 +112,7 @@ std::expected<void, Error> TokenRepository::CreateTable()
     }
 }
 
-drogon::Task<std::optional<std::string>> TokenRepository::CreateToken(uuids::uuid owner, NewUserToken token)
+drogon::Task<std::expected<std::string, TokenCreateError>> TokenRepository::CreateToken(uuids::uuid owner, NewUserToken token)
 {
     const std::string identity = uuids::to_string(owner);
 
@@ -117,7 +121,7 @@ drogon::Task<std::optional<std::string>> TokenRepository::CreateToken(uuids::uui
     if (!hash.has_value())
     {
         m_Logger.Error("[tokens] Failed to generate a token for {}", identity);
-        co_return std::nullopt;
+        co_return std::unexpected(TokenCreateError::Failed);
     }
 
     std::optional<std::string> expiresAtMicros;
@@ -128,19 +132,24 @@ drogon::Task<std::optional<std::string>> TokenRepository::CreateToken(uuids::uui
 
     const std::string insertSql =
         "INSERT INTO tokens (token_hash, owner, name, description, expires_at, permissions) "
-        "VALUES ($1, $2::uuid, $3, $4, 'epoch'::timestamptz + $5::bigint * INTERVAL '1 microsecond', $6::integer)";
+        "VALUES ($1, $2::uuid, $3, $4, 'epoch'::timestamptz + $5::bigint * INTERVAL '1 microsecond', $6::integer) "
+        "ON CONFLICT (owner, name) DO NOTHING";
 
     try
     {
-        static_cast<void>(co_await m_Client->execSqlCoro(insertSql, *hash, identity, token.Name, token.Description, expiresAtMicros, std::to_string(token.Permissions)));
-        co_return secret;
+        const drogon::orm::Result result = co_await m_Client->execSqlCoro(insertSql, *hash, identity, token.Name, token.Description, expiresAtMicros, std::to_string(token.Permissions));
+        if (result.affectedRows() == 0)
+        {
+            co_return std::unexpected(TokenCreateError::DuplicateName);
+        }
+        co_return *secret;
     }
     catch (const drogon::orm::DrogonDbException& e)
     {
         m_Logger.Error("[tokens] Failed to store a token for {}: {}", identity, e.base().what());
     }
 
-    co_return std::nullopt;
+    co_return std::unexpected(TokenCreateError::Failed);
 }
 
 drogon::Task<std::optional<std::vector<UserToken>>> TokenRepository::FindTokens(uuids::uuid owner)
@@ -224,6 +233,24 @@ drogon::Task<TokenRemoveResult> TokenRepository::RemoveToken(uuids::uuid owner, 
     }
 
     co_return TokenRemoveResult::Failed;
+}
+
+drogon::Task<bool> TokenRepository::RemoveTokens(uuids::uuid owner)
+{
+    const std::string identity = uuids::to_string(owner);
+    const std::string deleteSql = "DELETE FROM tokens WHERE owner = $1::uuid";
+
+    try
+    {
+        static_cast<void>(co_await m_Client->execSqlCoro(deleteSql, identity));
+        co_return true;
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[tokens] Failed to remove the tokens of {}: {}", identity, e.base().what());
+    }
+
+    co_return false;
 }
 
 } // namespace QuikPush

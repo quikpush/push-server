@@ -22,14 +22,18 @@
 #include <drogon/utils/coroutine.h>
 #include <stduuid/uuid.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
+#include <latch>
 #include <memory>
 #include <optional>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace QuikPush::Tests
@@ -91,7 +95,7 @@ protected:
 
     [[nodiscard]] std::string Create(const uuids::uuid& owner, const NewUserToken& token)
     {
-        const std::optional<std::string> created = drogon::sync_wait(m_Repository->CreateToken(owner, token));
+        const std::expected<std::string, TokenCreateError> created = drogon::sync_wait(m_Repository->CreateToken(owner, token));
         REQUIRE(created.has_value());
         return *created;
     }
@@ -182,14 +186,64 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "The token repository keeps each user's
     CHECK(Find(NewUserId()).empty());
 }
 
-TEST_CASE_METHOD(TokenRepositoryFixture, "A user can have several tokens with the same name", "[database]")
+TEST_CASE_METHOD(TokenRepositoryFixture, "CreateToken refuses a name that the user already has and keeps the first token", "[database]")
 {
     const uuids::uuid owner = NewUserId();
     const std::string first = Create(owner, NewUserToken{ .Name = "ci" });
-    const std::string second = Create(owner, NewUserToken{ .Name = "ci" });
 
-    CHECK(first != second);
-    CHECK(Find(owner).size() == 2);
+    const std::expected<std::string, TokenCreateError> second = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = "ci" }));
+
+    REQUIRE_FALSE(second.has_value());
+    CHECK(second.error() == TokenCreateError::DuplicateName);
+    CHECK(Find(owner).size() == 1);
+    CHECK(Validate(first).has_value());
+    static_cast<void>(Create(NewUserId(), NewUserToken{ .Name = "ci" }));
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "Only one of several simultaneous CreateToken calls with the same name succeeds", "[database]")
+{
+    constexpr size_t CALLS = 8;
+    m_Options.Connections = CALLS;
+    m_Repository = std::make_unique<TokenRepository>(m_Options, m_Logger);
+    const uuids::uuid owner = NewUserId();
+
+    std::atomic<size_t> created = 0;
+    std::atomic<size_t> refused = 0;
+    {
+        std::latch start(CALLS);
+        std::vector<std::jthread> threads;
+        for (size_t i = 0; i < CALLS; ++i)
+        {
+            threads.emplace_back([&]
+            {
+                start.arrive_and_wait();
+                const std::expected<std::string, TokenCreateError> token = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = "ci" }));
+                created += token.has_value() ? 1 : 0;
+                refused += !token.has_value() && token.error() == TokenCreateError::DuplicateName ? 1 : 0;
+            });
+        }
+    }
+
+    CHECK(created == 1);
+    CHECK(refused == CALLS - 1);
+    CHECK(Find(owner).size() == 1);
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "RemoveTokens removes every token of the user and no other", "[database]")
+{
+    const uuids::uuid alice = NewUserId();
+    const uuids::uuid bob = NewUserId();
+    const std::string first = Create(alice, NewUserToken{ .Name = "a" });
+    const std::string second = Create(alice, NewUserToken{ .Name = "b" });
+    const std::string kept = Create(bob, NewUserToken{ .Name = "a" });
+
+    CHECK(drogon::sync_wait(m_Repository->RemoveTokens(alice)));
+    CHECK(drogon::sync_wait(m_Repository->RemoveTokens(alice))); // nothing left is not a failure
+
+    CHECK(Find(alice).empty());
+    CHECK_FALSE(Validate(first).has_value());
+    CHECK_FALSE(Validate(second).has_value());
+    CHECK(Validate(kept).has_value());
 }
 
 TEST_CASE_METHOD(TokenRepositoryFixture, "ValidateToken returns the token and records its use", "[database]")
@@ -312,7 +366,10 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "The token repository reports a blocked
         static_cast<void>(transaction->execSqlSync("LOCK TABLE tokens IN ACCESS EXCLUSIVE MODE"));
 
         CHECK_FALSE(drogon::sync_wait(m_Repository->FindTokens(owner)).has_value());
-        CHECK_FALSE(drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = "blocked" })).has_value());
+        const std::expected<std::string, TokenCreateError> blocked = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = "blocked" }));
+        REQUIRE_FALSE(blocked.has_value());
+        CHECK(blocked.error() == TokenCreateError::Failed);
+        CHECK_FALSE(drogon::sync_wait(m_Repository->RemoveTokens(owner)));
         const std::expected<UserToken, TokenValidationError> validated = Validate(secret);
         REQUIRE_FALSE(validated.has_value());
         CHECK(validated.error() == TokenValidationError::Failed);

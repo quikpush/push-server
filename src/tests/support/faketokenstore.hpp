@@ -18,13 +18,20 @@ namespace QuikPush::Tests
 class FakeTokenStore final : public ITokenStore
 {
 public:
-    [[nodiscard]] drogon::Task<std::optional<std::string>> CreateToken(uuids::uuid owner, NewUserToken token) override;
+    [[nodiscard]] drogon::Task<std::expected<std::string, TokenCreateError>> CreateToken(uuids::uuid owner, NewUserToken token) override;
     [[nodiscard]] drogon::Task<std::optional<std::vector<UserToken>>> FindTokens(uuids::uuid owner) override;
     [[nodiscard]] drogon::Task<std::expected<UserToken, TokenValidationError>> ValidateToken(std::string token) override;
     [[nodiscard]] drogon::Task<TokenRemoveResult> RemoveToken(uuids::uuid owner, std::string tokenHash) override;
+    [[nodiscard]] drogon::Task<bool> RemoveTokens(uuids::uuid owner) override;
+
+    /**
+     * @brief Makes RemoveTokens() fail from now on.
+     */
+    void SetRemoveAllFails(bool fails);
 
 private:
-    std::mutex m_Lock; // guards m_Tokens
+    std::mutex m_Lock; // guards everything below
+    bool m_RemoveAllFails = false;
     std::vector<UserToken> m_Tokens;
 };
 

@@ -736,19 +736,12 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
         co_return CreateErrorResponse(drogon::k400BadRequest, newTokenRequest.error().Message);
     }
 
-    const std::optional<std::vector<UserToken>> tokens = co_await m_TokenStore->FindTokens(*userId);
-    if (!tokens)
-    {
-        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching tokens for '{}'.", uuids::to_string(*userId)));
-    }
-
-    const std::vector<UserToken>::const_iterator iter = std::find_if(tokens->begin(), tokens->end(), [&newTokenRequest](const UserToken& rhs) { return newTokenRequest->Name == rhs.Name; });
-    if (iter != tokens->end())
+    std::expected<std::string, TokenCreateError> token = co_await m_TokenStore->CreateToken(*userId, *newTokenRequest);
+    if (!token.has_value() && token.error() == TokenCreateError::DuplicateName)
     {
         co_return CreateErrorResponse(drogon::k409Conflict, fmt::format("A token with the name '{}' already exists.", newTokenRequest->Name));
     }
 
-    std::optional<std::string> token = co_await m_TokenStore->CreateToken(*userId, *newTokenRequest);
     const std::optional<std::string> tokenId = token.has_value() ? HashUserToken(*token) : std::nullopt;
     if (!tokenId.has_value())
     {
@@ -856,6 +849,12 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
         if (failedToRemoveDevice)
         {
             co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove one or more devices from '{}'. Account not deleted.", session->Identity.Id));
+        }
+
+        // Before the identity, because nobody could remove the tokens afterwards and they would stay valid
+        if (!co_await m_TokenStore->RemoveTokens(userId))
+        {
+            co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove the tokens of '{}'. Account not deleted.", session->Identity.Id));
         }
     }
 

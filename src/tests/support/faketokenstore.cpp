@@ -25,18 +25,23 @@
 namespace QuikPush::Tests
 {
 
-drogon::Task<std::optional<std::string>> FakeTokenStore::CreateToken(uuids::uuid owner, NewUserToken token)
+drogon::Task<std::expected<std::string, TokenCreateError>> FakeTokenStore::CreateToken(uuids::uuid owner, NewUserToken token)
 {
     const std::optional<std::string> secret = GenerateUserToken();
     const std::optional<std::string> hash = secret.has_value() ? HashUserToken(*secret) : std::nullopt;
     if (!hash.has_value())
     {
-        co_return std::nullopt;
+        co_return std::unexpected(TokenCreateError::Failed);
     }
 
     const std::scoped_lock lock(m_Lock);
+    if (std::ranges::any_of(m_Tokens, [&](const UserToken& stored) { return stored.Owner == owner && stored.Name == token.Name; }))
+    {
+        co_return std::unexpected(TokenCreateError::DuplicateName);
+    }
+
     m_Tokens.push_back(UserToken{ .TokenHash = *hash, .Owner = owner, .Name = token.Name, .Description = token.Description, .ExpiresAt = token.ExpiresAt, .Permissions = token.Permissions });
-    co_return secret;
+    co_return *secret;
 }
 
 drogon::Task<std::optional<std::vector<UserToken>>> FakeTokenStore::FindTokens(uuids::uuid owner)
@@ -73,6 +78,24 @@ drogon::Task<TokenRemoveResult> FakeTokenStore::RemoveToken(uuids::uuid owner, s
     const std::scoped_lock lock(m_Lock);
     const size_t removed = std::erase_if(m_Tokens, [&](const UserToken& token) { return token.Owner == owner && token.TokenHash == tokenHash; });
     co_return removed > 0 ? TokenRemoveResult::Removed : TokenRemoveResult::NotFound;
+}
+
+drogon::Task<bool> FakeTokenStore::RemoveTokens(uuids::uuid owner)
+{
+    const std::scoped_lock lock(m_Lock);
+    if (m_RemoveAllFails)
+    {
+        co_return false;
+    }
+
+    std::erase_if(m_Tokens, [&owner](const UserToken& token) { return token.Owner == owner; });
+    co_return true;
+}
+
+void FakeTokenStore::SetRemoveAllFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_RemoveAllFails = fails;
 }
 
 } // namespace QuikPush::Tests
