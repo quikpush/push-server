@@ -329,7 +329,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
 
     app.registerHandler("/v1/auth/tokens", std::move(getTokens), { drogon::Get });
     app.registerHandler("/v1/auth/tokens", std::move(createToken), { drogon::Post });
-    app.registerHandler("/v1/auth/tokens/{user-id}", std::move(deleteToken), { drogon::Delete });
+    app.registerHandler("/v1/auth/tokens/{token-id}", std::move(deleteToken), { drogon::Delete });
 
     app.registerHandler("/v1/users/me", std::move(deleteAccount), { drogon::Delete });
     app.registerHandler("/health", std::move(health), { drogon::Get });
