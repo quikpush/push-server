@@ -40,6 +40,7 @@ namespace
 // Times go over as microseconds since the epoch, so no time zone or text format is involved
 constexpr const char* TOKEN_COLUMNS =
     "token_hash, name, description, permissions, "
+    "(EXTRACT(EPOCH FROM created_at) * 1000000)::bigint AS created_at_micros, "
     "(EXTRACT(EPOCH FROM expires_at) * 1000000)::bigint AS expires_at_micros, "
     "(EXTRACT(EPOCH FROM last_used) * 1000000)::bigint AS last_used_micros";
 
@@ -64,6 +65,7 @@ UserToken ReadToken(const drogon::orm::Row& row, const uuids::uuid& owner)
     {
         token.Description = row["description"].as<std::string>();
     }
+    token.CreatedAt = ReadTime(row["created_at_micros"]).value_or(std::chrono::system_clock::time_point{}); // the column is NOT NULL
     token.ExpiresAt = ReadTime(row["expires_at_micros"]);
     token.LastUsed = ReadTime(row["last_used_micros"]);
     token.Permissions = static_cast<uint16_t>(row["permissions"].as<int32_t>()); // the table only accepts 0 to 65535
@@ -129,12 +131,17 @@ std::expected<void, Error> TokenRepository::CreateTable()
         "permissions INTEGER NOT NULL DEFAULT 0 CHECK (permissions BETWEEN 0 AND 65535), "
         "PRIMARY KEY (owner, token_hash))";
 
+    // Separate from the table, so that a table from before this column gets it too. The tokens that already exist get
+    // the time of that upgrade, because their creation time was never recorded.
+    const std::string addCreatedAtSql = "ALTER TABLE tokens ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now()";
+
     // Separate from the table, so that a table from before this rule gets it too
     const std::string createIndexSql = "CREATE UNIQUE INDEX IF NOT EXISTS tokens_owner_name_key ON tokens (owner, name)";
 
     try
     {
         static_cast<void>(m_Client->execSqlSync(createSql));
+        static_cast<void>(m_Client->execSqlSync(addCreatedAtSql));
         static_cast<void>(m_Client->execSqlSync(createIndexSql));
         return {};
     }

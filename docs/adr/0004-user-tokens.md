@@ -24,6 +24,8 @@ database must not be enough to use somebody's token.
   lock for the user, so that simultaneous requests cannot exceed the limit.
 - The API gives and takes the times of a token in whole seconds since 1970-01-01 UTC, as signed 64-bit
   values. An expiry must be in the future.
+- A token keeps the time of its creation, set by Postgres's clock. A token from before this was
+  recorded has the time of the upgrade.
 - `permissions` is a 16-bit unsigned value. Postgres has no unsigned types, so the column is an
   `INTEGER` with a check for 0 to 65535.
 - A token is removed by its owner and hash. The hash cannot be used as a token, so it is safe to show

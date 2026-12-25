@@ -42,7 +42,8 @@ public:
     TokenRepository& operator=(TokenRepository&&) = delete;
 
     /**
-     * @brief Creates the tokens table and its index if they do not exist. Blocks, so it is only for startup.
+     * @brief Creates the tokens table and its index if they do not exist, and adds the columns that an older table
+     *        lacks. Blocks, so it is only for startup.
      * @return An Error when the database cannot be reached within a few seconds or rejects a statement.
      */
     [[nodiscard]] std::expected<void, Error> CreateTable();

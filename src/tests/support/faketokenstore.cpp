@@ -45,7 +45,7 @@ drogon::Task<std::expected<std::string, TokenCreateError>> FakeTokenStore::Creat
         co_return std::unexpected(TokenCreateError::LimitReached);
     }
 
-    m_Tokens.push_back(UserToken{ .TokenHash = *hash, .Owner = owner, .Name = token.Name, .Description = token.Description, .ExpiresAt = token.ExpiresAt, .Permissions = token.Permissions });
+    m_Tokens.push_back(UserToken{ .TokenHash = *hash, .Owner = owner, .Name = token.Name, .Description = token.Description, .CreatedAt = std::chrono::system_clock::now(), .ExpiresAt = token.ExpiresAt, .Permissions = token.Permissions });
     co_return *secret;
 }
 

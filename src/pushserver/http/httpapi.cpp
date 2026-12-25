@@ -671,6 +671,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr 
             {
                 tokenJson["description"] = token.Description;
             }
+            tokenJson["created_at"] = std::chrono::duration_cast<std::chrono::seconds>(token.CreatedAt.time_since_epoch()).count();
             if (token.ExpiresAt.has_value())
             {
                 tokenJson["expires_at"] = std::chrono::duration_cast<std::chrono::seconds>(token.ExpiresAt->time_since_epoch()).count();

@@ -1077,6 +1077,8 @@ TEST_CASE_METHOD(HttpTokensFixture, "GetTokens gives the times of a token in sec
     const nlohmann::json token = ParseBody(GetTokens(ALICE_TOKEN)).at(TOKENS_FIELD).at(0);
 
     CHECK(token.at("expires_at") == expiresAt);
+    CHECK(token.at("created_at").get<int64_t>() >= before);
+    CHECK(token.at("created_at").get<int64_t>() <= token.at("last_used").get<int64_t>());
     CHECK(token.at("last_used").get<int64_t>() >= before);
     CHECK(token.at("last_used").get<int64_t>() < expiresAt);
 }

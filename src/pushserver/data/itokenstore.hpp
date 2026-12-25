@@ -34,6 +34,7 @@ struct UserToken
     uuids::uuid Owner{}; // the identity id
     std::string Name;
     std::optional<std::string> Description{};
+    std::chrono::system_clock::time_point CreatedAt{}; // set by the store
     std::optional<std::chrono::system_clock::time_point> ExpiresAt{}; // never expires when empty
     std::optional<std::chrono::system_clock::time_point> LastUsed{}; // empty until the token is first validated
     uint16_t Permissions = 0;
