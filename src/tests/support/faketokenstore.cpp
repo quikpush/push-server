@@ -1,0 +1,124 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <tests/support/faketokenstore.hpp>
+
+#include <pushserver/auth/usertoken.hpp>
+#include <pushserver/data/itokenstore.hpp>
+#include <pushserver/data/token.hpp>
+
+#include <drogon/utils/coroutine.h>
+#include <stduuid/uuid.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <expected>
+#include <iterator>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace QuikPush::Tests
+{
+
+drogon::Task<std::expected<std::string, TokenCreateError>> FakeTokenStore::CreateToken(uuids::uuid owner, NewUserToken token)
+{
+    const std::optional<std::string> secret = GenerateUserToken();
+    const std::optional<std::string> hash = secret.has_value() ? HashUserToken(*secret) : std::nullopt;
+    if (!hash.has_value())
+    {
+        co_return std::unexpected(TokenCreateError::Failed);
+    }
+
+    const std::scoped_lock lock(m_Lock);
+    if (std::ranges::any_of(m_Tokens, [&](const UserToken& stored) { return stored.Owner == owner && stored.Name == token.Name; }))
+    {
+        co_return std::unexpected(TokenCreateError::DuplicateName);
+    }
+
+    if (std::ranges::count(m_Tokens, owner, &UserToken::Owner) >= static_cast<std::ptrdiff_t>(MAX_TOKENS_PER_USER))
+    {
+        co_return std::unexpected(TokenCreateError::LimitReached);
+    }
+
+    m_Tokens.push_back(UserToken{ .TokenHash = *hash, .Owner = owner, .Name = token.Name, .Description = token.Description, .CreatedAt = std::chrono::system_clock::now(), .ExpiresAt = token.ExpiresAt, .Permissions = token.Permissions });
+    co_return *secret;
+}
+
+drogon::Task<std::optional<std::vector<UserToken>>> FakeTokenStore::FindTokens(uuids::uuid owner)
+{
+    const std::scoped_lock lock(m_Lock);
+    std::vector<UserToken> tokens;
+    std::ranges::copy_if(m_Tokens, std::back_inserter(tokens), [&owner](const UserToken& token) { return token.Owner == owner; });
+    std::ranges::sort(tokens, [](const UserToken& left, const UserToken& right) { return std::tie(left.Name, left.TokenHash) < std::tie(right.Name, right.TokenHash); });
+    co_return tokens;
+}
+
+drogon::Task<std::expected<UserToken, TokenValidationError>> FakeTokenStore::ValidateToken(std::string token)
+{
+    const std::optional<std::string> hash = HashUserToken(token);
+    if (!hash.has_value())
+    {
+        co_return std::unexpected(TokenValidationError::Failed);
+    }
+
+    const std::scoped_lock lock(m_Lock);
+    const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
+    const auto stored = std::ranges::find(m_Tokens, *hash, &UserToken::TokenHash);
+    if (stored == m_Tokens.end() || (stored->ExpiresAt.has_value() && *stored->ExpiresAt <= now))
+    {
+        co_return std::unexpected(TokenValidationError::Invalid);
+    }
+
+    stored->LastUsed = now;
+    co_return *stored;
+}
+
+drogon::Task<TokenRemoveResult> FakeTokenStore::RemoveToken(uuids::uuid owner, std::string tokenHash)
+{
+    const std::scoped_lock lock(m_Lock);
+    ++m_RemoveCallCount;
+    if (m_RemoveFails)
+    {
+        co_return TokenRemoveResult::Failed;
+    }
+
+    const size_t removed = std::erase_if(m_Tokens, [&](const UserToken& token) { return token.Owner == owner && token.TokenHash == tokenHash; });
+    co_return removed > 0 ? TokenRemoveResult::Removed : TokenRemoveResult::NotFound;
+}
+
+drogon::Task<bool> FakeTokenStore::RemoveTokens(uuids::uuid owner)
+{
+    const std::scoped_lock lock(m_Lock);
+    if (m_RemoveAllFails)
+    {
+        co_return false;
+    }
+
+    std::erase_if(m_Tokens, [&owner](const UserToken& token) { return token.Owner == owner; });
+    co_return true;
+}
+
+void FakeTokenStore::SetRemoveAllFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_RemoveAllFails = fails;
+}
+
+void FakeTokenStore::SetRemoveFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_RemoveFails = fails;
+}
+
+size_t FakeTokenStore::RemoveCallCount() const
+{
+    const std::scoped_lock lock(m_Lock);
+    return m_RemoveCallCount;
+}
+
+} // namespace QuikPush::Tests

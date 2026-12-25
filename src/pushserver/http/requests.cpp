@@ -4,6 +4,7 @@
 
 #include <pushserver/http/requests.hpp>
 
+#include <pushserver/data/token.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/json.hpp>
@@ -15,8 +16,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,18 +35,36 @@ namespace
 // Postgres refuses index entries over about 2700 bytes, and the token shares one with the user id
 constexpr size_t MAX_DEVICE_TOKEN_LENGTH = 2048;
 constexpr size_t MAX_DEVICE_NAME_BYTES = 2048;
+constexpr size_t MAX_TOKEN_NAME_BYTES = 2048; // shares an index entry with the user id too
+constexpr size_t MAX_TOKEN_DESCRIPTION_BYTES = 2048;
 constexpr size_t MAX_SESSION_TOKEN_LENGTH = 8192;
 constexpr size_t MAX_DATA_BYTES = 4096; // FCM's limit for a data message
 
-bool IsWellFormedDeviceName(std::string_view name)
+bool HasControlCharacter(std::string_view text)
 {
-    if (name.empty() || name.size() > MAX_DEVICE_NAME_BYTES)
+    // Spaces and UTF-8 text are fine; the JSON parser already refused invalid UTF-8
+    return std::ranges::any_of(text, [](char character) { return (character >= '\0' && character < ' ') || character == '\x7f'; });
+}
+
+bool IsWellFormedName(std::string_view name, size_t maxBytes)
+{
+    return !name.empty() && name.size() <= maxBytes && !HasControlCharacter(name);
+}
+
+/**
+ * @brief Turns seconds since the epoch into a time, or gives std::nullopt when it is not in the future or the clock
+ *        cannot represent it.
+ */
+std::optional<std::chrono::system_clock::time_point> ToFutureTime(int64_t secondsSinceEpoch)
+{
+    // Compared as seconds, because converting a larger value to the clock's finer unit would overflow
+    const std::chrono::sys_seconds time{ std::chrono::seconds{ secondsSinceEpoch } };
+    if (time > std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::time_point::max()) || time <= std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()))
     {
-        return false;
+        return std::nullopt;
     }
 
-    // Spaces and UTF-8 text are fine; the JSON parser already refused invalid UTF-8
-    return std::ranges::none_of(name, [](char character) { return (character >= '\0' && character < ' ') || character == '\x7f'; });
+    return std::chrono::system_clock::time_point{ time };
 }
 
 std::expected<std::string, Error> ReadDeviceName(const nlohmann::json& body)
@@ -53,7 +75,7 @@ std::expected<std::string, Error> ReadDeviceName(const nlohmann::json& body)
         return "Unknown";
     }
 
-    if (!it->is_string() || !IsWellFormedDeviceName(it->get_ref<const std::string&>()))
+    if (!it->is_string() || !IsWellFormedName(it->get_ref<const std::string&>(), MAX_DEVICE_NAME_BYTES))
     {
         return std::unexpected(Error{ "device_name must be a string of 1 to 2048 bytes without control characters" });
     }
@@ -255,10 +277,39 @@ std::expected<T, Error> ReadJsonValue(const nlohmann::json& json, std::string_vi
 
         return iter->get<T>();
     }
+    else if constexpr (std::numeric_limits<T>::is_integer)
+    {
+        if (!iter->is_number_integer())
+        {
+            return std::unexpected(Error{ fmt::format("type of '{}' is {} (expected integer)", fieldName, iter->type_name()) });
+        }
+
+        // Only positive numbers are stored as unsigned, and one over the int64_t range must not wrap to a negative one
+        const bool isInRange = iter->is_number_unsigned() ? std::in_range<T>(iter->get<uint64_t>()) : std::in_range<T>(iter->get<int64_t>());
+        if (!isInRange)
+        {
+            return std::unexpected(Error{ fmt::format("value of '{}' is out of range ({} to {})", fieldName, std::numeric_limits<T>::min(), std::numeric_limits<T>::max()) });
+        }
+
+        return iter->get<T>();
+    }
     else
     {
         static_assert(false, "Unhandled type");
     }
+}
+
+template <class T>
+std::expected<std::optional<T>, Error> ReadOptionalJsonValue(const nlohmann::json& json, std::string_view fieldName)
+{
+    const nlohmann::json::const_iterator iter = json.find(fieldName);
+    // An explicit null means the same as leaving the field out
+    if (iter == json.end() || iter->is_null())
+    {
+        return std::nullopt;
+    }
+
+    return ReadJsonValue<T>(json, fieldName);
 }
 
 std::expected<LoginRequest, Error> ParseLoginRequest(std::string_view body)
@@ -311,6 +362,67 @@ std::expected<RegisterRequest, Error> ParseRegisterRequest(std::string_view body
     }
 
     return RegisterRequest{ .Username = usernameValue.value(), .Password = passwordValue.value(), .Email = emailValue.value() };
+}
+
+std::expected<NewUserToken, Error> ParseNewUserTokenRequest(std::string_view body)
+{
+    const std::expected<nlohmann::json, Error> json = ParseJsonObject(body);
+    if (!json.has_value())
+    {
+        return std::unexpected(json.error());
+    }
+
+    NewUserToken newUserToken;
+    std::expected<std::string, Error> nameValue = ReadJsonValue<std::string>(json.value(), "name");
+    if (!nameValue.has_value())
+    {
+        return std::unexpected(nameValue.error());
+    }
+    else if (!IsWellFormedName(*nameValue, MAX_TOKEN_NAME_BYTES))
+    {
+        return std::unexpected(Error{ "name must be a string of 1 to 2048 bytes without control characters" });
+    }
+
+    newUserToken.Name = std::move(nameValue.value());
+
+    std::expected<std::optional<std::string>, Error> descriptionValue = ReadOptionalJsonValue<std::string>(json.value(), "description");
+    if (!descriptionValue.has_value())
+    {
+        return std::unexpected(descriptionValue.error());
+    }
+    else if (descriptionValue->has_value())
+    {
+        const std::string& description = **descriptionValue;
+        if (description.size() > MAX_TOKEN_DESCRIPTION_BYTES || HasControlCharacter(description))
+        {
+            return std::unexpected(Error{ "description must be a string of at most 2048 bytes without control characters" });
+        }
+
+        newUserToken.Description = std::move(**descriptionValue);
+    }
+
+    const std::expected<std::optional<int64_t>, Error> expiresAtValue = ReadOptionalJsonValue<int64_t>(json.value(), "expires_at");
+    if (!expiresAtValue.has_value())
+    {
+        return std::unexpected(expiresAtValue.error());
+    }
+    else if (expiresAtValue->has_value())
+    {
+        newUserToken.ExpiresAt = ToFutureTime(**expiresAtValue);
+        if (!newUserToken.ExpiresAt.has_value())
+        {
+            return std::unexpected(Error{ "expires_at must be a time in the future, in seconds since 1970-01-01 UTC" });
+        }
+    }
+
+    const std::expected<uint16_t, Error> permissionsValue = ReadJsonValue<uint16_t>(json.value(), "permissions");
+    if (!permissionsValue.has_value())
+    {
+        return std::unexpected(permissionsValue.error());
+    }
+    newUserToken.Permissions = permissionsValue.value();
+
+    return newUserToken;
 }
 
 std::optional<std::string> ReadBearerToken(std::string_view authorization)

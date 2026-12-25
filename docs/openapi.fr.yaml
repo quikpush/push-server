@@ -28,6 +28,8 @@ tags:
     description: Ouvrir, fermer et vérifier des sessions.
   - name: compte
     description: Créer et supprimer des comptes.
+  - name: jetons
+    description: Gérer les jetons que les utilisateurs génèrent. Aucun point de terminaison ne les accepte encore.
   - name: appareils
     description: Enregistrer les appareils qui reçoivent les notifications push.
   - name: messages
@@ -158,17 +160,141 @@ paths:
         default:
           $ref: "#/components/responses/KratosError"
 
+  /v1/auth/tokens:
+    get:
+      tags: [jetons]
+      operationId: listTokens
+      summary: Lister les jetons de l'utilisateur
+      description: |
+        Liste tous les jetons de l'utilisateur de la session, triés par nom, y compris les jetons expirés. Les
+        jetons eux-mêmes ne sont pas renvoyés. Toutes les heures sont en secondes entières depuis le 1970-01-01
+        UTC.
+      responses:
+        "200":
+          description: Les jetons de l'utilisateur, éventuellement aucun.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserTokenList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          description: La base de données a échoué; les jetons n'ont donc pas pu être lus.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+    post:
+      tags: [jetons]
+      operationId: createToken
+      summary: Créer un jeton
+      description: |
+        Crée un jeton pour l'utilisateur de la session. Le jeton n'est renvoyé que dans cette réponse;
+        conservez-le dès maintenant. Un utilisateur peut avoir au plus 100 jetons, y compris les jetons
+        expirés. Aucun point de terminaison n'accepte encore ces jetons.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTokenRequest"
+      responses:
+        "201":
+          description: Le jeton a été créé.
+          headers:
+            Cache-Control:
+              description: Empêche la mise en cache du jeton.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateTokenResponse"
+        "400":
+          description: Le corps n'est pas valide.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: name must be a string of 1 to 2048 bytes without control characters
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: L'utilisateur a déjà un jeton avec ce nom, ou a déjà 100 jetons. Les jetons expirés comptent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: A token with the name 'backup script' already exists.
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "500":
+          description: La base de données a échoué, ou le jeton n'a pas pu être créé.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
+  /v1/auth/tokens/{token-id}:
+    delete:
+      tags: [jetons]
+      operationId: deleteToken
+      summary: Supprimer un jeton
+      description: N'accepte aucun corps. Le jeton cesse aussitôt de fonctionner.
+      parameters:
+        - name: token-id
+          in: path
+          required: true
+          description: Le `id` du jeton.
+          schema:
+            $ref: "#/components/schemas/TokenId"
+      responses:
+        "204":
+          description: Le jeton a été supprimé.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: L'identifiant est mal formé ou inconnu, ou le jeton appartient à un autre utilisateur.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: Token could not be found
+        "500":
+          description: La base de données a échoué; le jeton n'a donc pas pu être supprimé.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
   /v1/users/me:
     delete:
       tags: [compte]
       operationId: deleteAccount
       summary: Supprimer le compte de la session
       description: |
-        N'accepte aucun corps. Retire d'abord tous les appareils enregistrés de l'utilisateur, puis supprime
-        le compte. Si une étape ultérieure échoue, les appareils déjà retirés le restent.
+        N'accepte aucun corps. Retire d'abord tous les appareils enregistrés et les jetons de l'utilisateur,
+        puis supprime le compte. Si une étape ultérieure échoue, les appareils et jetons déjà retirés le
+        restent.
       responses:
         "200":
-          description: Le compte et ses appareils ont été supprimés.
+          description: Le compte, ses appareils et ses jetons ont été supprimés.
           content:
             application/json:
               schema:
@@ -176,7 +302,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "500":
-          description: Les appareils n'ont pas pu être lus ou retirés. Le compte n'a pas été supprimé.
+          description: Les appareils ou les jetons n'ont pas pu être lus ou retirés. Le compte n'a pas été supprimé.
           content:
             application/json:
               schema:
@@ -637,6 +763,109 @@ components:
               token: example-fcm-token
               last_seen: 1767225600123
               platform: android
+
+    TokenId:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+      description: Le SHA-256 du jeton, en hexadécimal minuscule. Il ne peut pas servir de jeton.
+      examples:
+        - 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+
+    UserToken:
+      type: object
+      required: [id, name, created_at, permissions]
+      properties:
+        id:
+          $ref: "#/components/schemas/TokenId"
+        name:
+          type: string
+          description: Le nom du jeton.
+        description:
+          type: string
+          description: La description du jeton. Absente lorsqu'il n'en a pas.
+        created_at:
+          type: integer
+          format: int64
+          description: La création du jeton, en secondes entières (et non en millisecondes) depuis le 1970-01-01 UTC.
+        expires_at:
+          type: integer
+          format: int64
+          description: L'expiration du jeton, en secondes entières depuis le 1970-01-01 UTC. Absente s'il n'expire jamais.
+        last_used:
+          type: integer
+          format: int64
+          description: La dernière utilisation du jeton, en secondes entières depuis le 1970-01-01 UTC. Absente s'il n'a jamais servi.
+        permissions:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: Les permissions du jeton. Aucun bit n'a encore de signification définie.
+
+    UserTokenList:
+      type: object
+      required: [num_tokens, tokens]
+      properties:
+        num_tokens:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Le nombre de jetons dans `tokens`.
+        tokens:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/UserToken"
+      examples:
+        - num_tokens: 1
+          tokens:
+            - id: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+              name: backup script
+              created_at: 1767225600
+              permissions: 0
+
+    CreateTokenRequest:
+      type: object
+      required: [name, permissions]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: Un nom qu'aucun autre jeton de l'utilisateur ne porte, jusqu'à 2048 octets en UTF-8, sans caractères de contrôle.
+        permissions:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: Les permissions du jeton. Aucun bit n'a encore de signification définie.
+        description:
+          type: [string, "null"]
+          maxLength: 2048
+          description: Jusqu'à 2048 octets en UTF-8, sans caractères de contrôle. Peut être vide. `null` équivaut à une absence.
+        expires_at:
+          type: [integer, "null"]
+          format: int64
+          description: |
+            L'expiration, en secondes entières depuis le 1970-01-01 UTC. Doit être dans le futur.
+            Si elle est absente ou `null`, le jeton n'expire jamais.
+      examples:
+        - name: backup script
+          permissions: 0
+          description: Runs every night
+          expires_at: 1893456000
+
+    CreateTokenResponse:
+      type: object
+      required: [id, token]
+      properties:
+        id:
+          $ref: "#/components/schemas/TokenId"
+        token:
+          type: string
+          pattern: "^token_[A-Za-z0-9_-]{43}$"
+          description: "`token_` suivi de 43 caractères Base64 compatibles avec les URL. Affiché cette seule fois."
+      examples:
+        - id: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+          token: token_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     SendRequest:
       type: object

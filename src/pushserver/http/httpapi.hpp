@@ -24,6 +24,7 @@ namespace QuikPush
 
 class Logger;
 class IPushDeviceStore;
+class ITokenStore;
 
 /**
  * @brief The server's HTTP endpoints. Each checks the caller, parses the request and hands it to PushServer.
@@ -37,10 +38,13 @@ public:
      * @param pushServer Does the work.
      * @param apiKey The key that backends send pushes with.
      * @param maxPendingSends How many sends may be in progress, in the background or waited for, before new ones are
-     *                        refused. The same limit applies separately to device requests.
+     *                        refused. The same limit applies separately to device and token
+     *                        requests together.
+     * @param deviceStore Holds the registered devices.
+     * @param tokenStore Holds the tokens that users generate.
      * @param logger Must outlive the API.
      */
-    HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger, const Options& options);
+    HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, std::shared_ptr<ITokenStore> tokenStore, Logger& logger, const Options& options);
 
     /**
      * @brief Adds the routes, JSON error pages and body size limit to the framework, before it runs.
@@ -53,7 +57,7 @@ public:
     void Close();
 
     /**
-     * @brief How many device requests and sends are in progress.
+     * @brief How many device requests, token requests and sends are in progress.
      */
     [[nodiscard]] size_t ActiveCount() const;
 
@@ -98,6 +102,21 @@ public:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Validate(drogon::HttpRequestPtr request);
 
     /**
+     * @brief GET /v1/auth/tokens. Its times are in seconds since the epoch.
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> GetTokens(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief POST /v1/auth/tokens
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> CreateToken(drogon::HttpRequestPtr request);
+
+    /**
+     * @brief DELETE /v1/auth/tokens/{token-id}
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteToken(drogon::HttpRequestPtr request, std::string tokenId);
+
+    /**
      * @brief DELETE /v1/users/me
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
@@ -117,6 +136,7 @@ private:
     OperationLimiter m_Sends;
     OperationLimiter m_DeviceRequests;
     std::shared_ptr<IPushDeviceStore> m_DeviceStore;
+    std::shared_ptr<ITokenStore> m_TokenStore;
     Logger& m_Logger;
     const Options& m_Options;
 

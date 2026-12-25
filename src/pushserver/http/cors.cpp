@@ -28,17 +28,20 @@ struct CorsRoute final
 };
 
 // Only what a website needs. Devices (except GET) are left out on purpose.
-constexpr std::array<CorsRoute, 6> CORS_ROUTES{ {
+constexpr std::array<CorsRoute, 8> CORS_ROUTES{ {
     { .Path = "/v1/devices", .Method = "GET" },
     { .Path = "/v1/auth/login", .Method = "POST" },
     { .Path = "/v1/auth/logout", .Method = "POST" },
     { .Path = "/v1/auth/register", .Method = "POST" },
     { .Path = "/v1/auth/validate", .Method = "POST" },
+    { .Path = "/v1/auth/tokens", .Method = "GET" },
+    { .Path = "/v1/auth/tokens", .Method = "POST" },
     { .Path = "/v1/users/me", .Method = "DELETE" },
 } };
 
 // Its path holds a user id, so it cannot be looked up in the list above
 constexpr CorsRoute MESSAGES_ROUTE{ .Path = "/v1/users/{user-id}/messages", .Method = "POST" };
+constexpr CorsRoute DELETE_TOKEN_ROUTE{ .Path = "/v1/auth/tokens/{token-id}", .Method = "DELETE" };
 
 bool IsMessagesPath(std::string_view path)
 {
@@ -53,11 +56,21 @@ bool IsMessagesPath(std::string_view path)
     return !userId.contains('/');
 }
 
+bool IsDeleteTokenPath(std::string_view path)
+{
+    constexpr std::string_view prefix = "/v1/auth/tokens/";
+    return path.substr(0, prefix.size()) == prefix && path.size() > prefix.size();
+}
+
 const CorsRoute* FindRoute(std::string_view path)
 {
     if (IsMessagesPath(path))
     {
         return &MESSAGES_ROUTE;
+    }
+    else if (IsDeleteTokenPath(path))
+    {
+        return &DELETE_TOKEN_ROUTE;
     }
 
     const decltype(CORS_ROUTES)::const_iterator route = std::ranges::find(CORS_ROUTES, path, &CorsRoute::Path);

@@ -28,12 +28,14 @@
 #include <stduuid/uuid.h>
 #include <tests/support/fakekratos.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
+#include <tests/support/faketokenstore.hpp>
 #include <tests/support/signingkey.hpp>
 #include <trantor/net/EventLoop.h>
 #include <trantor/net/EventLoopThreadPool.h>
 #include <trantor/net/TcpServer.h>
 #include <trantor/utils/Logger.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -171,7 +173,7 @@ private:
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
         const std::shared_ptr<HttpFcmTransport> transport = std::make_shared<HttpFcmTransport>(m_Origin, m_Origin, m_Loops);
         const std::shared_ptr<HttpSessionValidator> sessions = std::make_shared<HttpSessionValidator>(Url{ .Origin = m_Origin, .Path = "/mock/session" }, m_Loops, m_Logger);
-        m_Api = std::make_unique<HttpApi>(std::make_shared<PushServer>(options, transport, sessions, m_Store, m_Logger), API_KEY, 100, m_Store, m_Logger, m_Options);
+        m_Api = std::make_unique<HttpApi>(std::make_shared<PushServer>(options, transport, sessions, m_Store, m_Logger), API_KEY, 100, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_Options);
 
         drogon::HttpAppFramework& app = drogon::app();
         m_Api->Register(app);
@@ -358,6 +360,39 @@ TEST_CASE("The auth and account routes reach their handlers", "[server]")
     const HttpResult deleteAccount = SendRequestTo("/v1/users/me", drogon::Delete, "", "");
     CHECK(deleteAccount.Status == 401);
     CHECK(IsErrorJson(deleteAccount.Body));
+
+    const HttpResult getTokens = SendRequestTo("/v1/auth/tokens", drogon::Get, "", "");
+    CHECK(getTokens.Status == 401);
+    CHECK(IsErrorJson(getTokens.Body));
+
+    const HttpResult createToken = SendRequestTo("/v1/auth/tokens", drogon::Post, "", "");
+    CHECK(createToken.Status == 401);
+    CHECK(IsErrorJson(createToken.Body));
+
+    const HttpResult deleteToken = SendRequestTo("/v1/auth/tokens/some-id", drogon::Delete, "", "");
+    CHECK(deleteToken.Status == 401);
+    CHECK(IsErrorJson(deleteToken.Body));
+}
+
+TEST_CASE("The path of DELETE /v1/auth/tokens/{token-id} names the token to delete", "[server]")
+{
+    const HttpResult created = SendRequestTo("/v1/auth/tokens", drogon::Post, R"({"name":"delete-by-path","permissions":0})", ALICE_TOKEN);
+    REQUIRE(created.Status == 201);
+    const nlohmann::json json = nlohmann::json::parse(created.Body, nullptr, false);
+    REQUIRE(json.is_object());
+    const std::string path = "/v1/auth/tokens/" + json.value("id", "");
+
+    CHECK(SendRequestTo(path, drogon::Delete, "", ALICE_TOKEN).Status == 204);
+    CHECK(SendRequestTo(path, drogon::Delete, "", ALICE_TOKEN).Status == 404);
+}
+
+TEST_CASE("The token delete route is registered with a token id placeholder", "[server]")
+{
+    TestServer::Instance(); // registers the routes
+    const std::vector<drogon::HttpHandlerInfo> handlers = drogon::app().getHandlersInfo();
+
+    const bool isRegistered = std::ranges::any_of(handlers, [](const drogon::HttpHandlerInfo& handler) { return std::get<0>(handler) == "/v1/auth/tokens/{token-id}" && std::get<1>(handler) == drogon::Delete; });
+    CHECK(isRegistered);
 }
 
 TEST_CASE("POST /v1/auth/validate answers 200 with the identity id of a valid session", "[server]")

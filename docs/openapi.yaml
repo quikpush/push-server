@@ -26,6 +26,8 @@ tags:
     description: Log in, log out and check sessions.
   - name: account
     description: Create and delete accounts.
+  - name: tokens
+    description: Manage the tokens that users generate. No endpoint accepts them yet.
   - name: devices
     description: Register the devices that receive pushes.
   - name: messages
@@ -156,17 +158,139 @@ paths:
         default:
           $ref: "#/components/responses/KratosError"
 
+  /v1/auth/tokens:
+    get:
+      tags: [tokens]
+      operationId: listTokens
+      summary: List the tokens of the user
+      description: |
+        Lists every token of the user of the session, ordered by name, including expired ones. The tokens
+        themselves are not returned. All times are whole seconds since 1970-01-01 UTC.
+      responses:
+        "200":
+          description: The tokens of the user, which may be none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserTokenList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          description: The database failed, so the tokens could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+    post:
+      tags: [tokens]
+      operationId: createToken
+      summary: Create a token
+      description: |
+        Creates a token for the user of the session. The token is returned only in this answer, so store it
+        now. A user can have at most 100 tokens, expired ones included. No endpoint accepts these tokens
+        yet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTokenRequest"
+      responses:
+        "201":
+          description: The token was created.
+          headers:
+            Cache-Control:
+              description: Keeps the token out of caches.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateTokenResponse"
+        "400":
+          description: The body is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: name must be a string of 1 to 2048 bytes without control characters
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The user already has a token with this name, or already has 100 tokens. Expired ones count.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: A token with the name 'backup script' already exists.
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "500":
+          description: The database failed, or the token could not be created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
+  /v1/auth/tokens/{token-id}:
+    delete:
+      tags: [tokens]
+      operationId: deleteToken
+      summary: Delete a token
+      description: Takes no body. The token stops working at once.
+      parameters:
+        - name: token-id
+          in: path
+          required: true
+          description: The `id` of the token.
+          schema:
+            $ref: "#/components/schemas/TokenId"
+      responses:
+        "204":
+          description: The token was deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: The id is malformed or unknown, or the token belongs to another user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: Token could not be found
+        "500":
+          description: The database failed, so the token could not be deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/KratosError"
+
   /v1/users/me:
     delete:
       tags: [account]
       operationId: deleteAccount
       summary: Delete the account of the session
       description: |
-        Takes no body. Removes all registered devices of the user first, then the account. When a later
-        step fails, devices that were already removed stay removed.
+        Takes no body. Removes all registered devices and tokens of the user first, then the account. When
+        a later step fails, devices and tokens that were already removed stay removed.
       responses:
         "200":
-          description: The account and its devices were deleted.
+          description: The account, its devices and its tokens were deleted.
           content:
             application/json:
               schema:
@@ -174,7 +298,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "500":
-          description: The devices could not be read or removed. The account was not deleted.
+          description: The devices or tokens could not be read or removed. The account was not deleted.
           content:
             application/json:
               schema:
@@ -634,6 +758,109 @@ components:
               token: example-fcm-token
               last_seen: 1767225600123
               platform: android
+
+    TokenId:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+      description: The SHA-256 of the token, in lowercase hex. It cannot be used as a token.
+      examples:
+        - 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+
+    UserToken:
+      type: object
+      required: [id, name, created_at, permissions]
+      properties:
+        id:
+          $ref: "#/components/schemas/TokenId"
+        name:
+          type: string
+          description: The name of the token.
+        description:
+          type: string
+          description: The description of the token. Absent when it has none.
+        created_at:
+          type: integer
+          format: int64
+          description: When the token was created, in whole seconds (not milliseconds) since 1970-01-01 UTC.
+        expires_at:
+          type: integer
+          format: int64
+          description: When the token expires, in whole seconds since 1970-01-01 UTC. Absent when it never expires.
+        last_used:
+          type: integer
+          format: int64
+          description: When the token was last used, in whole seconds since 1970-01-01 UTC. Absent when it was never used.
+        permissions:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: The permissions of the token. No bit has a defined meaning yet.
+
+    UserTokenList:
+      type: object
+      required: [num_tokens, tokens]
+      properties:
+        num_tokens:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: How many tokens are in `tokens`.
+        tokens:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/UserToken"
+      examples:
+        - num_tokens: 1
+          tokens:
+            - id: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+              name: backup script
+              created_at: 1767225600
+              permissions: 0
+
+    CreateTokenRequest:
+      type: object
+      required: [name, permissions]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: A name that the user has no other token with, up to 2048 bytes in UTF-8, without control characters.
+        permissions:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: The permissions of the token. No bit has a defined meaning yet.
+        description:
+          type: [string, "null"]
+          maxLength: 2048
+          description: Up to 2048 bytes in UTF-8, without control characters. May be empty. `null` is the same as absent.
+        expires_at:
+          type: [integer, "null"]
+          format: int64
+          description: |
+            When the token expires, in whole seconds since 1970-01-01 UTC. Must be in the future.
+            When absent or `null`, the token never expires.
+      examples:
+        - name: backup script
+          permissions: 0
+          description: Runs every night
+          expires_at: 1893456000
+
+    CreateTokenResponse:
+      type: object
+      required: [id, token]
+      properties:
+        id:
+          $ref: "#/components/schemas/TokenId"
+        token:
+          type: string
+          pattern: "^token_[A-Za-z0-9_-]{43}$"
+          description: "`token_` followed by 43 URL-safe Base64 characters. Shown only this once."
+      examples:
+        - id: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+          token: token_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     SendRequest:
       type: object

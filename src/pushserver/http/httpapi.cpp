@@ -4,7 +4,10 @@
 
 #include <pushserver/http/httpapi.hpp>
 
+#include <pushserver/auth/usertoken.hpp>
 #include <pushserver/data/ipushdevicestore.hpp>
+#include <pushserver/data/itokenstore.hpp>
+#include <pushserver/data/token.hpp>
 #include <pushserver/http/openapidocuments.hpp>
 #include <pushserver/http/requests.hpp>
 #include <pushserver/kratos/types.hpp>
@@ -270,12 +273,13 @@ const std::string& SelectErrorMessage(const KratosError& error)
 
 } // namespace
 
-HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger, const Options& options)
+HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, std::shared_ptr<ITokenStore> tokenStore, Logger& logger, const Options& options)
     : m_PushServer(std::move(pushServer))
     , m_ApiKey(std::move(apiKey))
     , m_Sends(maxPendingSends)
     , m_DeviceRequests(maxPendingSends)
     , m_DeviceStore(std::move(deviceStore))
+    , m_TokenStore(std::move(tokenStore))
     , m_Logger(logger)
     , m_Options(options)
     , m_Kratos(options.Kratos.AdminUrl, options.Kratos.PublicUrl)
@@ -306,6 +310,9 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto logout = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Logout(std::move(request)); };
     auto registerUser = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return RegisterUser(std::move(request)); };
     auto validate = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Validate(std::move(request)); };
+    auto getTokens = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return GetTokens(std::move(request)); };
+    auto createToken = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return CreateToken(std::move(request)); };
+    auto deleteToken = [this](drogon::HttpRequestPtr request, std::string tokenId) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteToken(std::move(request), std::move(tokenId)); };
     auto deleteAccount = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteAccount(std::move(request)); };
     auto health = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateStatusResponse(drogon::k200OK, "ok")); };
     auto openApiEnglish = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiEnglish())); };
@@ -319,6 +326,11 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerHandler("/v1/auth/logout", std::move(logout), { drogon::Post });
     app.registerHandler("/v1/auth/register", std::move(registerUser), { drogon::Post });
     app.registerHandler("/v1/auth/validate", std::move(validate), { drogon::Post });
+
+    app.registerHandler("/v1/auth/tokens", std::move(getTokens), { drogon::Get });
+    app.registerHandler("/v1/auth/tokens", std::move(createToken), { drogon::Post });
+    app.registerHandler("/v1/auth/tokens/{token-id}", std::move(deleteToken), { drogon::Delete });
+
     app.registerHandler("/v1/users/me", std::move(deleteAccount), { drogon::Delete });
     app.registerHandler("/health", std::move(health), { drogon::Get });
     app.registerHandler("/openapi.yaml", std::move(openApiEnglish), { drogon::Get });
@@ -626,6 +638,139 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Validate(drogon::HttpRequestPtr r
     co_return CreateJsonResponse(drogon::k200OK, resp);
 }
 
+drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr request)
+{
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
+    std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request);
+    if (!userId.has_value())
+    {
+        co_return userId.error();
+    }
+
+    const std::optional<std::vector<UserToken>> tokens = co_await m_TokenStore->FindTokens(*userId);
+    if (!tokens)
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching tokens for '{}'.", uuids::to_string(*userId)));
+    }
+
+    nlohmann::json result;
+    {
+        result["num_tokens"] = tokens->size();
+        nlohmann::json tokensArray = nlohmann::json::array();
+        for (const UserToken& token : *tokens)
+        {
+            nlohmann::json tokenJson;
+            tokenJson["id"] = token.TokenHash;
+            tokenJson["name"] = token.Name;
+            if (token.Description.has_value())
+            {
+                tokenJson["description"] = token.Description;
+            }
+            tokenJson["created_at"] = std::chrono::duration_cast<std::chrono::seconds>(token.CreatedAt.time_since_epoch()).count();
+            if (token.ExpiresAt.has_value())
+            {
+                tokenJson["expires_at"] = std::chrono::duration_cast<std::chrono::seconds>(token.ExpiresAt->time_since_epoch()).count();
+            }
+            if (token.LastUsed.has_value())
+            {
+                tokenJson["last_used"] = std::chrono::duration_cast<std::chrono::seconds>(token.LastUsed->time_since_epoch()).count();
+            }
+            tokenJson["permissions"] = token.Permissions;
+
+            tokensArray.push_back(tokenJson);
+        }
+        result["tokens"] = tokensArray;
+    }
+
+    co_return CreateJsonResponse(drogon::k200OK, result);
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPtr request)
+{
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
+    std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request);
+    if (!userId.has_value())
+    {
+        co_return userId.error();
+    }
+
+    const std::expected<NewUserToken, Error> newTokenRequest = ParseNewUserTokenRequest(request->getBody());
+    if (!newTokenRequest.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k400BadRequest, newTokenRequest.error().Message);
+    }
+
+    std::expected<std::string, TokenCreateError> token = co_await m_TokenStore->CreateToken(*userId, *newTokenRequest);
+    if (!token.has_value() && token.error() == TokenCreateError::DuplicateName)
+    {
+        co_return CreateErrorResponse(drogon::k409Conflict, fmt::format("A token with the name '{}' already exists.", newTokenRequest->Name));
+    }
+    else if (!token.has_value() && token.error() == TokenCreateError::LimitReached)
+    {
+        co_return CreateErrorResponse(drogon::k409Conflict, fmt::format("A user can have at most {} tokens. Delete one first.", MAX_TOKENS_PER_USER));
+    }
+
+    const std::optional<std::string> tokenId = token.has_value() ? HashUserToken(*token) : std::nullopt;
+    if (!tokenId.has_value())
+    {
+        const std::string errorMessage = fmt::format("Could not create token for user '{}'", uuids::to_string(*userId));
+        co_return CreateErrorResponse(drogon::k500InternalServerError, errorMessage);
+    }
+
+    nlohmann::json resp;
+    resp["id"] = *tokenId;
+    resp["token"] = std::move(*token);
+    drogon::HttpResponsePtr response = CreateJsonResponse(drogon::k201Created, resp);
+    // The body holds the token secret, so nothing may cache it.
+    response->addHeader("Cache-Control", "no-store");
+    co_return response;
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPtr request, std::string tokenId)
+{
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
+    std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request);
+    if (!userId.has_value())
+    {
+        co_return userId.error();
+    }
+
+    static constexpr std::string_view ERROR_NOT_FOUND_MESSAGE = { "Token could not be found" };
+    if (!IsUserTokenHash(tokenId))
+    {
+        co_return CreateErrorResponse(drogon::k404NotFound, ERROR_NOT_FOUND_MESSAGE);
+    }
+
+    const TokenRemoveResult removeTokenResult = co_await m_TokenStore->RemoveToken(*userId, tokenId);
+    switch (removeTokenResult)
+    {
+    case TokenRemoveResult::Removed:
+        co_return CreateNoContentResponse();
+
+    case TokenRemoveResult::NotFound:
+        co_return CreateErrorResponse(drogon::k404NotFound, ERROR_NOT_FOUND_MESSAGE);
+
+    case TokenRemoveResult::Failed:
+    default:
+        co_return CreateErrorResponse(drogon::k500InternalServerError, "the token could not be removed; try again later");
+    }
+}
+
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequestPtr request)
 {
     const std::optional<std::string> sessionToken = ReadBearerToken(request->getHeader("authorization"));
@@ -665,6 +810,12 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
         if (failedToRemoveDevice)
         {
             co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove one or more devices from '{}'. Account not deleted.", session->Identity.Id));
+        }
+
+        // Before the identity, because nobody could remove the tokens afterwards and they would stay valid
+        if (!co_await m_TokenStore->RemoveTokens(userId))
+        {
+            co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove the tokens of '{}'. Account not deleted.", session->Identity.Id));
         }
     }
 

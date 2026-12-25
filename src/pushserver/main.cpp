@@ -4,6 +4,7 @@
 
 #include <pushserver/auth/httpsessionvalidator.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
+#include <pushserver/data/tokenrepository.hpp>
 #include <pushserver/http/httpapi.hpp>
 #include <pushserver/kratos/kratosclient.hpp>
 #include <pushserver/net/url.hpp>
@@ -153,11 +154,23 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
     outboundLoops.start();
 
     const std::shared_ptr<QuikPush::PushDeviceRepository> deviceStore = std::make_shared<QuikPush::PushDeviceRepository>(options->Database, logger);
-    const std::expected<void, QuikPush::Error> tableCreated = deviceStore->CreateTable();
-    if (!tableCreated.has_value())
     {
-        logger.Fatal("The database is not usable: {}", tableCreated.error().Message);
-        return EXIT_FAILURE;
+        const std::expected<void, QuikPush::Error> tableCreated = deviceStore->CreateTable();
+        if (!tableCreated.has_value())
+        {
+            logger.Fatal("[Push Device Repository] The database is not usable: {}", tableCreated.error().Message);
+            return EXIT_FAILURE;
+        }
+    }
+
+    const std::shared_ptr<QuikPush::TokenRepository> tokenRepository = std::make_shared<QuikPush::TokenRepository>(options->Database, logger);
+    {
+        const std::expected<void, QuikPush::Error> tableCreated = tokenRepository->CreateTable();
+        if (!tableCreated.has_value())
+        {
+            logger.Fatal("[Token Repository] The database is not usable: {}", tableCreated.error().Message);
+            return EXIT_FAILURE;
+        }
     }
 
     const std::shared_ptr<QuikPush::HttpFcmTransport> transport = std::make_shared<QuikPush::HttpFcmTransport>(QuikPush::HttpFcmTransport::GOOGLE_OAUTH_ORIGIN, QuikPush::HttpFcmTransport::GOOGLE_FCM_ORIGIN, outboundLoops);
@@ -171,7 +184,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
         logger.Error("FCM login failed, pushes fail until a send logs in: {}", login.error().Message);
     }
 
-    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, deviceStore, logger, options.value());
+    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, deviceStore, tokenRepository, logger, options.value());
     if (!RunUntilStopped(options->Server, api, logger))
     {
         // The unfinished work still uses the objects in this function, so they must not be destroyed

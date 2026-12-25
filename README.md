@@ -13,7 +13,7 @@ are not sent to yet. The API may still change.
 
 You need:
 
-- A Postgres database. The server creates its table, not the database.
+- A Postgres database. The server creates its tables, not the database.
 - A Firebase service account, for its project id, client email and private key.
 - An Ory Kratos server, reachable over plain HTTP. In the `[kratos]` section, set
   `public_url` and `admin_url` to its two APIs and `config` to the path of its
@@ -49,10 +49,43 @@ Bodies are JSON, up to 64 KB. Errors are answered with `{"error": "<reason>"}`, 
 | `POST /v1/auth/login` | `{"username": "...", "password": "..."}` | `200` with `username`, `session_token` and `identity_id`. |
 | `POST /v1/auth/validate` | None | `200` with `identity_id` when the session is valid. |
 | `POST /v1/auth/logout` | None | `200` with `session_token` and `success`. The token stops working. |
-| `DELETE /v1/users/me` | None | `200` with `identity_id` and `success`. Deletes the account and its devices. |
+| `DELETE /v1/users/me` | None | `200` with `identity_id` and `success`. Deletes the account, its devices and its tokens. |
 
 The last three need `Authorization: Bearer <session token>`. The `identity_id` is the
 user's UUID.
+
+### Tokens
+
+Users can generate tokens of their own, each with a name, permissions, and optionally a
+description and an expiry. **No endpoint accepts these tokens yet.**
+
+| Request | Body | Answer |
+|---------|------|--------|
+| `GET /v1/auth/tokens` | None | `200` with `num_tokens` and `tokens`, ordered by name, expired ones included. |
+| `POST /v1/auth/tokens` | `{"name": "...", "permissions": 0, "description": "...", "expires_at": 1893456000}` | `201` with `id` and `token`, and `Cache-Control: no-store`. |
+| `DELETE /v1/auth/tokens/<token id>` | None | `204`. The token stops working at once. |
+
+All three need `Authorization: Bearer <session token>`, the session token from Kratos and
+not one of these tokens.
+
+| Field | Meaning |
+|-------|---------|
+| `name` | Required. 1 to 2048 bytes without control characters, unique for the user. |
+| `permissions` | Required. An integer from 0 to 65535. No bit has a defined meaning yet. |
+| `description` | Optional. Up to 2048 bytes without control characters, and may be empty. `null` is the same as leaving it out. |
+| `expires_at` | Optional. Must be in the future. When left out or `null`, the token never expires. |
+
+The `token` is `token_` followed by 43 URL-safe Base64 characters. It is shown only once,
+when it is created. The `id` is its SHA-256 as 64 lowercase hex characters.
+
+Each listed token has `id`, `name`, `created_at` and `permissions`, and `description`,
+`expires_at` and `last_used` when it has them. The token itself is never listed. All times
+are whole **seconds** since 1970-01-01 UTC, unlike `last_seen` of a device, which is in
+milliseconds.
+
+Creating a token is answered with `409` when the user already has one with that name, or
+already has 100 tokens, expired ones included. Deleting is answered with `404` when the id
+is malformed, unknown or belongs to another user.
 
 ### Register a device
 
@@ -108,7 +141,7 @@ to FCM. A skipped one is an iOS device.
 | `400` | The body is invalid, or the username or password is wrong. |
 | `401` | The session token is missing or invalid, or belongs to another user. |
 | `413` | The body is too large. |
-| `500` | An unexpected error, or the devices of an account could not be removed. |
+| `500` | An unexpected error, a database error in a token request, or the devices or tokens of an account could not be removed. |
 | `503` | The database or Kratos is not available, too many requests are in progress, or the server is shutting down. Try again later. |
 
 Other errors from Kratos keep their status code, such as `409` for a username that is
@@ -121,8 +154,8 @@ already taken.
 Browsers only let a website call the API when its origin is allowed. List the origins in
 `allowed_origins` in the `[server]` section, for example `["https://quikpu.sh"]`; it is
 empty by default. This covers sending messages, listing devices with `GET /v1/devices` and
-the requests under "Accounts and sessions", but not registering or removing devices. The
-two OpenAPI files can be read from any website.
+the requests under "Accounts and sessions" and "Tokens", but not registering or removing
+devices. The two OpenAPI files can be read from any website.
 
 ## Build
 

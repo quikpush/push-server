@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 
 namespace QuikPush::Tests
 {
@@ -93,6 +94,18 @@ TEST_CASE("The French OpenAPI description has the same structure as the English 
     }
 
     CheckSameStructure(english, french, "", tags);
+}
+
+TEST_CASE("The OpenAPI descriptions describe the token endpoints", "[openapi]")
+{
+    for (const std::string_view document : { OpenApiEnglish(), OpenApiFrench() })
+    {
+        const YAML::Node paths = YAML::Load(std::string{ document })["paths"];
+
+        CHECK(paths["/v1/auth/tokens"]["get"].IsDefined());
+        CHECK(paths["/v1/auth/tokens"]["post"].IsDefined());
+        CHECK(paths["/v1/auth/tokens/{token-id}"]["delete"].IsDefined());
+    }
 }
 
 } // namespace QuikPush::Tests

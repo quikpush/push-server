@@ -11,3 +11,4 @@ Each ADR has these sections: Status, Context, Decision, Consequences.
 | [0001](0001-docker-image.md) | Docker image | Proposed |
 | [0002](0002-push-server.md) | Push server | Proposed |
 | [0003](0003-openapi-and-cors.md) | OpenAPI files and cross-origin requests | Proposed |
+| [0004](0004-user-tokens.md) | User-generated tokens | Proposed |
