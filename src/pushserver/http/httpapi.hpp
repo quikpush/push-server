@@ -38,7 +38,8 @@ public:
      * @param pushServer Does the work.
      * @param apiKey The key that backends send pushes with.
      * @param maxPendingSends How many sends may be in progress, in the background or waited for, before new ones are
-     *                        refused. The same limit applies separately to device requests.
+     *                        refused. The same limit applies separately to device and token
+     *                        requests together.
      * @param deviceStore Holds the registered devices.
      * @param tokenStore Holds the tokens that users generate.
      * @param logger Must outlive the API.
@@ -56,7 +57,7 @@ public:
     void Close();
 
     /**
-     * @brief How many device requests and sends are in progress.
+     * @brief How many device requests, token requests and sends are in progress.
      */
     [[nodiscard]] size_t ActiveCount() const;
 

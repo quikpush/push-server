@@ -58,4 +58,19 @@ TEST_CASE("HashUserToken returns the SHA-256 in lowercase hex", "[auth]")
     CHECK(HashUserToken("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 }
 
+TEST_CASE("IsUserTokenHash accepts only what HashUserToken returns", "[auth]")
+{
+    const std::optional<std::string> hash = HashUserToken("token");
+    REQUIRE(hash.has_value());
+    CHECK(IsUserTokenHash(*hash));
+    CHECK(IsUserTokenHash(std::string(64, '0')));
+    CHECK(IsUserTokenHash(std::string(64, 'f')));
+
+    for (const std::string& text : { std::string(), std::string(63, 'a'), std::string(65, 'a'), std::string(64, 'A'), std::string(64, 'g'), std::string(64, '\0'), std::string(64, '\xff'), std::string(63, 'a') + " " })
+    {
+        CAPTURE(text);
+        CHECK_FALSE(IsUserTokenHash(text));
+    }
+}
+
 } // namespace QuikPush::Tests

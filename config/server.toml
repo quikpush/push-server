@@ -13,7 +13,8 @@ threads = 0
 # from "openssl rand -hex 32".
 api_key = "replace-this-with-a-long-random-key"
 
-# Sends in progress beyond this number are refused with 503. The same limit applies separately to device requests.
+# Sends in progress beyond this number are refused with 503. The same limit applies separately to device and
+# token requests together.
 max_pending_sends = 1000
 
 # Websites whose pages may call the account endpoints (/v1/auth/... and /v1/users/me), list devices and send messages

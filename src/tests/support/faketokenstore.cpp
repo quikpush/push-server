@@ -40,6 +40,11 @@ drogon::Task<std::expected<std::string, TokenCreateError>> FakeTokenStore::Creat
         co_return std::unexpected(TokenCreateError::DuplicateName);
     }
 
+    if (std::ranges::count(m_Tokens, owner, &UserToken::Owner) >= static_cast<std::ptrdiff_t>(MAX_TOKENS_PER_USER))
+    {
+        co_return std::unexpected(TokenCreateError::LimitReached);
+    }
+
     m_Tokens.push_back(UserToken{ .TokenHash = *hash, .Owner = owner, .Name = token.Name, .Description = token.Description, .ExpiresAt = token.ExpiresAt, .Permissions = token.Permissions });
     co_return *secret;
 }
@@ -76,6 +81,7 @@ drogon::Task<std::expected<UserToken, TokenValidationError>> FakeTokenStore::Val
 drogon::Task<TokenRemoveResult> FakeTokenStore::RemoveToken(uuids::uuid owner, std::string tokenHash)
 {
     const std::scoped_lock lock(m_Lock);
+    ++m_RemoveCallCount;
     const size_t removed = std::erase_if(m_Tokens, [&](const UserToken& token) { return token.Owner == owner && token.TokenHash == tokenHash; });
     co_return removed > 0 ? TokenRemoveResult::Removed : TokenRemoveResult::NotFound;
 }
@@ -96,6 +102,12 @@ void FakeTokenStore::SetRemoveAllFails(bool fails)
 {
     const std::scoped_lock lock(m_Lock);
     m_RemoveAllFails = fails;
+}
+
+size_t FakeTokenStore::RemoveCallCount() const
+{
+    const std::scoped_lock lock(m_Lock);
+    return m_RemoveCallCount;
 }
 
 } // namespace QuikPush::Tests

@@ -32,4 +32,9 @@ namespace QuikPush
  */
 [[nodiscard]] std::optional<std::string> HashUserToken(std::string_view token);
 
+/**
+ * @brief Whether the text has the form that HashUserToken() returns. It says nothing about the token being known.
+ */
+[[nodiscard]] bool IsUserTokenHash(std::string_view text);
+
 } // namespace QuikPush

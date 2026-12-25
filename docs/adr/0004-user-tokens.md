@@ -20,6 +20,8 @@ database must not be enough to use somebody's token.
   is also unique by itself, so a token leads to exactly one user.
 - A user cannot have two tokens with the same name. A unique index on the owner and the name enforces
   this, because a check before the insert would let two simultaneous requests through.
+- A user can have at most 100 tokens, expired ones included. Creating a token takes a Postgres advisory
+  lock for the user, so that simultaneous requests cannot exceed the limit.
 - The API gives and takes the times of a token in whole seconds since 1970-01-01 UTC, as signed 64-bit
   values. An expiry must be in the future.
 - `permissions` is a 16-bit unsigned value. Postgres has no unsigned types, so the column is an

@@ -78,4 +78,9 @@ std::optional<std::string> HashUserToken(std::string_view token)
     return hash;
 }
 
+bool IsUserTokenHash(std::string_view text)
+{
+    return text.size() == SHA256_BYTES * 2 && std::ranges::all_of(text, [](char character) { return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f'); });
+}
+
 } // namespace QuikPush

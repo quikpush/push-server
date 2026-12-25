@@ -10,6 +10,7 @@
 #include <stduuid/uuid.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -18,6 +19,11 @@
 
 namespace QuikPush
 {
+
+/**
+ * @brief How many tokens a user can have, expired ones included.
+ */
+constexpr size_t MAX_TOKENS_PER_USER = 100;
 
 /**
  * @brief One stored token. The token itself is not kept, only its hash.
@@ -39,6 +45,7 @@ struct UserToken
 enum class TokenCreateError : uint8_t
 {
     DuplicateName, // the user already has a token with this name
+    LimitReached, // the user already has MAX_TOKENS_PER_USER tokens
     Failed
 };
 
@@ -73,7 +80,7 @@ public:
 
     /**
      * @brief Generates a token for a user and stores its hash. The store itself refuses a name that the user already
-     *        has, so of several calls at once with the same name only one succeeds.
+     *        has and a token over the limit, so simultaneous calls cannot get around either rule.
      * @return The token. It cannot be read again later, and it is a secret: never log it.
      */
     [[nodiscard]] virtual drogon::Task<std::expected<std::string, TokenCreateError>> CreateToken(uuids::uuid owner, NewUserToken token) = 0;

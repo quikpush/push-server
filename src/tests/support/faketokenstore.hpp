@@ -6,6 +6,7 @@
 
 #include <pushserver/data/itokenstore.hpp>
 
+#include <cstddef>
 #include <mutex>
 #include <vector>
 
@@ -29,9 +30,15 @@ public:
      */
     void SetRemoveAllFails(bool fails);
 
+    /**
+     * @brief How often RemoveToken() was called.
+     */
+    [[nodiscard]] size_t RemoveCallCount() const;
+
 private:
-    std::mutex m_Lock; // guards everything below
+    mutable std::mutex m_Lock; // guards everything below
     bool m_RemoveAllFails = false;
+    size_t m_RemoveCallCount = 0;
     std::vector<UserToken> m_Tokens;
 };
 

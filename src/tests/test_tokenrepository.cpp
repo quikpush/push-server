@@ -229,6 +229,62 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "Only one of several simultaneous Creat
     CHECK(Find(owner).size() == 1);
 }
 
+TEST_CASE_METHOD(TokenRepositoryFixture, "CreateToken refuses a token over the limit until one is removed", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    for (size_t i = 0; i < MAX_TOKENS_PER_USER; ++i)
+    {
+        static_cast<void>(Create(owner, NewUserToken{ .Name = std::to_string(i) }));
+    }
+
+    const std::expected<std::string, TokenCreateError> refused = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = "extra" }));
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error() == TokenCreateError::LimitReached);
+    const std::expected<std::string, TokenCreateError> duplicate = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = "0" }));
+    REQUIRE_FALSE(duplicate.has_value());
+    CHECK(duplicate.error() == TokenCreateError::DuplicateName);
+    CHECK(Find(owner).size() == MAX_TOKENS_PER_USER);
+
+    static_cast<void>(Create(NewUserId(), NewUserToken{ .Name = "extra" })); // the limit is per user
+    REQUIRE(Remove(owner, Find(owner).front().TokenHash) == TokenRemoveResult::Removed);
+    static_cast<void>(Create(owner, NewUserToken{ .Name = "extra" }));
+    CHECK(Find(owner).size() == MAX_TOKENS_PER_USER);
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "Simultaneous CreateToken calls cannot exceed the limit", "[database]")
+{
+    constexpr size_t CALLS = 8;
+    constexpr size_t FREE_PLACES = 3;
+    m_Options.Connections = CALLS;
+    m_Repository = std::make_unique<TokenRepository>(m_Options, m_Logger);
+    const uuids::uuid owner = NewUserId();
+    for (size_t i = 0; i < MAX_TOKENS_PER_USER - FREE_PLACES; ++i)
+    {
+        static_cast<void>(Create(owner, NewUserToken{ .Name = std::to_string(i) }));
+    }
+
+    std::atomic<size_t> created = 0;
+    std::atomic<size_t> refused = 0;
+    {
+        std::latch start(CALLS);
+        std::vector<std::jthread> threads;
+        for (size_t i = 0; i < CALLS; ++i)
+        {
+            threads.emplace_back([&, i]
+            {
+                start.arrive_and_wait();
+                const std::expected<std::string, TokenCreateError> token = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = "extra-" + std::to_string(i) }));
+                created += token.has_value() ? 1 : 0;
+                refused += !token.has_value() && token.error() == TokenCreateError::LimitReached ? 1 : 0;
+            });
+        }
+    }
+
+    CHECK(created == FREE_PLACES);
+    CHECK(refused == CALLS - FREE_PLACES);
+    CHECK(Find(owner).size() == MAX_TOKENS_PER_USER);
+}
+
 TEST_CASE_METHOD(TokenRepositoryFixture, "RemoveTokens removes every token of the user and no other", "[database]")
 {
     const uuids::uuid alice = NewUserId();

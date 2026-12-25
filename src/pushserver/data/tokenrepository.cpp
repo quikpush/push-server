@@ -21,11 +21,14 @@
 #include <stduuid/uuid.h>
 
 #include <chrono>
+#include <coroutine>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace QuikPush
@@ -66,6 +69,36 @@ UserToken ReadToken(const drogon::orm::Row& row, const uuids::uuid& owner)
     token.Permissions = static_cast<uint16_t>(row["permissions"].as<int32_t>()); // the table only accepts 0 to 65535
     return token;
 }
+
+/**
+ * @brief Commits a transaction and waits for the outcome: true when it was committed.
+ *
+ * Drogon commits when the last reference is dropped, so the caller must move its only one in here, and no statement of
+ * the transaction may have failed.
+ */
+class CommitAwaiter final : public drogon::CallbackAwaiter<bool>
+{
+public:
+    explicit CommitAwaiter(std::shared_ptr<drogon::orm::Transaction> transaction)
+        : m_Transaction(std::move(transaction))
+    {
+    }
+
+    void await_suspend(std::coroutine_handle<> handle)
+    {
+        // Local, because the callback may resume the coroutine and destroy this object before reset() returns
+        std::shared_ptr<drogon::orm::Transaction> transaction = std::move(m_Transaction);
+        transaction->setCommitCallback([this, handle](bool isCommitted)
+        {
+            setValue(isCommitted);
+            handle.resume();
+        });
+        transaction.reset();
+    }
+
+private:
+    std::shared_ptr<drogon::orm::Transaction> m_Transaction;
+};
 
 } // namespace
 
@@ -130,19 +163,36 @@ drogon::Task<std::expected<std::string, TokenCreateError>> TokenRepository::Crea
         expiresAtMicros = std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(token.ExpiresAt->time_since_epoch()).count());
     }
 
-    const std::string insertSql =
+    // Makes simultaneous calls for one user take turns, or they could all count the same tokens and exceed the limit.
+    // A statement of its own, because the insert must not start counting before it has the lock.
+    const std::string lockSql = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+    const std::string insertSql = std::format(
         "INSERT INTO tokens (token_hash, owner, name, description, expires_at, permissions) "
-        "VALUES ($1, $2::uuid, $3, $4, 'epoch'::timestamptz + $5::bigint * INTERVAL '1 microsecond', $6::integer) "
-        "ON CONFLICT (owner, name) DO NOTHING";
+        "SELECT $1::text, $2::uuid, $3::text, $4::text, 'epoch'::timestamptz + $5::bigint * INTERVAL '1 microsecond', $6::integer "
+        "WHERE (SELECT count(*) FROM tokens WHERE owner = $2::uuid) < {} "
+        "ON CONFLICT (owner, name) DO NOTHING",
+        MAX_TOKENS_PER_USER);
+    const std::string findNameSql = "SELECT 1 FROM tokens WHERE owner = $1::uuid AND name = $2";
 
     try
     {
-        const drogon::orm::Result result = co_await m_Client->execSqlCoro(insertSql, *hash, identity, token.Name, token.Description, expiresAtMicros, std::to_string(token.Permissions));
+        std::shared_ptr<drogon::orm::Transaction> transaction = co_await m_Client->newTransactionCoro();
+        transaction->setTimeout(QUERY_TIMEOUT_SECONDS);
+        static_cast<void>(co_await transaction->execSqlCoro(lockSql, identity));
+        const drogon::orm::Result result = co_await transaction->execSqlCoro(insertSql, *hash, identity, token.Name, token.Description, expiresAtMicros, std::to_string(token.Permissions));
         if (result.affectedRows() == 0)
         {
-            co_return std::unexpected(TokenCreateError::DuplicateName);
+            const drogon::orm::Result sameName = co_await transaction->execSqlCoro(findNameSql, identity, token.Name);
+            co_return std::unexpected(sameName.empty() ? TokenCreateError::LimitReached : TokenCreateError::DuplicateName);
         }
-        co_return *secret;
+
+        // The token must not be given out before it is certain to be stored
+        const bool isCommitted = co_await CommitAwaiter(std::move(transaction));
+        if (isCommitted)
+        {
+            co_return *secret;
+        }
+        m_Logger.Error("[tokens] Failed to commit a token for {}", identity);
     }
     catch (const drogon::orm::DrogonDbException& e)
     {
