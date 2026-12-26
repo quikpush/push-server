@@ -321,6 +321,25 @@ drogon::HttpStatusCode ExpectedStatus(const Endpoint& endpoint, Credential crede
     return hasBit ? endpoint.Success : drogon::k403Forbidden;
 }
 
+/**
+ * @brief The 401 text of an endpoint, as the OpenAPI files quote it.
+ */
+std::string_view ExpectedUnauthorizedText(const Endpoint& endpoint, Credential credential)
+{
+    if (credential == Credential::None)
+    {
+        if (!endpoint.Permission.has_value())
+        {
+            return "a valid session token is required";
+        }
+
+        const bool isDeviceRoute = endpoint.Id == Route::ListDevices || endpoint.Id == Route::Subscribe || endpoint.Id == Route::Unsubscribe;
+        return isDeviceRoute ? "a session token or an API key is required" : "a valid session token or API key is required";
+    }
+
+    return endpoint.Permission.has_value() ? "the API key is not valid" : "an API key cannot be used here; a session token is required";
+}
+
 } // namespace
 
 TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint takes exactly the credentials that may use it", "[http]")
@@ -337,12 +356,12 @@ TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint takes exactly th
     if (response->getStatusCode() == drogon::k401Unauthorized)
     {
         CHECK(response->getHeader("WWW-Authenticate") == "Bearer");
-        CHECK_FALSE(ErrorText(response).empty());
+        CHECK(ErrorText(response) == ExpectedUnauthorizedText(endpoint, credential));
         CHECK(ReadState() == before);
     }
     else if (response->getStatusCode() == drogon::k403Forbidden)
     {
-        CHECK(ErrorText(response).contains(PermissionName(endpoint.Permission.value())));
+        CHECK(ErrorText(response) == "the API key lacks the " + std::string(PermissionName(endpoint.Permission.value())) + " permission");
         CHECK(ReadState() == before);
     }
 
@@ -368,7 +387,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A key gets 503 and nothing changes when the t
     const drogon::HttpResponsePtr response = Call(endpoint.Id, key);
 
     CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
-    CHECK_FALSE(ErrorText(response).empty());
+    CHECK(ErrorText(response) == "the API key could not be checked; try again later");
     CHECK(ReadState() == before);
     CHECK_FALSE(HasSessionCheck());
 }
@@ -382,8 +401,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A key cannot send to another user", "[http]")
     const drogon::HttpResponsePtr response = Call(Route::Send, key, std::nullopt, userId);
 
     CHECK(response->getStatusCode() == drogon::k401Unauthorized);
-    CHECK(ErrorText(response).contains("API key"));
-    CHECK_FALSE(ErrorText(response).contains("ession"));
+    CHECK(ErrorText(response) == "the API key does not belong to userId");
     CHECK(m_Transport->GetSends().empty());
 }
 
@@ -413,6 +431,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A key in the body's session_token is refused 
 
     CHECK(response->getStatusCode() == drogon::k401Unauthorized);
     CHECK(response->getHeader("WWW-Authenticate") == "Bearer");
+    CHECK(ErrorText(response) == "an API key must be sent in the Authorization header, not as session_token");
     CHECK(ReadState() == before);
     CHECK(m_Kratos.GetRequests().empty());
     CHECK_FALSE(IsAnyKeyUsed());
@@ -435,6 +454,41 @@ TEST_CASE_METHOD(HttpKeysFixture, "The permission is checked before the body", "
 
     CHECK(Call(endpoint.Id, lacking, "not json")->getStatusCode() == drogon::k403Forbidden);
     CHECK(Call(endpoint.Id, permitted, "not json")->getStatusCode() == drogon::k400BadRequest);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A send checks the permission, then the owner, then the body", "[http]")
+{
+    const std::string lacking = CreateKey(m_BobId, "lacking", 0);
+    const std::string permitted = CreateKey(m_BobId, "permitted", DEFINED_TOKEN_PERMISSIONS);
+
+    CHECK(Call(Route::Send, lacking, "not json", ALICE)->getStatusCode() == drogon::k403Forbidden);
+    CHECK(Call(Route::Send, permitted, "not json", ALICE)->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(Call(Route::Send, permitted, "not json", BOB)->getStatusCode() == drogon::k400BadRequest);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A key reads and changes only its own user's devices and tokens", "[http]")
+{
+    const std::string key = CreateKey(m_BobId, "caller", DEFINED_TOKEN_PERMISSIONS);
+    const State before = ReadState();
+
+    REQUIRE(Call(Route::Subscribe, key)->getStatusCode() == drogon::k204NoContent);
+    REQUIRE(Call(Route::CreateToken, key)->getStatusCode() == drogon::k201Created);
+    const drogon::HttpResponsePtr devices = Call(Route::ListDevices, key);
+    const drogon::HttpResponsePtr tokens = Call(Route::GetTokens, key);
+
+    REQUIRE(devices->getStatusCode() == drogon::k200OK);
+    const nlohmann::json deviceList = nlohmann::json::parse(devices->getBody()).at("devices");
+    REQUIRE(deviceList.size() == 1);
+    CHECK(deviceList.at(0).at("token") == "fcm-token-new");
+
+    REQUIRE(tokens->getStatusCode() == drogon::k200OK);
+    const nlohmann::json tokenList = nlohmann::json::parse(tokens->getBody()).at("tokens");
+    REQUIRE(tokenList.size() == 2);
+    CHECK(tokenList.at(0).at("name") == "caller");
+    CHECK(tokenList.at(1).at("name") == "created");
+
+    CHECK(m_Store->FindDevice(m_BobId, "fcm-token-new").has_value());
+    CHECK(ReadState() == before);
 }
 
 TEST_CASE_METHOD(HttpKeysFixture, "A device request with a header token is authenticated before the body is read", "[http]")
