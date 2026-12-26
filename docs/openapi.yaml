@@ -27,7 +27,7 @@ tags:
   - name: account
     description: Create and delete accounts.
   - name: tokens
-    description: Manage the tokens that users generate. No endpoint accepts them yet.
+    description: Manage the tokens that users generate, which work as API keys.
   - name: devices
     description: Register the devices that receive pushes.
   - name: messages
@@ -39,6 +39,7 @@ tags:
 
 security:
   - sessionToken: []
+  - apiKey: []
 
 paths:
   /v1/auth/register:
@@ -123,7 +124,9 @@ paths:
       tags: [auth]
       operationId: logout
       summary: Revoke the session
-      description: Takes no body. The session token stops working.
+      description: Takes no body. The session token stops working. An API key is not accepted.
+      security:
+        - sessionToken: []
       responses:
         "200":
           description: The session was revoked.
@@ -132,7 +135,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/LogoutResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/SessionUnauthorized"
         "503":
           $ref: "#/components/responses/KratosUnavailable"
         default:
@@ -143,7 +146,9 @@ paths:
       tags: [auth]
       operationId: validateSession
       summary: Check a session token
-      description: Takes no body.
+      description: Takes no body. An API key is not accepted.
+      security:
+        - sessionToken: []
       responses:
         "200":
           description: The session is valid.
@@ -152,7 +157,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ValidateResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/SessionUnauthorized"
         "503":
           $ref: "#/components/responses/KratosUnavailable"
         default:
@@ -164,8 +169,9 @@ paths:
       operationId: listTokens
       summary: List the tokens of the user
       description: |
-        Lists every token of the user of the session, ordered by name, including expired ones. The tokens
-        themselves are not returned. All times are whole seconds since 1970-01-01 UTC.
+        Lists every token of the user, ordered by name, including expired ones. The tokens themselves are
+        not returned. All times are whole seconds since 1970-01-01 UTC. An API key needs the ReadAccount
+        permission.
       responses:
         "200":
           description: The tokens of the user, which may be none.
@@ -175,6 +181,8 @@ paths:
                 $ref: "#/components/schemas/UserTokenList"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenReadAccount"
         "500":
           description: The database failed, so the tokens could not be read.
           content:
@@ -190,9 +198,10 @@ paths:
       operationId: createToken
       summary: Create a token
       description: |
-        Creates a token for the user of the session. The token is returned only in this answer, so store it
-        now. A user can have at most 100 tokens, expired ones included. No endpoint accepts these tokens
-        yet: their permissions are stored but not enforced.
+        Creates a token for the user. The token is returned only in this answer, so store it now. A user
+        can have at most 100 tokens, expired ones included. An API key needs the WriteAccount permission,
+        and can create a token with any permission, including ones it does not have. A key with
+        WriteAccount therefore amounts to full access to the account.
       requestBody:
         required: true
         content:
@@ -222,6 +231,8 @@ paths:
                 error: name must be a string of 1 to 2048 bytes without control characters
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "409":
           description: |
             The user already has a token with this name, or already has 100 tokens. Expired ones count. Also
@@ -250,7 +261,7 @@ paths:
       tags: [tokens]
       operationId: deleteToken
       summary: Delete a token
-      description: Takes no body. The token stops working at once.
+      description: Takes no body. The token stops working at once. An API key needs the WriteAccount permission.
       parameters:
         - name: token-id
           in: path
@@ -263,6 +274,8 @@ paths:
           description: The token was deleted.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "404":
           description: The id is malformed or unknown, or the token belongs to another user.
           content:
@@ -286,11 +299,11 @@ paths:
     delete:
       tags: [account]
       operationId: deleteAccount
-      summary: Delete the account of the session
+      summary: Delete the account of the user
       description: |
         Takes no body. Removes all registered devices and tokens of the user first, then the account. When
         a later step fails, devices and tokens that were already removed stay removed. No token can be created
-        while the account is being deleted.
+        while the account is being deleted. An API key needs the WriteAccount permission.
       responses:
         "200":
           description: The account, its devices and its tokens were deleted.
@@ -300,6 +313,8 @@ paths:
                 $ref: "#/components/schemas/DeleteAccountResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "500":
           description: The devices or tokens could not be read or removed. The account was not deleted.
           content:
@@ -317,8 +332,8 @@ paths:
       operationId: listDevices
       summary: List the devices of the user
       description: |
-        Lists every device registered for the user of the session. The session token must be sent in the
-        `Authorization` header.
+        Lists every device registered for the user. The session token or API key must be sent in the
+        `Authorization` header. An API key needs the ReadAccount permission.
       responses:
         "200":
           description: The devices of the user, which may be none.
@@ -327,7 +342,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeviceList"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/DeviceUnauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenReadAccount"
         "500":
           description: The devices could not be read, or the session's user id is not a UUID.
           content:
@@ -343,11 +360,12 @@ paths:
       operationId: registerDevice
       summary: Register a device
       description: |
-        Registers the device for the user of the session, or refreshes it when it is already registered.
-        Apps call this at every start, which also keeps the device from expiring. A device can be
-        registered for several users.
+        Registers the device for the user, or refreshes it when it is already registered. Apps call this at
+        every start, which also keeps the device from expiring. A device can be registered for several
+        users. An API key needs the WriteAccount permission.
       security:
         - sessionToken: []
+        - apiKey: []
         - {}
       requestBody:
         required: true
@@ -361,7 +379,9 @@ paths:
         "400":
           $ref: "#/components/responses/InvalidDeviceRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/DeviceBodyUnauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "413":
           $ref: "#/components/responses/BodyTooLarge"
         "503":
@@ -373,10 +393,11 @@ paths:
       operationId: removeDevice
       summary: Remove a device
       description: |
-        Removes the device from the user of the session. Other users registered on the same device keep
-        it. This `DELETE` needs a body.
+        Removes the device from the user. Other users registered on the same device keep it. This `DELETE`
+        needs a body. An API key needs the WriteAccount permission.
       security:
         - sessionToken: []
+        - apiKey: []
         - {}
       requestBody:
         required: true
@@ -390,7 +411,9 @@ paths:
         "400":
           $ref: "#/components/responses/InvalidDeviceRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/DeviceBodyUnauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "404":
           description: The device is not registered for this user.
           content:
@@ -412,8 +435,9 @@ paths:
       operationId: sendMessage
       summary: Send a push to all devices of a user
       description: |
-        The session must belong to the user in the path, so users can only send to their own devices.
-        Only Android devices are sent to; iOS devices are skipped.
+        The session or API key must belong to the user in the path, so users can only send to their own
+        devices. An API key needs the SendMessages permission. Only Android devices are sent to; iOS
+        devices are skipped.
       parameters:
         - name: user-id
           in: path
@@ -456,8 +480,8 @@ paths:
                 error: data values must be strings
         "401":
           description: |
-            The session token is missing, malformed or not valid, or it belongs to a user other than the
-            one in the path.
+            The session token or API key is missing, malformed or not valid, or it belongs to a user other
+            than the one in the path.
           headers:
             WWW-Authenticate:
               $ref: "#/components/headers/BearerChallenge"
@@ -465,8 +489,21 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-              example:
-                error: "Session token doesn't match userId"
+              examples:
+                missing:
+                  value:
+                    error: a valid session token or API key is required
+                invalidKey:
+                  value:
+                    error: the API key is not valid
+                otherUserSession:
+                  value:
+                    error: "Session token doesn't match userId"
+                otherUserKey:
+                  value:
+                    error: the API key does not belong to userId
+        "403":
+          $ref: "#/components/responses/ForbiddenSendMessages"
         "413":
           $ref: "#/components/responses/BodyTooLarge"
         "503":
@@ -527,7 +564,16 @@ components:
       description: |
         The `session_token` from `POST /v1/auth/login`: 1 to 8192 visible ASCII characters.
         `PUT /v1/devices` and `DELETE /v1/devices` also accept it in the body as `session_token`; the
-        header wins when both are there.
+        header wins when both are there. An API key is not accepted in the body.
+
+    apiKey:
+      type: http
+      scheme: bearer
+      description: |
+        A token that the user generated with `POST /v1/auth/tokens`: `qkp_` followed by 43 letters and
+        digits. Each operation says which permission the key needs; no permission includes another, and a
+        session has all of them. A key is accepted only in the `Authorization` header. A key with
+        WriteAccount amounts to full access to the account.
 
   headers:
     BearerChallenge:
@@ -546,7 +592,7 @@ components:
           example:
             error: device_token must be a string of 1 to 2048 visible ASCII characters
     Unauthorized:
-      description: The session token is missing, malformed or not valid.
+      description: The session token or API key is missing, malformed or not valid.
       headers:
         WWW-Authenticate:
           $ref: "#/components/headers/BearerChallenge"
@@ -554,8 +600,88 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value:
+                error: a valid session token or API key is required
+            invalidKey:
+              value:
+                error: the API key is not valid
+    DeviceUnauthorized:
+      description: The session token or API key is missing, malformed or not valid.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerChallenge"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value:
+                error: a session token or an API key is required
+            invalidKey:
+              value:
+                error: the API key is not valid
+    DeviceBodyUnauthorized:
+      description: The session token or API key is missing, malformed or not valid, or a key was sent as `session_token`.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerChallenge"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value:
+                error: a session token or an API key is required
+            invalidKey:
+              value:
+                error: the API key is not valid
+            keyInBody:
+              value:
+                error: an API key must be sent in the Authorization header, not as session_token
+    SessionUnauthorized:
+      description: The session token is missing, malformed or not valid, or an API key was sent.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerChallenge"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value:
+                error: a valid session token is required
+            key:
+              value:
+                error: "an API key cannot be used here; a session token is required"
+    ForbiddenReadAccount:
+      description: The API key lacks the ReadAccount permission.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
           example:
-            error: a valid session token is required
+            error: the API key lacks the ReadAccount permission
+    ForbiddenWriteAccount:
+      description: The API key lacks the WriteAccount permission.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: the API key lacks the WriteAccount permission
+    ForbiddenSendMessages:
+      description: The API key lacks the SendMessages permission.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: the API key lacks the SendMessages permission
     BodyTooLarge:
       description: The body is larger than 65536 bytes. This answer has no body, and the connection is closed.
     KratosUnavailable:
@@ -566,14 +692,19 @@ components:
             $ref: "#/components/schemas/Error"
     Unavailable:
       description: |
-        Kratos or the database is not available, too many requests are in progress, or the server is
-        shutting down. Try again later.
+        Kratos or the database is not available, the API key could not be checked, too many requests are
+        in progress, or the server is shutting down. Try again later.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
-          example:
-            error: the server is busy or shutting down
+          examples:
+            busy:
+              value:
+                error: the server is busy or shutting down
+            keyCheck:
+              value:
+                error: the API key could not be checked; try again later
     KratosError:
       description: Another error, with the status code from Kratos, or `500` for an unexpected server error.
       content:
@@ -805,7 +936,7 @@ components:
             - `0x4` (4): SendMessages, send messages
 
             Add the bits to combine them: ReadAccount and SendMessages is 5. The other bits are reserved.
-            The bits are stored but not enforced yet.
+            The bits limit which operations the token can use as an API key.
 
     UserTokenList:
       type: object
@@ -850,7 +981,7 @@ components:
             - `0x4` (4): SendMessages, send messages
 
             Add the bits to combine them: ReadAccount and SendMessages is 5. The other bits are reserved, and a
-            request with one of them is refused with `400`. The bits are stored but not enforced yet.
+            request with one of them is refused with `400`.
         description:
           type: [string, "null"]
           maxLength: 2048

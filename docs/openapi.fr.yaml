@@ -29,7 +29,7 @@ tags:
   - name: compte
     description: Créer et supprimer des comptes.
   - name: jetons
-    description: Gérer les jetons que les utilisateurs génèrent. Aucun point de terminaison ne les accepte encore.
+    description: Gérer les jetons que les utilisateurs génèrent, qui servent de clés d'API.
   - name: appareils
     description: Enregistrer les appareils qui reçoivent les notifications push.
   - name: messages
@@ -41,6 +41,7 @@ tags:
 
 security:
   - sessionToken: []
+  - apiKey: []
 
 paths:
   /v1/auth/register:
@@ -125,7 +126,9 @@ paths:
       tags: [authentification]
       operationId: logout
       summary: Révoquer la session
-      description: N'accepte aucun corps. Le jeton de session cesse de fonctionner.
+      description: N'accepte aucun corps. Le jeton de session cesse de fonctionner. Une clé d'API n'est pas acceptée.
+      security:
+        - sessionToken: []
       responses:
         "200":
           description: La session a été révoquée.
@@ -134,7 +137,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/LogoutResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/SessionUnauthorized"
         "503":
           $ref: "#/components/responses/KratosUnavailable"
         default:
@@ -145,7 +148,9 @@ paths:
       tags: [authentification]
       operationId: validateSession
       summary: Vérifier un jeton de session
-      description: N'accepte aucun corps.
+      description: N'accepte aucun corps. Une clé d'API n'est pas acceptée.
+      security:
+        - sessionToken: []
       responses:
         "200":
           description: La session est valide.
@@ -154,7 +159,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ValidateResponse"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/SessionUnauthorized"
         "503":
           $ref: "#/components/responses/KratosUnavailable"
         default:
@@ -166,9 +171,9 @@ paths:
       operationId: listTokens
       summary: Lister les jetons de l'utilisateur
       description: |
-        Liste tous les jetons de l'utilisateur de la session, triés par nom, y compris les jetons expirés. Les
-        jetons eux-mêmes ne sont pas renvoyés. Toutes les heures sont en secondes entières depuis le 1970-01-01
-        UTC.
+        Liste tous les jetons de l'utilisateur, triés par nom, y compris les jetons expirés. Les jetons
+        eux-mêmes ne sont pas renvoyés. Toutes les heures sont en secondes entières depuis le 1970-01-01 UTC.
+        Une clé d'API a besoin du droit d'accès ReadAccount.
       responses:
         "200":
           description: Les jetons de l'utilisateur, éventuellement aucun.
@@ -178,6 +183,8 @@ paths:
                 $ref: "#/components/schemas/UserTokenList"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenReadAccount"
         "500":
           description: La base de données a échoué; les jetons n'ont donc pas pu être lus.
           content:
@@ -193,10 +200,11 @@ paths:
       operationId: createToken
       summary: Créer un jeton
       description: |
-        Crée un jeton pour l'utilisateur de la session. Le jeton n'est renvoyé que dans cette réponse;
-        conservez-le dès maintenant. Un utilisateur peut avoir au plus 100 jetons, y compris les jetons
-        expirés. Aucun point de terminaison n'accepte encore ces jetons : leurs droits d'accès sont
-        enregistrés, mais ne sont pas appliqués.
+        Crée un jeton pour l'utilisateur. Le jeton n'est renvoyé que dans cette réponse; conservez-le dès
+        maintenant. Un utilisateur peut avoir au plus 100 jetons, y compris les jetons expirés. Une clé
+        d'API a besoin du droit d'accès WriteAccount, et peut créer un jeton avec n'importe quel droit
+        d'accès, y compris ceux qu'elle n'a pas. Une clé avec WriteAccount équivaut donc à un accès complet
+        au compte.
       requestBody:
         required: true
         content:
@@ -226,6 +234,8 @@ paths:
                 error: name must be a string of 1 to 2048 bytes without control characters
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "409":
           description: |
             L'utilisateur a déjà un jeton avec ce nom, ou a déjà 100 jetons. Les jetons expirés comptent. Aussi
@@ -254,7 +264,7 @@ paths:
       tags: [jetons]
       operationId: deleteToken
       summary: Supprimer un jeton
-      description: N'accepte aucun corps. Le jeton cesse aussitôt de fonctionner.
+      description: N'accepte aucun corps. Le jeton cesse aussitôt de fonctionner. Une clé d'API a besoin du droit d'accès WriteAccount.
       parameters:
         - name: token-id
           in: path
@@ -267,6 +277,8 @@ paths:
           description: Le jeton a été supprimé.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "404":
           description: L'identifiant est mal formé ou inconnu, ou le jeton appartient à un autre utilisateur.
           content:
@@ -290,11 +302,12 @@ paths:
     delete:
       tags: [compte]
       operationId: deleteAccount
-      summary: Supprimer le compte de la session
+      summary: Supprimer le compte de l'utilisateur
       description: |
         N'accepte aucun corps. Retire d'abord tous les appareils enregistrés et les jetons de l'utilisateur,
         puis supprime le compte. Si une étape ultérieure échoue, les appareils et jetons déjà retirés le
-        restent. Aucun jeton ne peut être créé pendant la suppression du compte.
+        restent. Aucun jeton ne peut être créé pendant la suppression du compte. Une clé d'API a besoin du
+        droit d'accès WriteAccount.
       responses:
         "200":
           description: Le compte, ses appareils et ses jetons ont été supprimés.
@@ -304,6 +317,8 @@ paths:
                 $ref: "#/components/schemas/DeleteAccountResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "500":
           description: Les appareils ou les jetons n'ont pas pu être lus ou retirés. Le compte n'a pas été supprimé.
           content:
@@ -321,8 +336,8 @@ paths:
       operationId: listDevices
       summary: Lister les appareils de l'utilisateur
       description: |
-        Liste tous les appareils enregistrés pour l'utilisateur de la session. Le jeton de session doit être
-        envoyé dans l'en-tête `Authorization`.
+        Liste tous les appareils enregistrés pour l'utilisateur. Le jeton de session ou la clé d'API doit
+        être envoyé dans l'en-tête `Authorization`. Une clé d'API a besoin du droit d'accès ReadAccount.
       responses:
         "200":
           description: Les appareils de l'utilisateur, éventuellement aucun.
@@ -331,7 +346,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeviceList"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/DeviceUnauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenReadAccount"
         "500":
           description: Les appareils n'ont pas pu être lus, ou l'identifiant de l'utilisateur de la session n'est pas un UUID.
           content:
@@ -347,11 +364,12 @@ paths:
       operationId: registerDevice
       summary: Enregistrer un appareil
       description: |
-        Enregistre l'appareil pour l'utilisateur de la session, ou l'actualise s'il est déjà enregistré. Les
-        applications font cet appel à chaque démarrage, ce qui évite aussi l'expiration de l'appareil. Un
-        appareil peut être enregistré pour plusieurs utilisateurs.
+        Enregistre l'appareil pour l'utilisateur, ou l'actualise s'il est déjà enregistré. Les applications
+        font cet appel à chaque démarrage, ce qui évite aussi l'expiration de l'appareil. Un appareil peut
+        être enregistré pour plusieurs utilisateurs. Une clé d'API a besoin du droit d'accès WriteAccount.
       security:
         - sessionToken: []
+        - apiKey: []
         - {}
       requestBody:
         required: true
@@ -365,7 +383,9 @@ paths:
         "400":
           $ref: "#/components/responses/InvalidDeviceRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/DeviceBodyUnauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "413":
           $ref: "#/components/responses/BodyTooLarge"
         "503":
@@ -377,10 +397,11 @@ paths:
       operationId: removeDevice
       summary: Retirer un appareil
       description: |
-        Retire l'appareil de l'utilisateur de la session. Les autres utilisateurs enregistrés sur le même
-        appareil le conservent. Ce `DELETE` a besoin d'un corps.
+        Retire l'appareil de l'utilisateur. Les autres utilisateurs enregistrés sur le même appareil le
+        conservent. Ce `DELETE` a besoin d'un corps. Une clé d'API a besoin du droit d'accès WriteAccount.
       security:
         - sessionToken: []
+        - apiKey: []
         - {}
       requestBody:
         required: true
@@ -394,7 +415,9 @@ paths:
         "400":
           $ref: "#/components/responses/InvalidDeviceRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/DeviceBodyUnauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenWriteAccount"
         "404":
           description: L'appareil n'est pas enregistré pour cet utilisateur.
           content:
@@ -416,9 +439,9 @@ paths:
       operationId: sendMessage
       summary: Envoyer une notification push à tous les appareils d'un utilisateur
       description: |
-        La session doit appartenir à l'utilisateur indiqué dans le chemin; les utilisateurs ne peuvent donc
-        envoyer qu'à leurs propres appareils. L'envoi se fait seulement aux appareils Android; les appareils
-        iOS sont ignorés.
+        La session ou la clé d'API doit appartenir à l'utilisateur indiqué dans le chemin; les utilisateurs
+        ne peuvent donc envoyer qu'à leurs propres appareils. Une clé d'API a besoin du droit d'accès
+        SendMessages. L'envoi se fait seulement aux appareils Android; les appareils iOS sont ignorés.
       parameters:
         - name: user-id
           in: path
@@ -461,8 +484,8 @@ paths:
                 error: data values must be strings
         "401":
           description: |
-            Le jeton de session est absent, mal formé ou non valide, ou il appartient à un autre utilisateur que
-            celui indiqué dans le chemin.
+            Le jeton de session ou la clé d'API est absent, mal formé ou non valide, ou il appartient à un
+            autre utilisateur que celui indiqué dans le chemin.
           headers:
             WWW-Authenticate:
               $ref: "#/components/headers/BearerChallenge"
@@ -470,8 +493,21 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-              example:
-                error: "Session token doesn't match userId"
+              examples:
+                missing:
+                  value:
+                    error: a valid session token or API key is required
+                invalidKey:
+                  value:
+                    error: the API key is not valid
+                otherUserSession:
+                  value:
+                    error: "Session token doesn't match userId"
+                otherUserKey:
+                  value:
+                    error: the API key does not belong to userId
+        "403":
+          $ref: "#/components/responses/ForbiddenSendMessages"
         "413":
           $ref: "#/components/responses/BodyTooLarge"
         "503":
@@ -532,7 +568,17 @@ components:
       description: |
         Le `session_token` de `POST /v1/auth/login` : de 1 à 8192 caractères ASCII visibles.
         `PUT /v1/devices` et `DELETE /v1/devices` l'acceptent aussi dans le corps, sous le nom
-        `session_token`; l'en-tête a priorité lorsque les deux sont présents.
+        `session_token`; l'en-tête a priorité lorsque les deux sont présents. Une clé d'API n'est pas
+        acceptée dans le corps.
+
+    apiKey:
+      type: http
+      scheme: bearer
+      description: |
+        Un jeton que l'utilisateur a généré avec `POST /v1/auth/tokens` : `qkp_` suivi de 43 lettres et
+        chiffres. Chaque opération indique le droit d'accès dont la clé a besoin; aucun droit n'en inclut
+        un autre, et une session les a tous. Une clé est acceptée seulement dans l'en-tête
+        `Authorization`. Une clé avec WriteAccount équivaut à un accès complet au compte.
 
   headers:
     BearerChallenge:
@@ -551,7 +597,7 @@ components:
           example:
             error: device_token must be a string of 1 to 2048 visible ASCII characters
     Unauthorized:
-      description: Le jeton de session est absent, mal formé ou non valide.
+      description: Le jeton de session ou la clé d'API est absent, mal formé ou non valide.
       headers:
         WWW-Authenticate:
           $ref: "#/components/headers/BearerChallenge"
@@ -559,8 +605,88 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value:
+                error: a valid session token or API key is required
+            invalidKey:
+              value:
+                error: the API key is not valid
+    DeviceUnauthorized:
+      description: Le jeton de session ou la clé d'API est absent, mal formé ou non valide.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerChallenge"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value:
+                error: a session token or an API key is required
+            invalidKey:
+              value:
+                error: the API key is not valid
+    DeviceBodyUnauthorized:
+      description: Le jeton de session ou la clé d'API est absent, mal formé ou non valide, ou une clé a été envoyée comme `session_token`.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerChallenge"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value:
+                error: a session token or an API key is required
+            invalidKey:
+              value:
+                error: the API key is not valid
+            keyInBody:
+              value:
+                error: an API key must be sent in the Authorization header, not as session_token
+    SessionUnauthorized:
+      description: Le jeton de session est absent, mal formé ou non valide, ou une clé d'API a été envoyée.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerChallenge"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value:
+                error: a valid session token is required
+            key:
+              value:
+                error: "an API key cannot be used here; a session token is required"
+    ForbiddenReadAccount:
+      description: La clé d'API n'a pas le droit d'accès ReadAccount.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
           example:
-            error: a valid session token is required
+            error: the API key lacks the ReadAccount permission
+    ForbiddenWriteAccount:
+      description: La clé d'API n'a pas le droit d'accès WriteAccount.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: the API key lacks the WriteAccount permission
+    ForbiddenSendMessages:
+      description: La clé d'API n'a pas le droit d'accès SendMessages.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: the API key lacks the SendMessages permission
     BodyTooLarge:
       description: Le corps dépasse 65536 octets. Cette réponse n'a pas de corps, et la connexion est fermée.
     KratosUnavailable:
@@ -571,14 +697,19 @@ components:
             $ref: "#/components/schemas/Error"
     Unavailable:
       description: |
-        Kratos ou la base de données n'est pas disponible, trop de requêtes sont en cours, ou le serveur
-        s'arrête. Réessayez plus tard.
+        Kratos ou la base de données n'est pas disponible, la clé d'API n'a pas pu être vérifiée, trop de
+        requêtes sont en cours, ou le serveur s'arrête. Réessayez plus tard.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
-          example:
-            error: the server is busy or shutting down
+          examples:
+            busy:
+              value:
+                error: the server is busy or shutting down
+            keyCheck:
+              value:
+                error: the API key could not be checked; try again later
     KratosError:
       description: Une autre erreur, avec le code d'état de Kratos, ou `500` pour une erreur inattendue du serveur.
       content:
@@ -810,7 +941,7 @@ components:
             - `0x4` (4) : SendMessages, envoyer des messages
 
             Additionnez les bits pour les combiner : ReadAccount et SendMessages donnent 5. Les autres bits sont
-            réservés. Les bits sont enregistrés, mais ne sont pas encore appliqués.
+            réservés. Les bits limitent les opérations que le jeton permet d'effectuer comme clé d'API.
 
     UserTokenList:
       type: object
@@ -855,8 +986,7 @@ components:
             - `0x4` (4) : SendMessages, envoyer des messages
 
             Additionnez les bits pour les combiner : ReadAccount et SendMessages donnent 5. Les autres bits sont
-            réservés, et une requête qui en contient un est refusée avec `400`. Les bits sont enregistrés, mais
-            ne sont pas encore appliqués.
+            réservés, et une requête qui en contient un est refusée avec `400`.
         description:
           type: [string, "null"]
           maxLength: 2048

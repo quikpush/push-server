@@ -51,13 +51,27 @@ Bodies are JSON, up to 64 KB. Errors are answered with `{"error": "<reason>"}`, 
 | `POST /v1/auth/logout` | None | `200` with `session_token` and `success`. The token stops working. |
 | `DELETE /v1/users/me` | None | `200` with `identity_id` and `success`. Deletes the account, its devices and its tokens. |
 
-The last three need `Authorization: Bearer <session token>`. The `identity_id` is the
-user's UUID.
+The last three need `Authorization: Bearer <session token>`. `DELETE /v1/users/me` also takes
+an API key with WriteAccount (see "Tokens"). The `identity_id` is the user's UUID.
 
 ### Tokens
 
 Users can generate tokens of their own, each with a name, permissions, and optionally a
-description and an expiry. **No endpoint accepts these tokens yet.**
+description and an expiry. They work as API keys: send one as `Authorization: Bearer <token>`
+instead of a session token. The permissions of a key say what it may do:
+
+| Permission | Endpoints |
+|------------|-----------|
+| `0x1` ReadAccount | `GET /v1/devices`, `GET /v1/auth/tokens` |
+| `0x2` WriteAccount | `PUT /v1/devices`, `DELETE /v1/devices`, `POST /v1/auth/tokens`, `DELETE /v1/auth/tokens/<token id>`, `DELETE /v1/users/me` |
+| `0x4` SendMessages | `POST /v1/users/<user uuid>/messages` |
+
+No permission includes another. A session has all of them. `POST /v1/auth/logout` and
+`POST /v1/auth/validate` take a session token only.
+
+**A key with WriteAccount amounts to full access to the account:** it can create keys with any
+permission, including ones it does not have, and it can delete the account. Keys of a user who is
+disabled in Kratos keep working until they are removed.
 
 | Request | Body | Answer |
 |---------|------|--------|
@@ -65,13 +79,12 @@ description and an expiry. **No endpoint accepts these tokens yet.**
 | `POST /v1/auth/tokens` | `{"name": "...", "permissions": 0, "description": "...", "expires_at": 1893456000}` | `201` with `id` and `token`, and `Cache-Control: no-store`. |
 | `DELETE /v1/auth/tokens/<token id>` | None | `204`. The token stops working at once. |
 
-All three need `Authorization: Bearer <session token>`, the session token from Kratos and
-not one of these tokens.
+All three need `Authorization: Bearer <session token or API key>`.
 
 | Field | Meaning |
 |-------|---------|
 | `name` | Required. 1 to 2048 bytes without control characters, unique for the user. |
-| `permissions` | Required. An integer from 0 to 7, a bit field: `0x1` (1) ReadAccount, `0x2` (2) WriteAccount, `0x4` (4) SendMessages. Add the bits to combine them. The other bits are reserved, and a token that asks for one is refused with `400`. The bits are stored but not enforced yet. |
+| `permissions` | Required. An integer from 0 to 7, a bit field: `0x1` (1) ReadAccount, `0x2` (2) WriteAccount, `0x4` (4) SendMessages. Add the bits to combine them. The other bits are reserved, and a token that asks for one is refused with `400`. |
 | `description` | Optional. Up to 2048 bytes without control characters, and may be empty. `null` is the same as leaving it out. |
 | `expires_at` | Optional. Must be in the future. When left out or `null`, the token never expires. |
 
@@ -94,20 +107,20 @@ Called by the app at every start, which also keeps the device from expiring.
 
 ```
 PUT /v1/devices
-Authorization: Bearer <session token>
+Authorization: Bearer <session token or API key>
 
 {"device_token": "<FCM token>", "platform": "android", "device_name": "Pixel 8"}
 ```
 
 `platform` is `android` or `ios`. `device_name` is optional and defaults to `Unknown`.
 The session token can also be sent in the body as `session_token`; the header wins when both are
-there. The answer is `204`.
+there. An API key is accepted in the header only. The answer is `204`.
 
 ### Remove a device
 
 ```
 DELETE /v1/devices
-Authorization: Bearer <session token>
+Authorization: Bearer <session token or API key>
 
 {"device_token": "<FCM token>"}
 ```
@@ -116,12 +129,13 @@ The answer is `204`, or `404` when the device is not registered for this user.
 
 ### Send a push
 
-Called with a session token of the user in the path, so users can only send to their own
-devices.
+Called with a session token or an API key of the user in the path, so users can only send to
+their own devices. A backend would use a key that has only SendMessages:
+`Authorization: Bearer qkp_...`.
 
 ```
 POST /v1/users/<user uuid>/messages
-Authorization: Bearer <session token>
+Authorization: Bearer <session token or API key>
 
 {"data": {"type": "new_mail"}, "exclude_device_token": "<FCM token>", "wait": false}
 ```
@@ -140,10 +154,15 @@ to FCM. A skipped one is an iOS device.
 | Code | Meaning |
 |------|---------|
 | `400` | The body is invalid, or the username or password is wrong. |
-| `401` | The session token is missing or invalid, or belongs to another user. |
+| `401` | The session token or API key is missing or invalid, or belongs to another user. Also a key on logout or validate, or in `session_token`. |
+| `403` | The API key lacks the permission that the endpoint needs. |
 | `413` | The body is too large. |
 | `500` | An unexpected error, a database error in a token request, or the devices or tokens of an account could not be removed. |
-| `503` | The database or Kratos is not available, too many requests are in progress, or the server is shutting down. Try again later. |
+| `503` | The database or Kratos is not available, an API key could not be checked, too many requests are in progress, or the server is shutting down. Try again later. |
+
+The caller and its permission are checked before the body, so a refused caller gets no errors
+about the body. The exception is `PUT` and `DELETE /v1/devices` without a bearer token in the
+header: their body is read first, because it holds the session token.
 
 Other errors from Kratos keep their status code, such as `409` for a username that is
 already taken.

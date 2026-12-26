@@ -56,7 +56,7 @@ class HttpApi final
 public:
     /**
      * @param pushServer Does the work.
-     * @param apiKey The key that backends send pushes with.
+     * @param apiKey server.api_key, which is not used yet. It is not one of the API keys that users generate.
      * @param maxPendingSends How many sends may be in progress, in the background or waited for, before new ones are
      *                        refused. The same limit applies separately to device and token
      *                        requests together.
