@@ -192,7 +192,7 @@ paths:
       description: |
         Creates a token for the user of the session. The token is returned only in this answer, so store it
         now. A user can have at most 100 tokens, expired ones included. No endpoint accepts these tokens
-        yet.
+        yet: their permissions are stored but not enforced.
       requestBody:
         required: true
         content:
@@ -794,7 +794,15 @@ components:
           type: integer
           minimum: 0
           maximum: 65535
-          description: The permissions of the token. No bit has a defined meaning yet.
+          description: |
+            The permissions of the token, a bit field:
+
+            - `0x1` (1): ReadAccount, read the account
+            - `0x2` (2): WriteAccount, write the account
+            - `0x4` (4): SendMessages, send messages
+
+            Add the bits to combine them: ReadAccount and SendMessages is 5. The other bits are reserved.
+            The bits are stored but not enforced yet.
 
     UserTokenList:
       type: object
@@ -816,7 +824,7 @@ components:
             - id: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
               name: backup script
               created_at: 1767225600
-              permissions: 0
+              permissions: 4
 
     CreateTokenRequest:
       type: object
@@ -831,7 +839,15 @@ components:
           type: integer
           minimum: 0
           maximum: 65535
-          description: The permissions of the token. No bit has a defined meaning yet.
+          description: |
+            The permissions of the token, a bit field:
+
+            - `0x1` (1): ReadAccount, read the account
+            - `0x2` (2): WriteAccount, write the account
+            - `0x4` (4): SendMessages, send messages
+
+            Add the bits to combine them: ReadAccount and SendMessages is 5. The other bits are reserved.
+            The bits are stored but not enforced yet.
         description:
           type: [string, "null"]
           maxLength: 2048
@@ -844,7 +860,7 @@ components:
             When absent or `null`, the token never expires.
       examples:
         - name: backup script
-          permissions: 0
+          permissions: 4
           description: Runs every night
           expires_at: 1893456000
 
