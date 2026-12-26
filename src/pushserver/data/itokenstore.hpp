@@ -110,8 +110,9 @@ public:
 
     /**
      * @brief Removes every token of a user, which stop working at once, and in the same step marks the user as being
-     *        deleted, so that CreateToken() refuses them. The mark stays until CancelOwnerDeletion(), or for good once
-     *        CompleteOwnerDeletion() has recorded it. A user who is already marked is marked anew, as not completed.
+     *        deleted, so that CreateToken() refuses them. CancelOwnerDeletion() removes the mark unless
+     *        CompleteOwnerDeletion() has recorded it as completed. A user who is already marked is marked anew, as not
+     *        completed, even if the mark was completed.
      * @return Whether it worked, also when there was nothing to remove. On false nothing was changed.
      */
     [[nodiscard]] virtual drogon::Task<bool> RemoveTokens(uuids::uuid owner) = 0;

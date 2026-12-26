@@ -1234,6 +1234,19 @@ TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount records the completion when K
     CHECK(CreateToken(ALICE_TOKEN)->statusCode() == drogon::k409Conflict);
 }
 
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount keeps the account when Kratos gives no usable response", "[http]")
+{
+    // KratosClient reports this as a false result without an error
+    m_Kratos.FailRequests("DELETE", "/admin/identities", 0, "");
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k400BadRequest);
+    CHECK(ParseBody(response)["success"] == false);
+    CHECK_FALSE(m_TokenStore->IsOwnerDeleted(m_AliceId));
+    CHECK(IsSuccess(CreateToken(ALICE_TOKEN)));
+}
+
 TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount records that the deletion completed", "[http]")
 {
     REQUIRE(DeleteAccountAsAlice()->statusCode() == drogon::k200OK);
