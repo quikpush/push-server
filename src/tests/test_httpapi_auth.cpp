@@ -1107,6 +1107,40 @@ TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 400 for a name that is to
     CHECK(IsSuccess(CreateToken(ALICE_TOKEN, std::string(2048, 'a'))));
 }
 
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken stores every combination of the defined permission bits", "[http]")
+{
+    const uint16_t permissions = GENERATE(uint16_t{ 0 }, uint16_t{ 1 }, uint16_t{ 2 }, uint16_t{ 4 }, uint16_t{ 7 });
+    CAPTURE(permissions);
+    const nlohmann::json body = { { "name", TOKEN_NAME }, { "permissions", permissions } };
+
+    CHECK(Call(m_Api, TokenEndpoint::Create, CreateBearerRequest(ALICE_TOKEN, body.dump()))->statusCode() == drogon::k201Created);
+
+    CHECK(ParseBody(GetTokens(ALICE_TOKEN)).at(TOKENS_FIELD).at(0).at("permissions") == permissions);
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 400 for undefined or out of range permissions and creates nothing", "[http]")
+{
+    for (const char* const value : { "8", "9", "65535", "65536", "-1" })
+    {
+        CAPTURE(value);
+        const std::string body = std::string(R"({"name":"ci","permissions":)") + value + "}";
+        const drogon::HttpResponsePtr response = Call(m_Api, TokenEndpoint::Create, CreateBearerRequest(ALICE_TOKEN, body));
+
+        CHECK(response->statusCode() == drogon::k400BadRequest);
+        CHECK(HasErrorMessage(response));
+    }
+
+    CHECK(RequireTokenIds(ALICE_TOKEN).empty());
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "GetTokens lists a stored token that has undefined permission bits", "[http]")
+{
+    // Such tokens could be created before the API refused these bits
+    REQUIRE(drogon::sync_wait(m_TokenStore->CreateToken(m_AliceId, NewUserToken{ .Name = TOKEN_NAME, .Permissions = 65535 })).has_value());
+
+    CHECK(ParseBody(GetTokens(ALICE_TOKEN)).at(TOKENS_FIELD).at(0).at("permissions") == 65535);
+}
+
 TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount removes all tokens of the user and leaves other users alone", "[http]")
 {
     const std::string aliceSecret = RequireCreatedToken(ALICE_TOKEN).at(TOKEN_SECRET_FIELD).get<std::string>();

@@ -844,7 +844,7 @@ components:
         permissions:
           type: integer
           minimum: 0
-          maximum: 65535
+          maximum: 7
           description: |
             Les droits d'accès du jeton, sous forme de champ de bits :
 
@@ -853,7 +853,8 @@ components:
             - `0x4` (4) : SendMessages, envoyer des messages
 
             Additionnez les bits pour les combiner : ReadAccount et SendMessages donnent 5. Les autres bits sont
-            réservés. Les bits sont enregistrés, mais ne sont pas encore appliqués.
+            réservés, et une requête qui en contient un est refusée avec `400`. Les bits sont enregistrés, mais
+            ne sont pas encore appliqués.
         description:
           type: [string, "null"]
           maxLength: 2048

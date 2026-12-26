@@ -137,11 +137,11 @@ std::expected<NewUserToken, Error> ParseTokenWithName(const std::string& value)
 TEST_CASE("ParseNewUserTokenRequest reads every field and leaves optional ones empty", "[http]")
 {
     const int64_t expiresAt = SecondsFromNow(std::chrono::hours(1));
-    const std::expected<NewUserToken, Error> full = ParseNewUserTokenRequest(R"({"name":"ci","description":"For the build","permissions":65535,"expires_at":)" + std::to_string(expiresAt) + "}");
+    const std::expected<NewUserToken, Error> full = ParseNewUserTokenRequest(R"({"name":"ci","description":"For the build","permissions":7,"expires_at":)" + std::to_string(expiresAt) + "}");
     REQUIRE(full.has_value());
     CHECK(full->Name == "ci");
     CHECK(full->Description == "For the build");
-    CHECK(full->Permissions == 65535);
+    CHECK(full->Permissions == 7);
     REQUIRE(full->ExpiresAt.has_value());
     CHECK(full->ExpiresAt->time_since_epoch() == std::chrono::seconds(expiresAt));
 
@@ -230,6 +230,29 @@ TEST_CASE("ParseNewUserTokenRequest rejects permissions outside 16 bits", "[http
     {
         CAPTURE(value);
         CHECK_FALSE(ParseNewUserTokenRequest(std::string(R"({"name":"ci","permissions":)") + value + "}").has_value());
+    }
+}
+
+TEST_CASE("ParseNewUserTokenRequest accepts every combination of the defined permission bits", "[http]")
+{
+    for (const uint16_t permissions : { 0, 1, 2, 3, 4, 5, 6, 7 })
+    {
+        CAPTURE(permissions);
+        const std::expected<NewUserToken, Error> request = ParseNewUserTokenRequest(R"({"name":"ci","permissions":)" + std::to_string(permissions) + "}");
+        REQUIRE(request.has_value());
+        CHECK(request->Permissions == permissions);
+    }
+}
+
+TEST_CASE("ParseNewUserTokenRequest rejects permission bits without a meaning", "[http]")
+{
+    // The first undefined bit, alone and with each defined one, the highest bit and all of them
+    for (const char* const value : { "8", "9", "10", "12", "15", "32768", "65535" })
+    {
+        CAPTURE(value);
+        const std::expected<NewUserToken, Error> request = ParseNewUserTokenRequest(std::string(R"({"name":"ci","permissions":)") + value + "}");
+        REQUIRE_FALSE(request.has_value());
+        CHECK(request.error().Message.contains("permissions"));
     }
 }
 

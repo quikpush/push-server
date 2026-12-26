@@ -838,7 +838,7 @@ components:
         permissions:
           type: integer
           minimum: 0
-          maximum: 65535
+          maximum: 7
           description: |
             The permissions of the token, a bit field:
 
@@ -846,8 +846,8 @@ components:
             - `0x2` (2): WriteAccount, write the account
             - `0x4` (4): SendMessages, send messages
 
-            Add the bits to combine them: ReadAccount and SendMessages is 5. The other bits are reserved.
-            The bits are stored but not enforced yet.
+            Add the bits to combine them: ReadAccount and SendMessages is 5. The other bits are reserved, and a
+            request with one of them is refused with `400`. The bits are stored but not enforced yet.
         description:
           type: [string, "null"]
           maxLength: 2048
