@@ -6,6 +6,7 @@
 
 #include <pushserver/http/cors.hpp>
 #include <pushserver/http/requests.hpp>
+#include <pushserver/http/routes.hpp>
 #include <pushserver/kratos/kratosclient.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/operationlimiter.hpp>
@@ -14,9 +15,13 @@
 #include <drogon/HttpRequest.h>
 #include <drogon/HttpResponse.h>
 #include <drogon/utils/coroutine.h>
+#include <stduuid/uuid.h>
 
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace QuikPush
@@ -25,6 +30,19 @@ namespace QuikPush
 class Logger;
 class IPushDeviceStore;
 class ITokenStore;
+
+/**
+ * @brief Who sent an authenticated request.
+ */
+struct Caller
+{
+    std::optional<uuids::uuid> Owner; // empty only on logout and validate, for an identity id that is not a UUID
+    std::string Credential;           // "session"
+    uint16_t Permissions = 0;         // TokenPermission bits
+    std::string IdentityId;           // as Kratos gave it
+    std::string SessionId;
+    std::string SessionToken; // never log it
+};
 
 /**
  * @brief The server's HTTP endpoints. Each checks the caller, parses the request and hands it to PushServer.
@@ -122,8 +140,13 @@ public:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
 
 private:
-    [[nodiscard]] drogon::Task<std::expected<uuids::uuid, drogon::HttpResponsePtr>> ExtractUuid(drogon::HttpRequestPtr request, std::string_view userIdText = "");
-    [[nodiscard]] drogon::Task<std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr>> ExtractUuidAndSession(drogon::HttpRequestPtr request, std::string_view userIdText = "");
+    /**
+     * @brief Finds out who sent the request, with the session token in the Authorization header or else in the body.
+     * @param route Selects the error answers.
+     * @param bodyToken The session_token of the body, on the routes that take one there.
+     * @return The caller, or the response that refuses the request.
+     */
+    [[nodiscard]] drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> Authenticate(drogon::HttpRequestPtr request, Route route, std::optional<std::string> bodyToken = std::nullopt);
 
 private:
     /**
