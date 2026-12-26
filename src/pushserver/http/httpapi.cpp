@@ -711,7 +711,11 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
     }
 
     std::expected<std::string, TokenCreateError> token = co_await m_TokenStore->CreateToken(*userId, *newTokenRequest);
-    if (!token.has_value() && token.error() == TokenCreateError::DuplicateName)
+    if (!token.has_value() && token.error() == TokenCreateError::OwnerDeleted)
+    {
+        co_return CreateErrorResponse(drogon::k409Conflict, "The account is being deleted, so no token can be created.");
+    }
+    else if (!token.has_value() && token.error() == TokenCreateError::DuplicateName)
     {
         co_return CreateErrorResponse(drogon::k409Conflict, fmt::format("A token with the name '{}' already exists.", newTokenRequest->Name));
     }
@@ -793,33 +797,48 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
         co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'. Account not deleted.", session->Identity.Id));
     }
 
+    // Held to the end, so that shutdown waits for the writes that follow the deletion of the identity
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
     {
-        const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
-        if (!slot.has_value())
-        {
-            co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
-        }
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
 
-        bool failedToRemoveDevice = false;
-        for (const PushDevice& device : *devices)
-        {
-            const PushDeviceRemoveResult removeResult = co_await m_DeviceStore->RemoveDevice(userId, device.DeviceToken);
-            failedToRemoveDevice |= removeResult == PushDeviceRemoveResult::Failed;
-        }
+    bool failedToRemoveDevice = false;
+    for (const PushDevice& device : *devices)
+    {
+        const PushDeviceRemoveResult removeResult = co_await m_DeviceStore->RemoveDevice(userId, device.DeviceToken);
+        failedToRemoveDevice |= removeResult == PushDeviceRemoveResult::Failed;
+    }
 
-        if (failedToRemoveDevice)
-        {
-            co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove one or more devices from '{}'. Account not deleted.", session->Identity.Id));
-        }
+    if (failedToRemoveDevice)
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove one or more devices from '{}'. Account not deleted.", session->Identity.Id));
+    }
 
-        // Before the identity, because nobody could remove the tokens afterwards and they would stay valid
-        if (!co_await m_TokenStore->RemoveTokens(userId))
-        {
-            co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove the tokens of '{}'. Account not deleted.", session->Identity.Id));
-        }
+    // Before the identity, because nobody could remove the tokens afterwards and they would stay valid
+    if (!co_await m_TokenStore->RemoveTokens(userId))
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove the tokens of '{}'. Account not deleted.", session->Identity.Id));
     }
 
     const KratosResult<bool> result = m_Kratos.DeleteIdentity(session->Identity.Id);
+
+    // RemoveTokens() stopped new tokens; that is lifted for an account that is kept. A 404 means that the identity is
+    // already gone, so the account is not kept. A failed write does not change what happened to the account, so it does
+    // not change the answer either.
+    if ((result.Success() && *result) || (!result.Success() && result.Error.Code == drogon::k404NotFound))
+    {
+        if (!co_await m_TokenStore->CompleteOwnerDeletion(userId))
+        {
+            m_Logger.Error("[account] Failed to record that the account of {} was deleted", uuids::to_string(userId));
+        }
+    }
+    else if (!co_await m_TokenStore->CancelOwnerDeletion(userId))
+    {
+        m_Logger.Error("[account] Failed to let {} create tokens again after the account was not deleted", uuids::to_string(userId));
+    }
+
     if (!result.Success())
     {
         const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(result.Error.Code);

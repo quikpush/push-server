@@ -44,6 +44,10 @@ constexpr const char* TOKEN_COLUMNS =
     "(EXTRACT(EPOCH FROM expires_at) * 1000000)::bigint AS expires_at_micros, "
     "(EXTRACT(EPOCH FROM last_used) * 1000000)::bigint AS last_used_micros";
 
+// Makes CreateToken(), RemoveTokens() and CompleteOwnerDeletion() for one user take turns. Always a statement of its own, because the statements
+// after it must not take their snapshot before the lock is held.
+constexpr const char* LOCK_OWNER_SQL = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+
 std::optional<std::chrono::system_clock::time_point> ReadTime(const drogon::orm::Field& micros)
 {
     if (micros.isNull())
@@ -134,14 +138,22 @@ std::expected<void, Error> TokenRepository::CreateTable()
         "PRIMARY KEY (owner, token_hash), "
         "UNIQUE (owner, name))";
 
+    // A row refuses new tokens for its owner, whose account is being deleted or, once completed_at is set, is gone
+    const std::string createDeletedOwnersSql =
+        "CREATE TABLE IF NOT EXISTS deleted_owners ("
+        "owner UUID PRIMARY KEY, "
+        "started_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+        "completed_at TIMESTAMPTZ)";
+
     try
     {
         static_cast<void>(m_Client->execSqlSync(createSql));
+        static_cast<void>(m_Client->execSqlSync(createDeletedOwnersSql));
         return {};
     }
     catch (const drogon::orm::DrogonDbException& e)
     {
-        return std::unexpected(Error{ std::format("could not create the tokens table: {}", e.base().what()) });
+        return std::unexpected(Error{ std::format("could not create the token tables: {}", e.base().what()) });
     }
 }
 
@@ -163,9 +175,9 @@ drogon::Task<std::expected<std::string, TokenCreateError>> TokenRepository::Crea
         expiresAtMicros = std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(token.ExpiresAt->time_since_epoch()).count());
     }
 
-    // Makes simultaneous calls for one user take turns, or they could all count the same tokens and exceed the limit.
-    // A statement of its own, because the insert must not start counting before it has the lock.
-    const std::string lockSql = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+    // The lock keeps simultaneous calls from all counting the same tokens and exceeding the limit, and keeps a token
+    // from being stored after RemoveTokens() has deleted the others
+    const std::string findDeletionSql = "SELECT 1 FROM deleted_owners WHERE owner = $1::uuid";
     const std::string insertSql = std::format(
         "INSERT INTO tokens (token_hash, owner, name, description, expires_at, permissions) "
         "SELECT $1::text, $2::uuid, $3::text, $4::text, 'epoch'::timestamptz + $5::bigint * INTERVAL '1 microsecond', $6::integer "
@@ -178,7 +190,12 @@ drogon::Task<std::expected<std::string, TokenCreateError>> TokenRepository::Crea
     {
         std::shared_ptr<drogon::orm::Transaction> transaction = co_await m_Client->newTransactionCoro();
         transaction->setTimeout(QUERY_TIMEOUT_SECONDS);
-        static_cast<void>(co_await transaction->execSqlCoro(lockSql, identity));
+        static_cast<void>(co_await transaction->execSqlCoro(LOCK_OWNER_SQL, identity));
+        const drogon::orm::Result deletion = co_await transaction->execSqlCoro(findDeletionSql, identity);
+        if (!deletion.empty())
+        {
+            co_return std::unexpected(TokenCreateError::OwnerDeleted);
+        }
         const drogon::orm::Result result = co_await transaction->execSqlCoro(insertSql, *hash, identity, token.Name, token.Description, expiresAtMicros, std::to_string(token.Permissions));
         if (result.affectedRows() == 0)
         {
@@ -287,8 +304,16 @@ drogon::Task<TokenRemoveResult> TokenRepository::RemoveToken(uuids::uuid owner, 
 
 drogon::Task<bool> TokenRepository::RemoveTokens(uuids::uuid owner)
 {
+    const char* const markSql =
+        "INSERT INTO deleted_owners (owner) VALUES ($1::uuid) "
+        "ON CONFLICT (owner) DO UPDATE SET started_at = now(), completed_at = NULL";
+    co_return co_await MarkOwnerAndRemoveTokens(owner, markSql, "remove the tokens");
+}
+
+drogon::Task<bool> TokenRepository::CancelOwnerDeletion(uuids::uuid owner)
+{
     const std::string identity = uuids::to_string(owner);
-    const std::string deleteSql = "DELETE FROM tokens WHERE owner = $1::uuid";
+    const std::string deleteSql = "DELETE FROM deleted_owners WHERE owner = $1::uuid AND completed_at IS NULL";
 
     try
     {
@@ -297,7 +322,45 @@ drogon::Task<bool> TokenRepository::RemoveTokens(uuids::uuid owner)
     }
     catch (const drogon::orm::DrogonDbException& e)
     {
-        m_Logger.Error("[tokens] Failed to remove the tokens of {}: {}", identity, e.base().what());
+        m_Logger.Error("[tokens] Failed to cancel the deletion of {}: {}", identity, e.base().what());
+    }
+
+    co_return false;
+}
+
+drogon::Task<bool> TokenRepository::CompleteOwnerDeletion(uuids::uuid owner)
+{
+    // Inserts too, because a simultaneous deletion that failed may have removed the mark
+    const char* const markSql =
+        "INSERT INTO deleted_owners (owner, completed_at) VALUES ($1::uuid, now()) "
+        "ON CONFLICT (owner) DO UPDATE SET completed_at = now()";
+    co_return co_await MarkOwnerAndRemoveTokens(owner, markSql, "complete the deletion");
+}
+
+drogon::Task<bool> TokenRepository::MarkOwnerAndRemoveTokens(uuids::uuid owner, const char* markSql, const char* action)
+{
+    const std::string identity = uuids::to_string(owner);
+    const std::string deleteSql = "DELETE FROM tokens WHERE owner = $1::uuid";
+
+    try
+    {
+        std::shared_ptr<drogon::orm::Transaction> transaction = co_await m_Client->newTransactionCoro();
+        transaction->setTimeout(QUERY_TIMEOUT_SECONDS);
+        static_cast<void>(co_await transaction->execSqlCoro(LOCK_OWNER_SQL, identity));
+        static_cast<void>(co_await transaction->execSqlCoro(markSql, identity));
+        static_cast<void>(co_await transaction->execSqlCoro(deleteSql, identity));
+
+        // The caller acts on the tokens being gone, so that must be certain
+        const bool isCommitted = co_await CommitAwaiter(std::move(transaction));
+        if (isCommitted)
+        {
+            co_return true;
+        }
+        m_Logger.Error("[tokens] Failed to commit while trying to {} of {}", action, identity);
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[tokens] Failed to {} of {}: {}", action, identity, e.base().what());
     }
 
     co_return false;

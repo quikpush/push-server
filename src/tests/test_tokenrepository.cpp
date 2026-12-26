@@ -103,6 +103,13 @@ protected:
         return *created;
     }
 
+    [[nodiscard]] TokenCreateError CreateError(const uuids::uuid& owner, const std::string& name)
+    {
+        const std::expected<std::string, TokenCreateError> created = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = name }));
+        REQUIRE_FALSE(created.has_value());
+        return created.error();
+    }
+
     [[nodiscard]] std::vector<UserToken> Find(const uuids::uuid& owner)
     {
         const std::optional<std::vector<UserToken>> tokens = drogon::sync_wait(m_Repository->FindTokens(owner));
@@ -456,6 +463,168 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "The token repository reports a blocked
 
     CHECK(Validate(secret).has_value());
     CHECK(Find(owner).size() == 1);
+    static_cast<void>(Create(owner, NewUserToken{ .Name = "after" })); // the failed RemoveTokens left no mark
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "CreateToken refuses a user after RemoveTokens until the deletion is cancelled", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    static_cast<void>(Create(owner, NewUserToken{ .Name = "ci" }));
+
+    REQUIRE(drogon::sync_wait(m_Repository->RemoveTokens(owner)));
+
+    CHECK(CreateError(owner, "ci") == TokenCreateError::OwnerDeleted);
+    CHECK(Find(owner).empty());
+    static_cast<void>(Create(NewUserId(), NewUserToken{ .Name = "ci" })); // other users are not affected
+
+    REQUIRE(drogon::sync_wait(m_Repository->CancelOwnerDeletion(owner)));
+    static_cast<void>(Create(owner, NewUserToken{ .Name = "ci" }));
+    CHECK(Find(owner).size() == 1);
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "A completed deletion cannot be cancelled", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    REQUIRE(drogon::sync_wait(m_Repository->RemoveTokens(owner)));
+    REQUIRE(drogon::sync_wait(m_Repository->CompleteOwnerDeletion(owner)));
+
+    CHECK(drogon::sync_wait(m_Repository->CancelOwnerDeletion(owner)));
+
+    CHECK(CreateError(owner, "ci") == TokenCreateError::OwnerDeleted);
+    CHECK(Find(owner).empty());
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "CompleteOwnerDeletion marks an unmarked user and removes their tokens", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    const uuids::uuid other = NewUserId();
+    const std::string secret = Create(owner, NewUserToken{ .Name = "ci" });
+    static_cast<void>(Create(other, NewUserToken{ .Name = "ci" }));
+
+    REQUIRE(drogon::sync_wait(m_Repository->CompleteOwnerDeletion(owner)));
+
+    CHECK(Find(owner).empty());
+    CHECK_FALSE(Validate(secret).has_value());
+    CHECK(CreateError(owner, "ci") == TokenCreateError::OwnerDeleted);
+    CHECK(Find(other).size() == 1);
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "A deletion that succeeds after a simultaneous one failed leaves no token", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    REQUIRE(drogon::sync_wait(m_Repository->RemoveTokens(owner))); // deletion A
+    REQUIRE(drogon::sync_wait(m_Repository->RemoveTokens(owner))); // deletion B
+    REQUIRE(drogon::sync_wait(m_Repository->CancelOwnerDeletion(owner))); // B fails
+    static_cast<void>(Create(owner, NewUserToken{ .Name = "ci" }));
+
+    REQUIRE(drogon::sync_wait(m_Repository->CompleteOwnerDeletion(owner))); // A succeeds
+
+    CHECK(Find(owner).empty());
+    CHECK(CreateError(owner, "ci") == TokenCreateError::OwnerDeleted);
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "A second RemoveTokens marks the user anew as not completed", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+    const std::string selectSql = "SELECT completed_at IS NOT NULL AS is_completed FROM deleted_owners WHERE owner = $1::uuid";
+
+    REQUIRE(drogon::sync_wait(m_Repository->RemoveTokens(owner)));
+    REQUIRE(drogon::sync_wait(m_Repository->CompleteOwnerDeletion(owner)));
+    drogon::orm::Result rows = client->execSqlSync(selectSql, uuids::to_string(owner));
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0]["is_completed"].as<bool>());
+
+    REQUIRE(drogon::sync_wait(m_Repository->RemoveTokens(owner)));
+    rows = client->execSqlSync(selectSql, uuids::to_string(owner));
+    REQUIRE(rows.size() == 1);
+    CHECK_FALSE(rows[0]["is_completed"].as<bool>());
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "A deleted user is refused as such even with a taken name or a full list", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    for (size_t i = 0; i < MAX_TOKENS_PER_USER; ++i)
+    {
+        static_cast<void>(Create(owner, NewUserToken{ .Name = std::to_string(i) }));
+    }
+    // Only the mark, because RemoveTokens would also remove the tokens
+    const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+    static_cast<void>(client->execSqlSync("INSERT INTO deleted_owners (owner) VALUES ($1::uuid)", uuids::to_string(owner)));
+
+    CHECK(CreateError(owner, "0") == TokenCreateError::OwnerDeleted);
+    CHECK(CreateError(owner, "extra") == TokenCreateError::OwnerDeleted);
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "A blocked deleted_owners table makes the deletion writes fail", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    REQUIRE(drogon::sync_wait(m_Repository->RemoveTokens(owner)));
+
+    const drogon::orm::DbClientPtr blocker = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+    {
+        const std::shared_ptr<drogon::orm::Transaction> transaction = blocker->newTransaction();
+        static_cast<void>(transaction->execSqlSync("LOCK TABLE deleted_owners IN ACCESS EXCLUSIVE MODE"));
+
+        CHECK_FALSE(drogon::sync_wait(m_Repository->CancelOwnerDeletion(owner)));
+        CHECK_FALSE(drogon::sync_wait(m_Repository->CompleteOwnerDeletion(owner)));
+    }
+}
+
+TEST_CASE_METHOD(TokenRepositoryFixture, "No token is left when CreateToken runs at the same time as RemoveTokens", "[database]")
+{
+    constexpr size_t creatorCount = 4;
+    constexpr size_t ownerCount = 40;
+    m_Options.Connections = creatorCount + 1;
+    m_Repository = std::make_unique<TokenRepository>(m_Options, m_Logger);
+
+    size_t created = 0;
+    size_t refused = 0;
+    for (size_t round = 0; round < ownerCount; ++round)
+    {
+        const uuids::uuid owner = NewUserId();
+        // The removal waits for this many creates, so that it meets them at different points
+        const size_t createsBefore = round % creatorCount;
+        std::atomic<size_t> finished = 0;
+        std::atomic<size_t> roundCreated = 0;
+        std::atomic<size_t> roundRefused = 0;
+        bool isRemoved = false;
+        {
+            std::latch start(creatorCount + 1);
+            std::vector<std::jthread> threads;
+            threads.reserve(creatorCount + 1);
+            for (size_t i = 0; i < creatorCount; ++i)
+            {
+                threads.emplace_back([&, i] {
+                    start.arrive_and_wait();
+                    const std::expected<std::string, TokenCreateError> token = drogon::sync_wait(m_Repository->CreateToken(owner, NewUserToken{ .Name = std::to_string(i) }));
+                    roundCreated += token.has_value() ? 1 : 0;
+                    roundRefused += !token.has_value() && token.error() == TokenCreateError::OwnerDeleted ? 1 : 0;
+                    ++finished;
+                    finished.notify_all();
+                });
+            }
+            threads.emplace_back([&] {
+                start.arrive_and_wait();
+                for (size_t seen = finished.load(); seen < createsBefore; seen = finished.load())
+                {
+                    finished.wait(seen);
+                }
+                isRemoved = drogon::sync_wait(m_Repository->RemoveTokens(owner));
+            });
+        }
+
+        CAPTURE(round);
+        REQUIRE(isRemoved);
+        REQUIRE(roundCreated + roundRefused == creatorCount);
+        REQUIRE(Find(owner).empty());
+        created += roundCreated;
+        refused += roundRefused;
+    }
+
+    // Both orders happened, or the test showed nothing
+    CHECK(created > 0);
+    CHECK(refused > 0);
 }
 
 } // namespace QuikPush::Tests

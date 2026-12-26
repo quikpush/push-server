@@ -84,7 +84,8 @@ are whole **seconds** since 1970-01-01 UTC, unlike `last_seen` of a device, whic
 milliseconds.
 
 Creating a token is answered with `409` when the user already has one with that name, or
-already has 100 tokens, expired ones included. Deleting is answered with `404` when the id
+already has 100 tokens, expired ones included. It is also answered with `409` while the
+account is being deleted, and after it has been. Deleting is answered with `404` when the id
 is malformed, unknown or belongs to another user.
 
 ### Register a device

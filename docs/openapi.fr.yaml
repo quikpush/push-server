@@ -227,7 +227,9 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "409":
-          description: L'utilisateur a déjà un jeton avec ce nom, ou a déjà 100 jetons. Les jetons expirés comptent.
+          description: |
+            L'utilisateur a déjà un jeton avec ce nom, ou a déjà 100 jetons. Les jetons expirés comptent. Aussi
+            pendant la suppression du compte, et après celle-ci.
           content:
             application/json:
               schema:
@@ -292,7 +294,7 @@ paths:
       description: |
         N'accepte aucun corps. Retire d'abord tous les appareils enregistrés et les jetons de l'utilisateur,
         puis supprime le compte. Si une étape ultérieure échoue, les appareils et jetons déjà retirés le
-        restent.
+        restent. Aucun jeton ne peut être créé pendant la suppression du compte.
       responses:
         "200":
           description: Le compte, ses appareils et ses jetons ont été supprimés.
