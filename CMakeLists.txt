@@ -72,6 +72,7 @@ set(PUSHSERVER_FILES
     src/pushserver/kratos/kratosyamlconfig.cpp
     src/pushserver/kratos/kratosyamlconfig.hpp
     src/pushserver/kratos/types.hpp
+    src/pushserver/limits/planlimits.hpp
     src/pushserver/net/httpclientpool.cpp
     src/pushserver/net/httpclientpool.hpp
     src/pushserver/net/url.cpp
@@ -125,6 +126,7 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_kratosyamlconfig.cpp
     src/tests/test_openapidocuments.cpp
     src/tests/test_options.cpp
+    src/tests/test_planlimits.cpp
     src/tests/test_pushdevicerepository.cpp
     src/tests/test_pushserver.cpp
     src/tests/test_requests.cpp
