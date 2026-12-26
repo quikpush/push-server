@@ -1,0 +1,495 @@
+// Copyright (c) 2026 Michael Filion
+// This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <pushserver/auth/permissions.hpp>
+#include <pushserver/auth/usertoken.hpp>
+#include <pushserver/data/ipushdevicestore.hpp>
+#include <pushserver/data/itokenstore.hpp>
+#include <pushserver/data/token.hpp>
+#include <pushserver/http/httpapi.hpp>
+#include <pushserver/http/routes.hpp>
+#include <pushserver/options.hpp>
+#include <pushserver/push/pushserver.hpp>
+#include <pushserver/utils/logger.hpp>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <drogon/HttpRequest.h>
+#include <drogon/HttpResponse.h>
+#include <drogon/HttpTypes.h>
+#include <drogon/utils/coroutine.h>
+#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
+#include <stduuid/uuid.h>
+#include <tests/support/fakefcmtransport.hpp>
+#include <tests/support/fakekratos.hpp>
+#include <tests/support/fakepushdevicestore.hpp>
+#include <tests/support/fakesessionvalidator.hpp>
+#include <tests/support/faketokenstore.hpp>
+#include <tests/support/signingkey.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace QuikPush::Tests
+{
+
+namespace
+{
+
+constexpr const char* API_KEY = "0123456789abcdef0123456789abcdef";
+constexpr const char* ALICE = "3d10043a-7658-4eac-aed6-f72fd0067f4b";
+constexpr const char* ALICE_TOKEN = "alice-session";
+constexpr const char* BOB = "7c2e9a4b-3d5f-4e6a-8b7c-9d0e1f2a3b02";
+constexpr const char* LEGACY_TOKEN = "legacy-session";
+constexpr const char* PHONE = "fcm-token-phone";
+constexpr const char* TARGET_TOKEN_NAME = "target"; // the token that DELETE /v1/auth/tokens/{token-id} removes
+constexpr const char* SUBSCRIBE_BODY = R"({"device_token":"fcm-token-new","platform":"android"})";
+constexpr const char* UNSUBSCRIBE_BODY = R"({"device_token":"fcm-token-phone"})";
+constexpr const char* SEND_BODY = R"({"data":{"type":"ping"},"wait":true})";
+constexpr const char* CREATE_TOKEN_BODY = R"({"name":"created","permissions":0})";
+
+constexpr size_t MAX_PENDING_SENDS = 2;
+
+enum class Credential : uint8_t
+{
+    None,
+    Session,
+    ReadKey,
+    WriteKey,
+    SendKey,
+    KeyWithoutBits,
+    ExpiredKey,
+    UnknownKey
+};
+
+/**
+ * @brief What an endpoint should do, written out here so that a wrong route table is noticed.
+ */
+struct Endpoint
+{
+    Route Id = Route::ListDevices;
+    std::string_view Name;
+    std::optional<TokenPermission> Permission = std::nullopt; // empty when it takes sessions only
+    drogon::HttpStatusCode Success = drogon::k200OK;
+};
+
+constexpr Endpoint LIST_DEVICES{ .Id = Route::ListDevices, .Name = "GET devices", .Permission = TokenPermission::ReadAccount };
+constexpr Endpoint SUBSCRIBE{ .Id = Route::Subscribe, .Name = "PUT devices", .Permission = TokenPermission::WriteAccount, .Success = drogon::k204NoContent };
+constexpr Endpoint UNSUBSCRIBE{ .Id = Route::Unsubscribe, .Name = "DELETE devices", .Permission = TokenPermission::WriteAccount, .Success = drogon::k204NoContent };
+constexpr Endpoint SEND{ .Id = Route::Send, .Name = "POST messages", .Permission = TokenPermission::SendMessages };
+constexpr Endpoint GET_TOKENS{ .Id = Route::GetTokens, .Name = "GET tokens", .Permission = TokenPermission::ReadAccount };
+constexpr Endpoint CREATE_TOKEN{ .Id = Route::CreateToken, .Name = "POST tokens", .Permission = TokenPermission::WriteAccount, .Success = drogon::k201Created };
+constexpr Endpoint DELETE_TOKEN{ .Id = Route::DeleteToken, .Name = "DELETE token", .Permission = TokenPermission::WriteAccount, .Success = drogon::k204NoContent };
+constexpr Endpoint DELETE_ACCOUNT{ .Id = Route::DeleteAccount, .Name = "DELETE account", .Permission = TokenPermission::WriteAccount };
+constexpr Endpoint LOGOUT{ .Id = Route::Logout, .Name = "POST logout" };
+constexpr Endpoint VALIDATE{ .Id = Route::Validate, .Name = "POST validate" };
+
+/**
+ * @brief Everything that a request can change.
+ */
+struct State
+{
+    std::vector<std::string> Devices{};
+    std::vector<std::string> Tokens{};
+    bool HasIdentity = false;
+    bool HasSession = false;
+    size_t Sends = 0;
+
+    bool operator==(const State&) const = default;
+};
+
+/**
+ * @brief The handlers on fakes, with a device and a token of Alice's to act on.
+ */
+class HttpKeysFixture
+{
+protected:
+    HttpKeysFixture()
+        : m_AliceId(uuids::uuid::from_string(ALICE).value())
+        , m_BobId(uuids::uuid::from_string(BOB).value())
+        , m_Transport(std::make_shared<FakeFcmTransport>())
+        , m_Store(std::make_shared<FakePushDeviceStore>())
+        , m_TokenStore(std::make_shared<FakeTokenStore>())
+        , m_Logger(LogLevel::Fatal)
+        , m_Options(CreateOptions())
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_TokenStore, m_Logger, m_Options)
+    {
+        m_Kratos.AddSession(ALICE_TOKEN, ALICE);
+        m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceName = "unknown", .DeviceToken = PHONE, .Platform = "android", .LastSeen = std::chrono::system_clock::now() });
+        static_cast<void>(CreateKey(m_AliceId, TARGET_TOKEN_NAME, 0));
+    }
+
+    [[nodiscard]] std::string CreateKey(const uuids::uuid& owner, const std::string& name, uint16_t permissions, std::optional<std::chrono::system_clock::time_point> expiresAt = std::nullopt)
+    {
+        const std::expected<std::string, TokenCreateError> key = drogon::sync_wait(m_TokenStore->CreateToken(owner, NewUserToken{ .Name = name, .ExpiresAt = expiresAt, .Permissions = permissions }));
+        REQUIRE(key.has_value());
+        return *key;
+    }
+
+    [[nodiscard]] std::string CreateKey(TokenPermission permission)
+    {
+        return CreateKey(m_AliceId, "caller", std::to_underlying(permission));
+    }
+
+    /**
+     * @brief The bearer token of a credential; empty for none.
+     */
+    [[nodiscard]] std::string CreateCredential(Credential credential)
+    {
+        switch (credential)
+        {
+        case Credential::None:
+            break;
+        case Credential::Session:
+            return ALICE_TOKEN;
+        case Credential::ReadKey:
+            return CreateKey(TokenPermission::ReadAccount);
+        case Credential::WriteKey:
+            return CreateKey(TokenPermission::WriteAccount);
+        case Credential::SendKey:
+            return CreateKey(TokenPermission::SendMessages);
+        case Credential::KeyWithoutBits:
+            return CreateKey(m_AliceId, "caller", 0);
+        case Credential::ExpiredKey:
+            return CreateKey(m_AliceId, "caller", DEFINED_TOKEN_PERMISSIONS, std::chrono::system_clock::now() - std::chrono::hours(1));
+        case Credential::UnknownKey:
+            return GenerateUserToken().value();
+        }
+
+        return {};
+    }
+
+    [[nodiscard]] static drogon::HttpRequestPtr CreateRequest(const std::string& body, const std::string& bearerToken)
+    {
+        drogon::HttpRequestPtr request = drogon::HttpRequest::newHttpRequest();
+        request->setBody(body);
+        if (!bearerToken.empty())
+        {
+            request->addHeader("Authorization", "Bearer " + bearerToken);
+        }
+        return request;
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr Call(Route route, const std::string& bearerToken, const std::optional<std::string>& body = std::nullopt, const std::string& userId = ALICE)
+    {
+        switch (route)
+        {
+        case Route::ListDevices:
+            return drogon::sync_wait(m_Api.ListDevices(CreateRequest(body.value_or(""), bearerToken)));
+        case Route::Subscribe:
+            return drogon::sync_wait(m_Api.Subscribe(CreateRequest(body.value_or(SUBSCRIBE_BODY), bearerToken)));
+        case Route::Unsubscribe:
+            return drogon::sync_wait(m_Api.Unsubscribe(CreateRequest(body.value_or(UNSUBSCRIBE_BODY), bearerToken)));
+        case Route::Send:
+            return drogon::sync_wait(m_Api.Send(CreateRequest(body.value_or(SEND_BODY), bearerToken), userId));
+        case Route::GetTokens:
+            return drogon::sync_wait(m_Api.GetTokens(CreateRequest(body.value_or(""), bearerToken)));
+        case Route::CreateToken:
+            return drogon::sync_wait(m_Api.CreateToken(CreateRequest(body.value_or(CREATE_TOKEN_BODY), bearerToken)));
+        case Route::DeleteToken:
+            return drogon::sync_wait(m_Api.DeleteToken(CreateRequest(body.value_or(""), bearerToken), TargetTokenId()));
+        case Route::DeleteAccount:
+            return drogon::sync_wait(m_Api.DeleteAccount(CreateRequest(body.value_or(""), bearerToken)));
+        case Route::Logout:
+            return drogon::sync_wait(m_Api.Logout(CreateRequest(body.value_or(""), bearerToken)));
+        case Route::Validate:
+            return drogon::sync_wait(m_Api.Validate(CreateRequest(body.value_or(""), bearerToken)));
+        }
+
+        return nullptr;
+    }
+
+    [[nodiscard]] std::vector<UserToken> Tokens()
+    {
+        return drogon::sync_wait(m_TokenStore->FindTokens(m_AliceId)).value();
+    }
+
+    /**
+     * @brief The id of the seeded token; empty once it is gone.
+     */
+    [[nodiscard]] std::string TargetTokenId()
+    {
+        for (const UserToken& token : Tokens())
+        {
+            if (token.Name == TARGET_TOKEN_NAME)
+            {
+                return token.TokenHash;
+            }
+        }
+
+        return {};
+    }
+
+    [[nodiscard]] State ReadState()
+    {
+        State state{ .HasIdentity = m_Kratos.HasIdentity(ALICE), .HasSession = m_Kratos.HasSession(ALICE_TOKEN), .Sends = m_Transport->GetSends().size() };
+        const std::vector<PushDevice> devices = drogon::sync_wait(m_Store->FindDevices(m_AliceId)).value();
+        for (const PushDevice& device : devices)
+        {
+            state.Devices.push_back(device.DeviceToken);
+        }
+
+        for (const UserToken& token : Tokens())
+        {
+            state.Tokens.push_back(token.TokenHash);
+        }
+
+        return state;
+    }
+
+    [[nodiscard]] bool IsAnyKeyUsed()
+    {
+        return std::ranges::any_of(Tokens(), [](const UserToken& token) { return token.LastUsed.has_value(); });
+    }
+
+    [[nodiscard]] bool HasSessionCheck() const
+    {
+        const std::vector<RecordedKratosRequest> requests = m_Kratos.GetRequests();
+        return std::ranges::any_of(requests, [](const RecordedKratosRequest& request) { return request.Path.starts_with("/sessions/whoami"); });
+    }
+
+    [[nodiscard]] static std::string ErrorText(const drogon::HttpResponsePtr& response)
+    {
+        const nlohmann::json body = nlohmann::json::parse(response->getBody(), nullptr, false);
+        return body.is_object() ? body.value("error", "") : std::string();
+    }
+
+    uuids::uuid m_AliceId;
+    uuids::uuid m_BobId;
+    std::shared_ptr<FakeFcmTransport> m_Transport;
+    FakeKratos m_Kratos;
+    std::shared_ptr<FakePushDeviceStore> m_Store;
+    std::shared_ptr<FakeTokenStore> m_TokenStore;
+    Logger m_Logger;
+    Options m_Options;
+    HttpApi m_Api;
+
+private:
+    [[nodiscard]] Options CreateOptions() const
+    {
+        Options options;
+        options.Kratos.PublicUrl = m_Kratos.Url();
+        options.Kratos.AdminUrl = m_Kratos.Url();
+        return options;
+    }
+
+    [[nodiscard]] std::shared_ptr<PushServer> CreatePushServer()
+    {
+        Options::PushConfig options;
+        options.ProjectId = "quikpush-test";
+        options.ClientEmail = "push@example.com";
+        options.FcmPrivateKeyPath = SharedSigningKey().Path();
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
+    }
+};
+
+drogon::HttpStatusCode ExpectedStatus(const Endpoint& endpoint, Credential credential)
+{
+    switch (credential)
+    {
+    case Credential::Session:
+        return endpoint.Success;
+    case Credential::None:
+    case Credential::ExpiredKey:
+    case Credential::UnknownKey:
+        return drogon::k401Unauthorized;
+    case Credential::ReadKey:
+    case Credential::WriteKey:
+    case Credential::SendKey:
+    case Credential::KeyWithoutBits:
+        break;
+    }
+
+    if (!endpoint.Permission.has_value())
+    {
+        return drogon::k401Unauthorized;
+    }
+
+    const bool hasBit = (credential == Credential::ReadKey && endpoint.Permission == TokenPermission::ReadAccount) || (credential == Credential::WriteKey && endpoint.Permission == TokenPermission::WriteAccount) || (credential == Credential::SendKey && endpoint.Permission == TokenPermission::SendMessages);
+    return hasBit ? endpoint.Success : drogon::k403Forbidden;
+}
+
+} // namespace
+
+TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint takes exactly the credentials that may use it", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Credential credential = GENERATE(Credential::None, Credential::Session, Credential::ReadKey, Credential::WriteKey, Credential::SendKey, Credential::KeyWithoutBits, Credential::ExpiredKey, Credential::UnknownKey);
+    CAPTURE(endpoint.Name, static_cast<int>(credential));
+    const std::string bearerToken = CreateCredential(credential);
+    const State before = ReadState();
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, bearerToken);
+
+    REQUIRE(response->getStatusCode() == ExpectedStatus(endpoint, credential));
+    if (response->getStatusCode() == drogon::k401Unauthorized)
+    {
+        CHECK(response->getHeader("WWW-Authenticate") == "Bearer");
+        CHECK_FALSE(ErrorText(response).empty());
+        CHECK(ReadState() == before);
+    }
+    else if (response->getStatusCode() == drogon::k403Forbidden)
+    {
+        CHECK(ErrorText(response).contains(PermissionName(endpoint.Permission.value())));
+        CHECK(ReadState() == before);
+    }
+
+    if (IsUserToken(bearerToken))
+    {
+        CHECK_FALSE(HasSessionCheck());
+    }
+
+    if (!endpoint.Permission.has_value())
+    {
+        CHECK_FALSE(IsAnyKeyUsed());
+    }
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A key gets 503 and nothing changes when the token store fails", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT);
+    CAPTURE(endpoint.Name);
+    const std::string key = CreateKey(m_AliceId, "caller", DEFINED_TOKEN_PERMISSIONS);
+    const State before = ReadState();
+    m_TokenStore->SetValidateFails(true);
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, key);
+
+    CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK_FALSE(ErrorText(response).empty());
+    CHECK(ReadState() == before);
+    CHECK_FALSE(HasSessionCheck());
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A key cannot send to another user", "[http]")
+{
+    const std::string key = CreateKey(m_BobId, "caller", DEFINED_TOKEN_PERMISSIONS);
+    const std::string userId = GENERATE(as<std::string>{}, ALICE, "", "not-a-uuid");
+    CAPTURE(userId);
+
+    const drogon::HttpResponsePtr response = Call(Route::Send, key, std::nullopt, userId);
+
+    CHECK(response->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(ErrorText(response).contains("API key"));
+    CHECK_FALSE(ErrorText(response).contains("ession"));
+    CHECK(m_Transport->GetSends().empty());
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A session cannot send with an empty user id in the path", "[http]")
+{
+    CHECK(Call(Route::Send, ALICE_TOKEN, std::nullopt, "")->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(m_Transport->GetSends().empty());
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A key sends when the user id in the path is in uppercase", "[http]")
+{
+    const std::string key = CreateKey(TokenPermission::SendMessages);
+
+    CHECK(Call(Route::Send, key, std::nullopt, "3D10043A-7658-4EAC-AED6-F72FD0067F4B")->getStatusCode() == drogon::k200OK);
+    CHECK(m_Transport->GetSends().size() == 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A key in the body's session_token is refused without being looked up or forwarded", "[http]")
+{
+    const Endpoint endpoint = GENERATE(SUBSCRIBE, UNSUBSCRIBE);
+    CAPTURE(endpoint.Name);
+    const std::string key = CreateKey(m_AliceId, "caller", DEFINED_TOKEN_PERMISSIONS);
+    const nlohmann::json body = { { "device_token", PHONE }, { "platform", "android" }, { "session_token", key } };
+    const State before = ReadState();
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, "", body.dump());
+
+    CHECK(response->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(response->getHeader("WWW-Authenticate") == "Bearer");
+    CHECK(ReadState() == before);
+    CHECK(m_Kratos.GetRequests().empty());
+    CHECK_FALSE(IsAnyKeyUsed());
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A key in the header wins over the body's session_token", "[http]")
+{
+    const std::string key = CreateKey(TokenPermission::WriteAccount);
+
+    CHECK(Call(Route::Unsubscribe, key, R"({"device_token":"fcm-token-phone","session_token":"unknown-session"})")->getStatusCode() == drogon::k204NoContent);
+    CHECK_FALSE(HasSessionCheck());
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The permission is checked before the body", "[http]")
+{
+    const Endpoint endpoint = GENERATE(SUBSCRIBE, UNSUBSCRIBE, SEND, CREATE_TOKEN);
+    CAPTURE(endpoint.Name);
+    const std::string lacking = CreateKey(m_AliceId, "lacking", 0);
+    const std::string permitted = CreateKey(m_AliceId, "permitted", DEFINED_TOKEN_PERMISSIONS);
+
+    CHECK(Call(endpoint.Id, lacking, "not json")->getStatusCode() == drogon::k403Forbidden);
+    CHECK(Call(endpoint.Id, permitted, "not json")->getStatusCode() == drogon::k400BadRequest);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A device request with a header token is authenticated before the body is read", "[http]")
+{
+    const Endpoint endpoint = GENERATE(SUBSCRIBE, UNSUBSCRIBE);
+    CAPTURE(endpoint.Name);
+
+    CHECK(Call(endpoint.Id, "unknown-session", "not json")->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(Call(endpoint.Id, GenerateUserToken().value(), "not json")->getStatusCode() == drogon::k401Unauthorized);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A WriteAccount key creates a key with permissions that it lacks", "[http]")
+{
+    const std::string key = CreateKey(TokenPermission::WriteAccount);
+    const nlohmann::json body = { { "name", "all" }, { "permissions", DEFINED_TOKEN_PERMISSIONS } };
+
+    const drogon::HttpResponsePtr response = Call(Route::CreateToken, key, body.dump());
+
+    REQUIRE(response->getStatusCode() == drogon::k201Created);
+    const std::string created = nlohmann::json::parse(response->getBody()).at("token").get<std::string>();
+    CHECK(Call(Route::Send, created)->getStatusCode() == drogon::k200OK);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A WriteAccount key deletes its user's account", "[http]")
+{
+    const std::string key = CreateKey(TokenPermission::WriteAccount);
+
+    const drogon::HttpResponsePtr response = Call(Route::DeleteAccount, key);
+
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(nlohmann::json::parse(response->getBody()).at("identity_id") == ALICE);
+    CHECK_FALSE(m_Kratos.HasIdentity(ALICE));
+    CHECK(Tokens().empty());
+    CHECK_FALSE(m_Store->FindDevice(m_AliceId, PHONE).has_value());
+    CHECK(m_TokenStore->IsDeletionCompleted(m_AliceId));
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A session whose identity id is not a UUID gets 500 where no 400 is documented", "[http]")
+{
+    const Endpoint endpoint = GENERATE(SEND, LOGOUT, VALIDATE);
+    CAPTURE(endpoint.Name);
+    m_Kratos.AddSession(LEGACY_TOKEN, "not-a-uuid");
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, LEGACY_TOKEN, std::nullopt, "not-a-uuid");
+
+    CHECK(response->getStatusCode() == drogon::k500InternalServerError);
+    CHECK(m_Kratos.HasSession(LEGACY_TOKEN));
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "DeleteAccount after Close answers 503 before it authenticates", "[http]")
+{
+    m_Api.Close();
+
+    CHECK(Call(Route::DeleteAccount, "")->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(m_Kratos.GetRequests().empty());
+}
+
+} // namespace QuikPush::Tests

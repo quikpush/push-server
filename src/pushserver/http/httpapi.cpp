@@ -284,12 +284,13 @@ std::string_view SelectMissingTokenMessage(Route route)
     case Route::ListDevices:
     case Route::Subscribe:
     case Route::Unsubscribe:
-        return "a session token is required";
+        return "a session token or an API key is required";
     case Route::Send:
     case Route::GetTokens:
     case Route::CreateToken:
     case Route::DeleteToken:
     case Route::DeleteAccount:
+        return "a valid session token or API key is required";
     case Route::Logout:
     case Route::Validate:
         break;
@@ -299,29 +300,31 @@ std::string_view SelectMissingTokenMessage(Route route)
 }
 
 /**
- * @brief The answer to a session whose identity id is not a UUID. The routes differ, and clients may rely on that.
- * @return The response, or nullptr when the route goes on: Send checks the path first, and logout and validate need no UUID.
+ * @brief The answer to a session whose identity id is not a UUID. PUT and DELETE devices have always answered 400.
  */
 drogon::HttpResponsePtr CreateInvalidIdentityResponse(Route route)
 {
-    switch (route)
+    if (route == Route::Subscribe || route == Route::Unsubscribe)
     {
-    case Route::Subscribe:
-    case Route::Unsubscribe:
         return CreateErrorResponse(drogon::k400BadRequest, "the user id must be a UUID");
-    case Route::ListDevices:
-    case Route::GetTokens:
-    case Route::CreateToken:
-    case Route::DeleteToken:
-    case Route::DeleteAccount:
-        return CreateErrorResponse(drogon::k500InternalServerError, "An issue obtaining the user's ID");
-    case Route::Send:
-    case Route::Logout:
-    case Route::Validate:
-        break;
     }
 
-    return nullptr;
+    return CreateErrorResponse(drogon::k500InternalServerError, "An issue obtaining the user's ID");
+}
+
+/**
+ * @brief Checks that the caller has the permission that the route asks for. Sessions have every permission.
+ * @return The 403 response, or nullptr when the caller may go on.
+ */
+drogon::HttpResponsePtr CreateForbiddenResponse(const Caller& caller, Route route)
+{
+    const std::optional<TokenPermission> required = RulesOf(route).Permission;
+    if (!required.has_value() || (caller.Permissions & std::to_underlying(*required)) != 0)
+    {
+        return nullptr;
+    }
+
+    return CreateErrorResponse(drogon::k403Forbidden, fmt::format("the API key lacks the {} permission", PermissionName(*required)));
 }
 
 } // namespace
@@ -415,7 +418,13 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ListDevices(drogon::HttpRequestPt
         co_return caller.error();
     }
 
-    const uuids::uuid userId = *caller->Owner;
+    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::ListDevices);
+    if (forbidden != nullptr)
+    {
+        co_return forbidden;
+    }
+
+    const uuids::uuid userId = caller->Owner;
 
     const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(userId);
     if (!devices)
@@ -451,19 +460,15 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Subscribe(drogon::HttpRequestPtr 
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
-    const std::expected<SubscribeRequest, Error> body = ParseSubscribeRequest(request->getBody());
-    if (!body.has_value())
+    const std::expected<std::pair<Caller, SubscribeRequest>, drogon::HttpResponsePtr> admitted = co_await AdmitDeviceRequest<SubscribeRequest>(request, Route::Subscribe, &ParseSubscribeRequest);
+    if (!admitted.has_value())
     {
-        co_return CreateErrorResponse(drogon::k400BadRequest, body.error().Message);
+        co_return admitted.error();
     }
 
-    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::Subscribe, body->SessionToken);
-    if (!caller.has_value())
-    {
-        co_return caller.error();
-    }
+    const auto& [caller, body] = *admitted;
 
-    const SubscribeResult result = co_await m_PushServer->Subscribe(*caller->Owner, body->DeviceToken, body->Platform, body->DeviceName);
+    const SubscribeResult result = co_await m_PushServer->Subscribe(caller.Owner, body.DeviceToken, body.Platform, body.DeviceName);
     switch (result)
     {
     case SubscribeResult::Subscribed:
@@ -485,19 +490,15 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Unsubscribe(drogon::HttpRequestPt
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
-    const std::expected<UnsubscribeRequest, Error> body = ParseUnsubscribeRequest(request->getBody());
-    if (!body.has_value())
+    const std::expected<std::pair<Caller, UnsubscribeRequest>, drogon::HttpResponsePtr> admitted = co_await AdmitDeviceRequest<UnsubscribeRequest>(request, Route::Unsubscribe, &ParseUnsubscribeRequest);
+    if (!admitted.has_value())
     {
-        co_return CreateErrorResponse(drogon::k400BadRequest, body.error().Message);
+        co_return admitted.error();
     }
 
-    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::Unsubscribe, body->SessionToken);
-    if (!caller.has_value())
-    {
-        co_return caller.error();
-    }
+    const auto& [caller, body] = *admitted;
 
-    const UnsubscribeResult result = co_await m_PushServer->Unsubscribe(*caller->Owner, body->DeviceToken);
+    const UnsubscribeResult result = co_await m_PushServer->Unsubscribe(caller.Owner, body.DeviceToken);
     switch (result)
     {
     case UnsubscribeResult::Unsubscribed:
@@ -529,23 +530,18 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Send(drogon::HttpRequestPtr reque
         co_return caller.error();
     }
 
-    // An empty user id in the path stands for the caller's own
-    if (!userIdText.empty() && caller->IdentityId != userIdText)
+    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::Send);
+    if (forbidden != nullptr)
     {
-        co_return CreateUnauthorizedResponse("Session token doesn't match userId");
+        co_return forbidden;
     }
 
-    if (!caller->Owner.has_value())
+    const uuids::uuid userId = caller->Owner;
+    if (uuids::to_string(userId) != userIdText)
     {
-        if (userIdText.empty())
-        {
-            co_return CreateErrorResponse(drogon::k500InternalServerError, "An issue obtaining the user's ID");
-        }
-
-        co_return CreateErrorResponse(drogon::k400BadRequest, "the user id must be a UUID");
+        const bool isKey = caller->Credential != SESSION_CREDENTIAL;
+        co_return CreateUnauthorizedResponse(isKey ? "the API key does not belong to userId" : "Session token doesn't match userId");
     }
-
-    const uuids::uuid userId = *caller->Owner;
 
     std::expected<SendRequest, Error> body = ParseSendRequest(request->getBody());
     if (!body.has_value())
@@ -677,7 +673,13 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr 
         co_return caller.error();
     }
 
-    const uuids::uuid userId = *caller->Owner;
+    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::GetTokens);
+    if (forbidden != nullptr)
+    {
+        co_return forbidden;
+    }
+
+    const uuids::uuid userId = caller->Owner;
 
     const std::optional<std::vector<UserToken>> tokens = co_await m_TokenStore->FindTokens(userId);
     if (!tokens)
@@ -731,7 +733,13 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
         co_return caller.error();
     }
 
-    const uuids::uuid userId = *caller->Owner;
+    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::CreateToken);
+    if (forbidden != nullptr)
+    {
+        co_return forbidden;
+    }
+
+    const uuids::uuid userId = caller->Owner;
 
     const std::expected<NewUserToken, Error> newTokenRequest = ParseNewUserTokenRequest(request->getBody());
     if (!newTokenRequest.has_value())
@@ -783,7 +791,13 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
         co_return caller.error();
     }
 
-    const uuids::uuid userId = *caller->Owner;
+    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::DeleteToken);
+    if (forbidden != nullptr)
+    {
+        co_return forbidden;
+    }
+
+    const uuids::uuid userId = caller->Owner;
 
     static constexpr std::string_view ERROR_NOT_FOUND_MESSAGE = { "Token could not be found" };
     if (!IsUserTokenHash(tokenId))
@@ -808,25 +822,31 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequestPtr request)
 {
+    // Held to the end, so that shutdown waits for the writes that follow the deletion of the identity
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
     const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::DeleteAccount);
     if (!caller.has_value())
     {
         co_return caller.error();
     }
 
-    const uuids::uuid userId = *caller->Owner;
+    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::DeleteAccount);
+    if (forbidden != nullptr)
+    {
+        co_return forbidden;
+    }
+
+    const uuids::uuid userId = caller->Owner;
 
     const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(userId);
     if (!devices)
     {
         co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'. Account not deleted.", caller->IdentityId));
-    }
-
-    // Held to the end, so that shutdown waits for the writes that follow the deletion of the identity
-    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
-    if (!slot.has_value())
-    {
-        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
     bool failedToRemoveDevice = false;
@@ -878,13 +898,31 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
 
 drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> HttpApi::Authenticate(drogon::HttpRequestPtr request, Route route, std::optional<std::string> bodyToken)
 {
-    const std::optional<std::string> sessionToken = ChooseSessionToken(request, bodyToken);
-    if (!sessionToken.has_value())
+    // A key belongs in the header only, and Kratos must never see one
+    const bool hasHeaderToken = ReadBearerToken(request->getHeader("authorization")).has_value();
+    if (!hasHeaderToken && bodyToken.has_value() && IsUserToken(*bodyToken))
+    {
+        co_return std::unexpected(CreateUnauthorizedResponse("an API key must be sent in the Authorization header, not as session_token"));
+    }
+
+    const std::optional<std::string> token = ChooseSessionToken(request, bodyToken);
+    if (!token.has_value())
     {
         co_return std::unexpected(CreateUnauthorizedResponse(SelectMissingTokenMessage(route)));
     }
 
-    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
+    if (IsUserToken(*token))
+    {
+        // Refused before it is looked up, so the key does not count as used
+        if (!RulesOf(route).AcceptsKeys)
+        {
+            co_return std::unexpected(CreateUnauthorizedResponse("an API key cannot be used here; a session token is required"));
+        }
+
+        co_return co_await AuthenticateKey(*token);
+    }
+
+    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*token);
     if (!session.Success())
     {
         const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
@@ -894,14 +932,66 @@ drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> HttpApi::Authentica
     const std::optional<uuids::uuid> owner = uuids::uuid::from_string(session->Identity.Id);
     if (!owner.has_value())
     {
-        const drogon::HttpResponsePtr refusal = CreateInvalidIdentityResponse(route);
-        if (refusal != nullptr)
+        co_return std::unexpected(CreateInvalidIdentityResponse(route));
+    }
+
+    co_return Caller{ .Owner = *owner, .Credential = std::string{ SESSION_CREDENTIAL }, .Permissions = DEFINED_TOKEN_PERMISSIONS, .IdentityId = session->Identity.Id, .SessionId = session->Id, .SessionToken = *token };
+}
+
+drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> HttpApi::AuthenticateKey(std::string key)
+{
+    const std::expected<UserToken, TokenValidationError> stored = co_await m_TokenStore->ValidateToken(std::move(key));
+    if (!stored.has_value())
+    {
+        if (stored.error() == TokenValidationError::Invalid)
         {
-            co_return std::unexpected(refusal);
+            co_return std::unexpected(CreateUnauthorizedResponse("the API key is not valid"));
+        }
+
+        co_return std::unexpected(CreateErrorResponse(drogon::k503ServiceUnavailable, "the API key could not be checked; try again later"));
+    }
+
+    co_return Caller{ .Owner = stored->Owner, .Credential = stored->TokenHash, .Permissions = stored->Permissions, .IdentityId = uuids::to_string(stored->Owner) };
+}
+
+template <typename Body>
+drogon::Task<std::expected<std::pair<Caller, Body>, drogon::HttpResponsePtr>> HttpApi::AdmitDeviceRequest(drogon::HttpRequestPtr request, Route route, std::expected<Body, Error> (*parse)(std::string_view))
+{
+    const bool hasHeaderToken = ReadBearerToken(request->getHeader("authorization")).has_value();
+    std::optional<std::expected<Body, Error>> body;
+    std::optional<std::string> bodyToken;
+    if (!hasHeaderToken)
+    {
+        body = parse(request->getBody());
+        if (!body->has_value())
+        {
+            co_return std::unexpected(CreateErrorResponse(drogon::k400BadRequest, body->error().Message));
+        }
+        bodyToken = (*body)->SessionToken;
+    }
+
+    std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, route, std::move(bodyToken));
+    if (!caller.has_value())
+    {
+        co_return std::unexpected(caller.error());
+    }
+
+    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, route);
+    if (forbidden != nullptr)
+    {
+        co_return std::unexpected(forbidden);
+    }
+
+    if (!body.has_value())
+    {
+        body = parse(request->getBody());
+        if (!body->has_value())
+        {
+            co_return std::unexpected(CreateErrorResponse(drogon::k400BadRequest, body->error().Message));
         }
     }
 
-    co_return Caller{ .Owner = owner, .Credential = std::string{ SESSION_CREDENTIAL }, .Permissions = DEFINED_TOKEN_PERMISSIONS, .IdentityId = session->Identity.Id, .SessionId = session->Id, .SessionToken = *sessionToken };
+    co_return std::pair<Caller, Body>{ std::move(*caller), std::move(**body) };
 }
 
 drogon::Task<void> HttpApi::SendInBackground(uuids::uuid userId, SendRequest request, [[maybe_unused]] OperationLimiter::Slot slot)

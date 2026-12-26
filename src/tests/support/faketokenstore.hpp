@@ -30,6 +30,11 @@ public:
     [[nodiscard]] drogon::Task<bool> CompleteOwnerDeletion(uuids::uuid owner) override;
 
     /**
+     * @brief Makes ValidateToken() fail from now on.
+     */
+    void SetValidateFails(bool fails);
+
+    /**
      * @brief Makes RemoveToken() fail from now on.
      */
     void SetRemoveFails(bool fails);
@@ -71,6 +76,7 @@ public:
 
 private:
     mutable std::mutex m_Lock; // guards everything below
+    bool m_ValidateFails = false;
     bool m_RemoveAllFails = false;
     bool m_RemoveFails = false;
     bool m_CancelDeletionFails = false;

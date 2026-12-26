@@ -75,6 +75,11 @@ drogon::Task<std::expected<UserToken, TokenValidationError>> FakeTokenStore::Val
     }
 
     const std::scoped_lock lock(m_Lock);
+    if (m_ValidateFails)
+    {
+        co_return std::unexpected(TokenValidationError::Failed);
+    }
+
     const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
     const auto stored = std::ranges::find(m_Tokens, *hash, &UserToken::TokenHash);
     if (stored == m_Tokens.end() || (stored->ExpiresAt.has_value() && *stored->ExpiresAt <= now))
@@ -159,6 +164,12 @@ drogon::Task<bool> FakeTokenStore::CompleteOwnerDeletion(uuids::uuid owner)
     std::erase_if(m_Tokens, [&owner](const UserToken& token) { return token.Owner == owner; });
     m_DeletedOwners.insert_or_assign(owner, true);
     co_return true;
+}
+
+void FakeTokenStore::SetValidateFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_ValidateFails = fails;
 }
 
 void FakeTokenStore::SetCancelDeletionFails(bool fails)

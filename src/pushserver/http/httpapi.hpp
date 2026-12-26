@@ -23,6 +23,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace QuikPush
 {
@@ -36,12 +38,12 @@ class ITokenStore;
  */
 struct Caller
 {
-    std::optional<uuids::uuid> Owner; // empty only on logout and validate, for an identity id that is not a UUID
-    std::string Credential;           // "session"
-    uint16_t Permissions = 0;         // TokenPermission bits
-    std::string IdentityId;           // as Kratos gave it
-    std::string SessionId;
-    std::string SessionToken; // never log it
+    uuids::uuid Owner{};
+    std::string Credential{}; // "session", or the hash of the API key
+    uint16_t Permissions = 0; // TokenPermission bits
+    std::string IdentityId{}; // as Kratos gave it; for a key the owner's UUID
+    std::string SessionId{};  // empty for a key
+    std::string SessionToken{}; // empty for a key; never log it
 };
 
 /**
@@ -141,12 +143,26 @@ public:
 
 private:
     /**
-     * @brief Finds out who sent the request, with the session token in the Authorization header or else in the body.
-     * @param route Selects the error answers.
+     * @brief Finds out who sent the request: an API key or session token in the Authorization header, or else a session
+     *        token in the body. What the caller may do is checked separately.
+     * @param route Says whether keys are accepted and selects the error answers.
      * @param bodyToken The session_token of the body, on the routes that take one there.
      * @return The caller, or the response that refuses the request.
      */
     [[nodiscard]] drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> Authenticate(drogon::HttpRequestPtr request, Route route, std::optional<std::string> bodyToken = std::nullopt);
+
+    /**
+     * @brief Checks the key in the Authorization header of a route that accepts keys.
+     */
+    [[nodiscard]] drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> AuthenticateKey(std::string key);
+
+    /**
+     * @brief Authenticates a request of the device routes, checks its permission and parses its body. With a bearer
+     *        token in the header the body is parsed last; without one first, because it holds the session token.
+     * @param parse Parses the body of the route.
+     */
+    template <typename Body>
+    [[nodiscard]] drogon::Task<std::expected<std::pair<Caller, Body>, drogon::HttpResponsePtr>> AdmitDeviceRequest(drogon::HttpRequestPtr request, Route route, std::expected<Body, Error> (*parse)(std::string_view));
 
 private:
     /**

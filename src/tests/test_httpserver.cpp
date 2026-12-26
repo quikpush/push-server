@@ -277,6 +277,24 @@ TEST_CASE("A device registers, gets a push and unregisters over HTTP", "[server]
     CHECK(SendRequestTo("/v1/devices", drogon::Delete, R"({"device_token":"phone"})", ALICE_TOKEN).Status == 404);
 }
 
+TEST_CASE("A backend sends a push with an API key over HTTP", "[server]")
+{
+    const std::string messagesPath = std::string("/v1/users/") + ALICE + "/messages";
+    const HttpResult created = SendRequestTo("/v1/auth/tokens", drogon::Post, R"({"name":"send-over-http","permissions":4})", ALICE_TOKEN);
+    REQUIRE(created.Status == 201);
+    const std::string key = nlohmann::json::parse(created.Body).at("token").get<std::string>();
+    REQUIRE(SendRequestTo("/v1/devices", drogon::Put, R"({"device_token":"key-phone","platform":"android"})", ALICE_TOKEN).Status == 204);
+
+    const HttpResult sent = SendRequestTo(messagesPath, drogon::Post, R"({"data":{"type":"ping"},"wait":true})", key);
+    CHECK(sent.Status == 200);
+    CHECK(nlohmann::json::parse(sent.Body).at("sent") == 1);
+
+    // The key may only send
+    CHECK(SendRequestTo("/v1/devices", drogon::Get, "", key).Status == 403);
+
+    CHECK(SendRequestTo("/v1/devices", drogon::Delete, R"({"device_token":"key-phone"})", ALICE_TOKEN).Status == 204);
+}
+
 TEST_CASE("Errors raised before a handler runs are JSON too", "[server]")
 {
     const HttpResult notFound = SendRequestTo("/nope", drogon::Get, "", "");

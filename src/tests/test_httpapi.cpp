@@ -480,7 +480,7 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices refuses a malformed header
     CHECK(KratosRequestCount() == requestsBefore);
 }
 
-TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices with an invalid body makes no auth service request", "[http]")
+TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices with an invalid body and no header token makes no auth service request", "[http]")
 {
     std::string body;
     SECTION("an empty object")
@@ -497,7 +497,7 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices with an invalid body makes
     }
     const size_t requestsBefore = KratosRequestCount();
 
-    const drogon::HttpResponsePtr response = Subscribe(body, ALICE_TOKEN);
+    const drogon::HttpResponsePtr response = Subscribe(body);
 
     CHECK(response->getStatusCode() == drogon::k400BadRequest);
     CHECK(HasErrorReason(response));
@@ -654,11 +654,11 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "DELETE devices refuses a malformed hea
     CHECK(KratosRequestCount() == requestsBefore);
 }
 
-TEST_CASE_METHOD(HttpApiExtendedFixture, "DELETE devices with an invalid body makes no auth service request", "[http]")
+TEST_CASE_METHOD(HttpApiExtendedFixture, "DELETE devices with an invalid body and no header token makes no auth service request", "[http]")
 {
     const size_t requestsBefore = KratosRequestCount();
 
-    const drogon::HttpResponsePtr response = Unsubscribe("{}", ALICE_TOKEN);
+    const drogon::HttpResponsePtr response = Unsubscribe("{}");
 
     CHECK(response->getStatusCode() == drogon::k400BadRequest);
     CHECK(HasErrorReason(response));
