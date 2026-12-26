@@ -195,7 +195,8 @@ paths:
       description: |
         Crée un jeton pour l'utilisateur de la session. Le jeton n'est renvoyé que dans cette réponse;
         conservez-le dès maintenant. Un utilisateur peut avoir au plus 100 jetons, y compris les jetons
-        expirés. Aucun point de terminaison n'accepte encore ces jetons.
+        expirés. Aucun point de terminaison n'accepte encore ces jetons : leurs droits d'accès sont
+        enregistrés, mais ne sont pas appliqués.
       requestBody:
         required: true
         content:
@@ -799,7 +800,15 @@ components:
           type: integer
           minimum: 0
           maximum: 65535
-          description: Les permissions du jeton. Aucun bit n'a encore de signification définie.
+          description: |
+            Les droits d'accès du jeton, sous forme de champ de bits :
+
+            - `0x1` (1) : ReadAccount, lire le compte
+            - `0x2` (2) : WriteAccount, modifier le compte
+            - `0x4` (4) : SendMessages, envoyer des messages
+
+            Additionnez les bits pour les combiner : ReadAccount et SendMessages donnent 5. Les autres bits sont
+            réservés. Les bits sont enregistrés, mais ne sont pas encore appliqués.
 
     UserTokenList:
       type: object
@@ -821,7 +830,7 @@ components:
             - id: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
               name: backup script
               created_at: 1767225600
-              permissions: 0
+              permissions: 4
 
     CreateTokenRequest:
       type: object
@@ -836,7 +845,15 @@ components:
           type: integer
           minimum: 0
           maximum: 65535
-          description: Les permissions du jeton. Aucun bit n'a encore de signification définie.
+          description: |
+            Les droits d'accès du jeton, sous forme de champ de bits :
+
+            - `0x1` (1) : ReadAccount, lire le compte
+            - `0x2` (2) : WriteAccount, modifier le compte
+            - `0x4` (4) : SendMessages, envoyer des messages
+
+            Additionnez les bits pour les combiner : ReadAccount et SendMessages donnent 5. Les autres bits sont
+            réservés. Les bits sont enregistrés, mais ne sont pas encore appliqués.
         description:
           type: [string, "null"]
           maxLength: 2048
@@ -849,7 +866,7 @@ components:
             Si elle est absente ou `null`, le jeton n'expire jamais.
       examples:
         - name: backup script
-          permissions: 0
+          permissions: 4
           description: Runs every night
           expires_at: 1893456000
 

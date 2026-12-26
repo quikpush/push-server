@@ -71,7 +71,7 @@ not one of these tokens.
 | Field | Meaning |
 |-------|---------|
 | `name` | Required. 1 to 2048 bytes without control characters, unique for the user. |
-| `permissions` | Required. An integer from 0 to 65535. No bit has a defined meaning yet. |
+| `permissions` | Required. An integer from 0 to 65535, a bit field: `0x1` (1) ReadAccount, `0x2` (2) WriteAccount, `0x4` (4) SendMessages. Add the bits to combine them. The other bits are reserved. The bits are stored but not enforced yet. |
 | `description` | Optional. Up to 2048 bytes without control characters, and may be empty. `null` is the same as leaving it out. |
 | `expires_at` | Optional. Must be in the future. When left out or `null`, the token never expires. |
 
