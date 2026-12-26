@@ -21,17 +21,15 @@
 #include <drogon/orm/Result.h>
 #include <drogon/utils/coroutine.h>
 #include <stduuid/uuid.h>
+#include <tests/support/testdatabase.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
-#include <cstdlib>
 #include <expected>
 #include <latch>
 #include <memory>
 #include <optional>
-#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -42,40 +40,8 @@ namespace QuikPush::Tests
 namespace
 {
 
-std::string ReadEnvironment(const char* const name, const std::string& fallback)
-{
-    const char* const value = std::getenv(name); // NOLINT(concurrency-mt-unsafe) the tests never change the environment
-    return value != nullptr ? std::string(value) : fallback;
-}
-
-/**
- * @brief The settings of the test database; skips the running test when there is none.
- */
-Options::DatabaseConfig RequireTestDatabase()
-{
-    Options::DatabaseConfig options;
-    options.Host = ReadEnvironment("QUIKPUSH_TEST_PG_HOST", "");
-    if (options.Host.empty())
-    {
-        SKIP("QUIKPUSH_TEST_PG_HOST is not set");
-    }
-
-    options.Port = static_cast<uint16_t>(std::stoul(ReadEnvironment("QUIKPUSH_TEST_PG_PORT", "5432")));
-    options.Username = ReadEnvironment("QUIKPUSH_TEST_PG_USER", "postgres");
-    options.Password = ReadEnvironment("QUIKPUSH_TEST_PG_PASSWORD", "");
-    options.Name = ReadEnvironment("QUIKPUSH_TEST_PG_DATABASE", "postgres");
-    options.Connections = 2;
-    return options;
-}
-
 // The database sets some times with its own clock, which may differ a little from this one
 constexpr std::chrono::seconds CLOCK_MARGIN(5);
-
-uuids::uuid NewUserId()
-{
-    static std::mt19937 generator(std::random_device{}());
-    return uuids::uuid_random_generator(generator)();
-}
 
 // Postgres keeps microseconds, so expected times are cut to that precision before comparing
 std::chrono::system_clock::time_point MicrosecondsAgo(std::chrono::microseconds age)
