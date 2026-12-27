@@ -4,6 +4,7 @@
 
 #include <pushserver/http/requests.hpp>
 
+#include <pushserver/auth/permissions.hpp>
 #include <pushserver/data/token.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/error.hpp>
@@ -419,6 +420,11 @@ std::expected<NewUserToken, Error> ParseNewUserTokenRequest(std::string_view bod
     if (!permissionsValue.has_value())
     {
         return std::unexpected(permissionsValue.error());
+    }
+    // A bit without a meaning yet must not be stored, or the token would gain whatever that bit means later
+    if ((permissionsValue.value() | DEFINED_TOKEN_PERMISSIONS) != DEFINED_TOKEN_PERMISSIONS)
+    {
+        return std::unexpected(Error{ "permissions must only use the bits 0x1 (ReadAccount), 0x2 (WriteAccount) and 0x4 (SendMessages)" });
     }
     newUserToken.Permissions = permissionsValue.value();
 

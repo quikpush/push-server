@@ -71,7 +71,7 @@ not one of these tokens.
 | Field | Meaning |
 |-------|---------|
 | `name` | Required. 1 to 2048 bytes without control characters, unique for the user. |
-| `permissions` | Required. An integer from 0 to 65535, a bit field: `0x1` (1) ReadAccount, `0x2` (2) WriteAccount, `0x4` (4) SendMessages. Add the bits to combine them. The other bits are reserved. The bits are stored but not enforced yet. |
+| `permissions` | Required. An integer from 0 to 7, a bit field: `0x1` (1) ReadAccount, `0x2` (2) WriteAccount, `0x4` (4) SendMessages. Add the bits to combine them. The other bits are reserved, and a token that asks for one is refused with `400`. The bits are stored but not enforced yet. |
 | `description` | Optional. Up to 2048 bytes without control characters, and may be empty. `null` is the same as leaving it out. |
 | `expires_at` | Optional. Must be in the future. When left out or `null`, the token never expires. |
 
@@ -84,7 +84,8 @@ are whole **seconds** since 1970-01-01 UTC, unlike `last_seen` of a device, whic
 milliseconds.
 
 Creating a token is answered with `409` when the user already has one with that name, or
-already has 100 tokens, expired ones included. Deleting is answered with `404` when the id
+already has 100 tokens, expired ones included. It is also answered with `409` while the
+account is being deleted, and after it has been. Deleting is answered with `404` when the id
 is malformed, unknown or belongs to another user.
 
 ### Register a device

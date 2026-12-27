@@ -47,6 +47,7 @@ set(PUSHSERVER_FILES
     src/pushserver/auth/httpsessionvalidator.cpp
     src/pushserver/auth/httpsessionvalidator.hpp
     src/pushserver/auth/isessionvalidator.hpp
+    src/pushserver/auth/permissions.hpp
     src/pushserver/auth/sessionidentity.cpp
     src/pushserver/auth/sessionidentity.hpp
     src/pushserver/auth/usertoken.cpp

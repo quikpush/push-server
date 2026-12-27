@@ -7,6 +7,8 @@
 #include <pushserver/data/itokenstore.hpp>
 
 #include <cstddef>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <vector>
 
@@ -14,7 +16,7 @@ namespace QuikPush::Tests
 {
 
 /**
- * @brief In-memory ITokenStore that behaves like the tokens table. Thread-safe.
+ * @brief In-memory ITokenStore that behaves like the tokens and deleted_owners tables. Thread-safe.
  */
 class FakeTokenStore final : public ITokenStore
 {
@@ -24,6 +26,8 @@ public:
     [[nodiscard]] drogon::Task<std::expected<UserToken, TokenValidationError>> ValidateToken(std::string token) override;
     [[nodiscard]] drogon::Task<TokenRemoveResult> RemoveToken(uuids::uuid owner, std::string tokenHash) override;
     [[nodiscard]] drogon::Task<bool> RemoveTokens(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<bool> CancelOwnerDeletion(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<bool> CompleteOwnerDeletion(uuids::uuid owner) override;
 
     /**
      * @brief Makes RemoveToken() fail from now on.
@@ -36,6 +40,31 @@ public:
     void SetRemoveAllFails(bool fails);
 
     /**
+     * @brief Makes CancelOwnerDeletion() fail from now on.
+     */
+    void SetCancelDeletionFails(bool fails);
+
+    /**
+     * @brief Makes CompleteOwnerDeletion() fail from now on.
+     */
+    void SetCompleteDeletionFails(bool fails);
+
+    /**
+     * @brief Calls this at the start of every CancelOwnerDeletion() and CompleteOwnerDeletion().
+     */
+    void SetOnDeletionWrite(std::function<void()> onWrite);
+
+    /**
+     * @brief Whether the user is marked, so CreateToken() refuses them.
+     */
+    [[nodiscard]] bool IsOwnerDeleted(uuids::uuid owner) const;
+
+    /**
+     * @brief Whether the user is marked and CompleteOwnerDeletion() was recorded.
+     */
+    [[nodiscard]] bool IsDeletionCompleted(uuids::uuid owner) const;
+
+    /**
      * @brief How often RemoveToken() was called.
      */
     [[nodiscard]] size_t RemoveCallCount() const;
@@ -44,7 +73,11 @@ private:
     mutable std::mutex m_Lock; // guards everything below
     bool m_RemoveAllFails = false;
     bool m_RemoveFails = false;
+    bool m_CancelDeletionFails = false;
+    bool m_CompleteDeletionFails = false;
     size_t m_RemoveCallCount = 0;
+    std::function<void()> m_OnDeletionWrite;
+    std::map<uuids::uuid, bool> m_DeletedOwners; // the value says whether the deletion completed
     std::vector<UserToken> m_Tokens;
 };
 

@@ -30,7 +30,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iostream>
 #include <memory>
+#include <sstream>
+#include <streambuf>
 #include <string>
 #include <utility>
 #include <vector>
@@ -53,6 +56,37 @@ constexpr const char* REGISTER_BODY = R"({"username":"dave","password":"dave-pas
 
 constexpr size_t MAX_PENDING_SENDS = 2;
 constexpr size_t TOKEN_TOO_LONG = 8193;
+
+/**
+ * @brief Collects what is written to std::cerr, where the Logger puts errors, for as long as it lives.
+ */
+class CapturedErrors final
+{
+public:
+    CapturedErrors()
+        : m_Previous(std::cerr.rdbuf(m_Output.rdbuf()))
+    {
+    }
+
+    ~CapturedErrors()
+    {
+        std::cerr.rdbuf(m_Previous);
+    }
+
+    CapturedErrors(const CapturedErrors&) = delete;
+    CapturedErrors& operator=(const CapturedErrors&) = delete;
+    CapturedErrors(CapturedErrors&&) = delete;
+    CapturedErrors& operator=(CapturedErrors&&) = delete;
+
+    [[nodiscard]] std::string Text() const
+    {
+        return m_Output.str();
+    }
+
+private:
+    std::ostringstream m_Output;
+    std::streambuf* m_Previous;
+};
 
 /**
  * @brief The auth handlers of HttpApi on fakes; requests are passed in without a network.
@@ -1107,6 +1141,40 @@ TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 400 for a name that is to
     CHECK(IsSuccess(CreateToken(ALICE_TOKEN, std::string(2048, 'a'))));
 }
 
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken stores every combination of the defined permission bits", "[http]")
+{
+    const uint16_t permissions = GENERATE(uint16_t{ 0 }, uint16_t{ 1 }, uint16_t{ 2 }, uint16_t{ 4 }, uint16_t{ 7 });
+    CAPTURE(permissions);
+    const nlohmann::json body = { { "name", TOKEN_NAME }, { "permissions", permissions } };
+
+    CHECK(Call(m_Api, TokenEndpoint::Create, CreateBearerRequest(ALICE_TOKEN, body.dump()))->statusCode() == drogon::k201Created);
+
+    CHECK(ParseBody(GetTokens(ALICE_TOKEN)).at(TOKENS_FIELD).at(0).at("permissions") == permissions);
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 400 for undefined or out of range permissions and creates nothing", "[http]")
+{
+    for (const char* const value : { "8", "9", "65535", "65536", "-1" })
+    {
+        CAPTURE(value);
+        const std::string body = std::string(R"({"name":"ci","permissions":)") + value + "}";
+        const drogon::HttpResponsePtr response = Call(m_Api, TokenEndpoint::Create, CreateBearerRequest(ALICE_TOKEN, body));
+
+        CHECK(response->statusCode() == drogon::k400BadRequest);
+        CHECK(HasErrorMessage(response));
+    }
+
+    CHECK(RequireTokenIds(ALICE_TOKEN).empty());
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "GetTokens lists a stored token that has undefined permission bits", "[http]")
+{
+    // Such tokens could be created before the API refused these bits
+    REQUIRE(drogon::sync_wait(m_TokenStore->CreateToken(m_AliceId, NewUserToken{ .Name = TOKEN_NAME, .Permissions = 65535 })).has_value());
+
+    CHECK(ParseBody(GetTokens(ALICE_TOKEN)).at(TOKENS_FIELD).at(0).at("permissions") == 65535);
+}
+
 TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount removes all tokens of the user and leaves other users alone", "[http]")
 {
     const std::string aliceSecret = RequireCreatedToken(ALICE_TOKEN).at(TOKEN_SECRET_FIELD).get<std::string>();
@@ -1129,6 +1197,112 @@ TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount gives 500 and keeps the ident
     CHECK(response->statusCode() == drogon::k500InternalServerError);
     CHECK(HasErrorMessage(response));
     CHECK(m_Kratos.HasIdentity(ALICE));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 409 while the account is being deleted and creates nothing", "[http]")
+{
+    REQUIRE(drogon::sync_wait(m_TokenStore->RemoveTokens(m_AliceId)));
+
+    const drogon::HttpResponsePtr response = CreateToken(ALICE_TOKEN);
+
+    CHECK(response->statusCode() == drogon::k409Conflict);
+    CHECK(ParseBody(response)["error"] == "The account is being deleted, so no token can be created.");
+    CHECK(RequireTokenIds(ALICE_TOKEN).empty());
+    CHECK(IsSuccess(CreateToken(BOB_TOKEN)));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount lets the user create tokens again when Kratos keeps the account", "[http]")
+{
+    m_Kratos.FailRequests("DELETE", "/admin/identities", 503, "deletion unavailable");
+
+    REQUIRE(DeleteAccountAsAlice()->statusCode() == drogon::k503ServiceUnavailable);
+
+    CHECK(m_Kratos.HasIdentity(ALICE));
+    CHECK_FALSE(m_TokenStore->IsOwnerDeleted(m_AliceId));
+    CHECK(IsSuccess(CreateToken(ALICE_TOKEN)));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount records the completion when Kratos no longer has the identity", "[http]")
+{
+    m_Kratos.FailRequests("DELETE", "/admin/identities", 404, "identity not found");
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k404NotFound);
+    CHECK(ParseBody(response)["error"] == "identity not found");
+    CHECK(m_TokenStore->IsDeletionCompleted(m_AliceId));
+    CHECK(CreateToken(ALICE_TOKEN)->statusCode() == drogon::k409Conflict);
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount keeps the account when Kratos gives no usable response", "[http]")
+{
+    // KratosClient reports this as a false result without an error
+    m_Kratos.FailRequests("DELETE", "/admin/identities", 0, "");
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k400BadRequest);
+    CHECK(ParseBody(response)["success"] == false);
+    CHECK_FALSE(m_TokenStore->IsOwnerDeleted(m_AliceId));
+    CHECK(IsSuccess(CreateToken(ALICE_TOKEN)));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount records that the deletion completed", "[http]")
+{
+    REQUIRE(DeleteAccountAsAlice()->statusCode() == drogon::k200OK);
+
+    CHECK(m_TokenStore->IsDeletionCompleted(m_AliceId));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount counts as in progress until the deletion is recorded", "[http]")
+{
+    int expectedStatus = drogon::k200OK;
+    SECTION("the account is deleted")
+    {
+    }
+    SECTION("the account is kept")
+    {
+        m_Kratos.FailRequests("DELETE", "/admin/identities", 503, "deletion unavailable");
+        expectedStatus = drogon::k503ServiceUnavailable;
+    }
+    size_t activeDuringWrite = 0;
+    m_TokenStore->SetOnDeletionWrite([&] { activeDuringWrite = m_Api.ActiveCount(); });
+
+    CHECK(DeleteAccountAsAlice()->statusCode() == expectedStatus);
+
+    CHECK(activeDuringWrite == 1);
+    CHECK(m_Api.ActiveCount() == 0);
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount logs a failed record of the deletion and still answers with success", "[http]")
+{
+    m_TokenStore->SetCompleteDeletionFails(true);
+    m_Logger.SetLevel(LogLevel::Error);
+    const CapturedErrors errors;
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k200OK);
+    CHECK(ParseBody(response)["success"] == true);
+    CHECK(errors.Text().contains("[ERROR]"));
+    CHECK(errors.Text().contains(ALICE));
+    CHECK_FALSE(errors.Text().contains(ALICE_TOKEN));
+}
+
+TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount logs a failed cancellation and keeps the answer of Kratos", "[http]")
+{
+    m_Kratos.FailRequests("DELETE", "/admin/identities", 503, "deletion unavailable");
+    m_TokenStore->SetCancelDeletionFails(true);
+    m_Logger.SetLevel(LogLevel::Error);
+    const CapturedErrors errors;
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k503ServiceUnavailable);
+    CHECK(ParseBody(response)["error"] == "deletion unavailable");
+    CHECK(errors.Text().contains("[ERROR]"));
+    CHECK(errors.Text().contains(ALICE));
+    CHECK_FALSE(errors.Text().contains(ALICE_TOKEN));
 }
 
 TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 409 over the limit of tokens until one is deleted", "[http]")

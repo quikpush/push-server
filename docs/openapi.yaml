@@ -223,7 +223,9 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "409":
-          description: The user already has a token with this name, or already has 100 tokens. Expired ones count.
+          description: |
+            The user already has a token with this name, or already has 100 tokens. Expired ones count. Also
+            while the account is being deleted, and after it has been.
           content:
             application/json:
               schema:
@@ -287,7 +289,8 @@ paths:
       summary: Delete the account of the session
       description: |
         Takes no body. Removes all registered devices and tokens of the user first, then the account. When
-        a later step fails, devices and tokens that were already removed stay removed.
+        a later step fails, devices and tokens that were already removed stay removed. No token can be created
+        while the account is being deleted.
       responses:
         "200":
           description: The account, its devices and its tokens were deleted.
@@ -838,7 +841,7 @@ components:
         permissions:
           type: integer
           minimum: 0
-          maximum: 65535
+          maximum: 7
           description: |
             The permissions of the token, a bit field:
 
@@ -846,8 +849,8 @@ components:
             - `0x2` (2): WriteAccount, write the account
             - `0x4` (4): SendMessages, send messages
 
-            Add the bits to combine them: ReadAccount and SendMessages is 5. The other bits are reserved.
-            The bits are stored but not enforced yet.
+            Add the bits to combine them: ReadAccount and SendMessages is 5. The other bits are reserved, and a
+            request with one of them is refused with `400`. The bits are stored but not enforced yet.
         description:
           type: [string, "null"]
           maxLength: 2048

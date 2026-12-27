@@ -21,7 +21,7 @@ namespace QuikPush
 class Logger;
 
 /**
- * @brief ITokenStore backed by the tokens table in Postgres.
+ * @brief ITokenStore backed by the tokens and deleted_owners tables in Postgres.
  *
  * Database errors are logged and returned as failures, never thrown. Drogon reconnects lost connections by itself.
  */
@@ -42,7 +42,7 @@ public:
     TokenRepository& operator=(TokenRepository&&) = delete;
 
     /**
-     * @brief Creates the tokens table if it does not exist. Blocks, so it is only for startup.
+     * @brief Creates the tokens and deleted_owners tables if they do not exist. Blocks, so it is only for startup.
      * @return An Error when the database cannot be reached within a few seconds or rejects the statement.
      */
     [[nodiscard]] std::expected<void, Error> CreateTable();
@@ -52,8 +52,18 @@ public:
     [[nodiscard]] drogon::Task<std::expected<UserToken, TokenValidationError>> ValidateToken(std::string token) override;
     [[nodiscard]] drogon::Task<TokenRemoveResult> RemoveToken(uuids::uuid owner, std::string tokenHash) override;
     [[nodiscard]] drogon::Task<bool> RemoveTokens(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<bool> CancelOwnerDeletion(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<bool> CompleteOwnerDeletion(uuids::uuid owner) override;
 
 private:
+    /**
+     * @brief Under the owner's lock and in one transaction, runs markSql, which writes the owner's deleted_owners row,
+     *        and removes the owner's tokens.
+     * @param action What failed, for the log.
+     * @return Whether the commit is confirmed.
+     */
+    [[nodiscard]] drogon::Task<bool> MarkOwnerAndRemoveTokens(uuids::uuid owner, const char* markSql, const char* action);
+
     drogon::orm::DbClientPtr m_Client;
     Logger& m_Logger;
 };

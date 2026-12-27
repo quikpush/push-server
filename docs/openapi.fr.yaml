@@ -227,7 +227,9 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "409":
-          description: L'utilisateur a déjà un jeton avec ce nom, ou a déjà 100 jetons. Les jetons expirés comptent.
+          description: |
+            L'utilisateur a déjà un jeton avec ce nom, ou a déjà 100 jetons. Les jetons expirés comptent. Aussi
+            pendant la suppression du compte, et après celle-ci.
           content:
             application/json:
               schema:
@@ -292,7 +294,7 @@ paths:
       description: |
         N'accepte aucun corps. Retire d'abord tous les appareils enregistrés et les jetons de l'utilisateur,
         puis supprime le compte. Si une étape ultérieure échoue, les appareils et jetons déjà retirés le
-        restent.
+        restent. Aucun jeton ne peut être créé pendant la suppression du compte.
       responses:
         "200":
           description: Le compte, ses appareils et ses jetons ont été supprimés.
@@ -844,7 +846,7 @@ components:
         permissions:
           type: integer
           minimum: 0
-          maximum: 65535
+          maximum: 7
           description: |
             Les droits d'accès du jeton, sous forme de champ de bits :
 
@@ -853,7 +855,8 @@ components:
             - `0x4` (4) : SendMessages, envoyer des messages
 
             Additionnez les bits pour les combiner : ReadAccount et SendMessages donnent 5. Les autres bits sont
-            réservés. Les bits sont enregistrés, mais ne sont pas encore appliqués.
+            réservés, et une requête qui en contient un est refusée avec `400`. Les bits sont enregistrés, mais
+            ne sont pas encore appliqués.
         description:
           type: [string, "null"]
           maxLength: 2048

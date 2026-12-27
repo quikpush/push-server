@@ -15,11 +15,14 @@
 #include <chrono>
 #include <cstddef>
 #include <expected>
+#include <functional>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace QuikPush::Tests
@@ -35,6 +38,11 @@ drogon::Task<std::expected<std::string, TokenCreateError>> FakeTokenStore::Creat
     }
 
     const std::scoped_lock lock(m_Lock);
+    if (m_DeletedOwners.contains(owner))
+    {
+        co_return std::unexpected(TokenCreateError::OwnerDeleted);
+    }
+
     if (std::ranges::any_of(m_Tokens, [&](const UserToken& stored) { return stored.Owner == owner && stored.Name == token.Name; }))
     {
         co_return std::unexpected(TokenCreateError::DuplicateName);
@@ -100,7 +108,88 @@ drogon::Task<bool> FakeTokenStore::RemoveTokens(uuids::uuid owner)
     }
 
     std::erase_if(m_Tokens, [&owner](const UserToken& token) { return token.Owner == owner; });
+    m_DeletedOwners.insert_or_assign(owner, false);
     co_return true;
+}
+
+drogon::Task<bool> FakeTokenStore::CancelOwnerDeletion(uuids::uuid owner)
+{
+    std::function<void()> onWrite;
+    {
+        const std::scoped_lock lock(m_Lock);
+        onWrite = m_OnDeletionWrite;
+    }
+    if (onWrite)
+    {
+        onWrite();
+    }
+
+    const std::scoped_lock lock(m_Lock);
+    if (m_CancelDeletionFails)
+    {
+        co_return false;
+    }
+
+    const std::map<uuids::uuid, bool>::const_iterator deletion = m_DeletedOwners.find(owner);
+    if (deletion != m_DeletedOwners.end() && !deletion->second)
+    {
+        m_DeletedOwners.erase(deletion);
+    }
+    co_return true;
+}
+
+drogon::Task<bool> FakeTokenStore::CompleteOwnerDeletion(uuids::uuid owner)
+{
+    std::function<void()> onWrite;
+    {
+        const std::scoped_lock lock(m_Lock);
+        onWrite = m_OnDeletionWrite;
+    }
+    if (onWrite)
+    {
+        onWrite();
+    }
+
+    const std::scoped_lock lock(m_Lock);
+    if (m_CompleteDeletionFails)
+    {
+        co_return false;
+    }
+
+    std::erase_if(m_Tokens, [&owner](const UserToken& token) { return token.Owner == owner; });
+    m_DeletedOwners.insert_or_assign(owner, true);
+    co_return true;
+}
+
+void FakeTokenStore::SetCancelDeletionFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_CancelDeletionFails = fails;
+}
+
+void FakeTokenStore::SetCompleteDeletionFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_CompleteDeletionFails = fails;
+}
+
+void FakeTokenStore::SetOnDeletionWrite(std::function<void()> onWrite)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_OnDeletionWrite = std::move(onWrite);
+}
+
+bool FakeTokenStore::IsOwnerDeleted(uuids::uuid owner) const
+{
+    const std::scoped_lock lock(m_Lock);
+    return m_DeletedOwners.contains(owner);
+}
+
+bool FakeTokenStore::IsDeletionCompleted(uuids::uuid owner) const
+{
+    const std::scoped_lock lock(m_Lock);
+    const std::map<uuids::uuid, bool>::const_iterator deletion = m_DeletedOwners.find(owner);
+    return deletion != m_DeletedOwners.end() && deletion->second;
 }
 
 void FakeTokenStore::SetRemoveAllFails(bool fails)

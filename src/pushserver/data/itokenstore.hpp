@@ -47,7 +47,8 @@ enum class TokenCreateError : uint8_t
 {
     DuplicateName, // the user already has a token with this name
     LimitReached, // the user already has MAX_TOKENS_PER_USER tokens
-    Failed
+    Failed,
+    OwnerDeleted // the user's account is being or has been deleted; takes precedence over DuplicateName and LimitReached
 };
 
 /**
@@ -81,7 +82,8 @@ public:
 
     /**
      * @brief Generates a token for a user and stores its hash. The store itself refuses a name that the user already
-     *        has and a token over the limit, so simultaneous calls cannot get around either rule.
+     *        has, a token over the limit and a user marked by RemoveTokens(), so simultaneous calls cannot get around
+     *        any of these rules.
      * @return The token. It cannot be read again later, and it is a secret: never log it.
      */
     [[nodiscard]] virtual drogon::Task<std::expected<std::string, TokenCreateError>> CreateToken(uuids::uuid owner, NewUserToken token) = 0;
@@ -107,10 +109,28 @@ public:
     [[nodiscard]] virtual drogon::Task<TokenRemoveResult> RemoveToken(uuids::uuid owner, std::string tokenHash) = 0;
 
     /**
-     * @brief Removes every token of a user, which stop working at once.
-     * @return Whether it worked, also when there was nothing to remove. On false no token was removed.
+     * @brief Removes every token of a user, which stop working at once, and in the same step marks the user as being
+     *        deleted, so that CreateToken() refuses them. CancelOwnerDeletion() removes the mark unless
+     *        CompleteOwnerDeletion() has recorded it as completed. A user who is already marked is marked anew, as not
+     *        completed, even if the mark was completed.
+     * @return Whether it worked, also when there was nothing to remove. On false nothing was changed.
      */
     [[nodiscard]] virtual drogon::Task<bool> RemoveTokens(uuids::uuid owner) = 0;
+
+    /**
+     * @brief Removes the mark of RemoveTokens(), for an account that was kept, so the user can create tokens again.
+     *        The removed tokens stay removed. A completed mark stays, because that account is gone.
+     * @return Whether the write worked, also when there was nothing to remove.
+     */
+    [[nodiscard]] virtual drogon::Task<bool> CancelOwnerDeletion(uuids::uuid owner) = 0;
+
+    /**
+     * @brief Records that the account of a user is gone, so CreateToken() refuses them from now on. In the same step
+     *        marks the user if they are not marked and removes any token of theirs, because a simultaneous deletion
+     *        that failed may have lifted the mark.
+     * @return Whether it worked. On false nothing was changed.
+     */
+    [[nodiscard]] virtual drogon::Task<bool> CompleteOwnerDeletion(uuids::uuid owner) = 0;
 };
 
 } // namespace QuikPush
