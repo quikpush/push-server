@@ -14,6 +14,13 @@ info:
     - When Kratos refuses a request, its status code and message are passed on. An operation can
       therefore answer a status that is not listed for it; the `default` response covers those.
     - An unknown path is answered with `404` and an unsupported method with `405`.
+    - The plan of the user limits the API calls per minute and per month and the messages per day and per
+      month, in calendar windows in UTC. All keys and sessions of a user share the limits. Every request that
+      authenticates is a call, unless a call limit refuses it. The per-minute limit applies to every
+      authenticated operation, the other limits only to sending.
+    - The answer to a call that was counted, or that a limit refused, has the headers `X-RateLimit-Limit`,
+      `X-RateLimit-Remaining` and `X-RateLimit-Reset`, which describe the per-minute limit. Answers that are
+      given before the call is counted do not have them.
   license:
     name: AGPL-3.0-only, with additional terms in NOTICE
     identifier: AGPL-3.0-only
@@ -130,16 +137,25 @@ paths:
       responses:
         "200":
           description: The session was revoked.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/LogoutResponse"
         "401":
           $ref: "#/components/responses/SessionUnauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
         "503":
-          $ref: "#/components/responses/KratosUnavailable"
+          $ref: "#/components/responses/LogoutUnavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
 
   /v1/auth/validate:
     post:
@@ -152,16 +168,25 @@ paths:
       responses:
         "200":
           description: The session is valid.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ValidateResponse"
         "401":
           $ref: "#/components/responses/SessionUnauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
         "503":
-          $ref: "#/components/responses/KratosUnavailable"
+          $ref: "#/components/responses/SessionCheckUnavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
 
   /v1/auth/tokens:
     get:
@@ -175,6 +200,13 @@ paths:
       responses:
         "200":
           description: The tokens of the user, which may be none.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -183,8 +215,17 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/ForbiddenReadAccount"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
         "500":
           description: The database failed, so the tokens could not be read.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -192,7 +233,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
     post:
       tags: [tokens]
       operationId: createToken
@@ -212,6 +253,12 @@ paths:
         "201":
           description: The token was created.
           headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
             Cache-Control:
               description: Keeps the token out of caches.
               schema:
@@ -223,6 +270,13 @@ paths:
                 $ref: "#/components/schemas/CreateTokenResponse"
         "400":
           description: The body is invalid.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -237,6 +291,13 @@ paths:
           description: |
             The user already has a token with this name, or already has 100 tokens. Expired ones count. Also
             while the account is being deleted, and after it has been.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -245,8 +306,17 @@ paths:
                 error: A token with the name 'backup script' already exists.
         "413":
           $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
         "500":
           description: The database failed, or the token could not be created.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -254,7 +324,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
 
   /v1/auth/tokens/{token-id}:
     delete:
@@ -272,20 +342,43 @@ paths:
       responses:
         "204":
           description: The token was deleted.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/ForbiddenWriteAccount"
         "404":
           description: The id is malformed or unknown, or the token belongs to another user.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
               example:
                 error: Token could not be found
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
         "500":
           description: The database failed, so the token could not be deleted.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -293,7 +386,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
 
   /v1/users/me:
     delete:
@@ -303,10 +396,18 @@ paths:
       description: |
         Takes no body. Removes all registered devices and tokens of the user first, then the account. When
         a later step fails, devices and tokens that were already removed stay removed. No token can be created
-        while the account is being deleted. An API key needs the WriteAccount permission.
+        while the account is being deleted. After the account, its usage and plan are deleted; a failure there
+        is only logged by the server. An API key needs the WriteAccount permission.
       responses:
         "200":
-          description: The account, its devices and its tokens were deleted.
+          description: The account, its devices and its tokens were deleted. Its usage and plan are deleted after them.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -315,8 +416,17 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/ForbiddenWriteAccount"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
         "500":
           description: The devices or tokens could not be read or removed. The account was not deleted.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -324,7 +434,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
 
   /v1/devices:
     get:
@@ -337,6 +447,13 @@ paths:
       responses:
         "200":
           description: The devices of the user, which may be none.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -345,8 +462,19 @@ paths:
           $ref: "#/components/responses/DeviceUnauthorized"
         "403":
           $ref: "#/components/responses/ForbiddenReadAccount"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
         "500":
-          description: The devices could not be read, or the session's user id is not a UUID.
+          description: |
+            The devices could not be read, or the session's user id is not a UUID. Only the first case has the
+            `X-RateLimit` headers.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -354,7 +482,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
     put:
       tags: [devices]
       operationId: registerDevice
@@ -376,6 +504,13 @@ paths:
       responses:
         "204":
           description: The device is registered.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
         "400":
           $ref: "#/components/responses/InvalidDeviceRequest"
         "401":
@@ -384,10 +519,12 @@ paths:
           $ref: "#/components/responses/ForbiddenWriteAccount"
         "413":
           $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
         "503":
           $ref: "#/components/responses/Unavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
     delete:
       tags: [devices]
       operationId: removeDevice
@@ -408,6 +545,13 @@ paths:
       responses:
         "204":
           description: The device was removed.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
         "400":
           $ref: "#/components/responses/InvalidDeviceRequest"
         "401":
@@ -416,6 +560,13 @@ paths:
           $ref: "#/components/responses/ForbiddenWriteAccount"
         "404":
           description: The device is not registered for this user.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -424,10 +575,12 @@ paths:
                 error: the device is not registered for this user
         "413":
           $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
         "503":
           $ref: "#/components/responses/Unavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
 
   /v1/users/{user-id}/messages:
     post:
@@ -458,6 +611,13 @@ paths:
           description: |
             `wait` was true and the send is done. Check the counts: this is also the answer when no
             device got the push.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -466,12 +626,26 @@ paths:
           description: |
             `wait` was false or missing. The push is sent in the background, and a failure there is only
             logged by the server.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AcceptedStatus"
         "400":
           description: The body is invalid.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
           content:
             application/json:
               schema:
@@ -481,8 +655,14 @@ paths:
         "401":
           description: |
             The session token or API key is missing, malformed or not valid, or it belongs to a user other
-            than the one in the path.
+            than the one in the path. Only the last case has the `X-RateLimit` headers.
           headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
             WWW-Authenticate:
               $ref: "#/components/headers/BearerChallenge"
           content:
@@ -506,10 +686,44 @@ paths:
           $ref: "#/components/responses/ForbiddenSendMessages"
         "413":
           $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          description: |
+            A limit of the user's plan is reached, and no push is sent. `limit` says which one. A call that a
+            message limit refuses still counts as a call.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LimitReached"
+              examples:
+                callsPerMinute:
+                  value:
+                    error: too many API calls this minute
+                    limit: calls_per_minute
+                callsPerMonth:
+                  value:
+                    error: the monthly quota of API calls is used up
+                    limit: calls_per_month
+                messagesPerDay:
+                  value:
+                    error: the daily message cap is reached
+                    limit: messages_per_day
+                messagesPerMonth:
+                  value:
+                    error: the monthly message quota is used up
+                    limit: messages_per_month
         "503":
           $ref: "#/components/responses/Unavailable"
         default:
-          $ref: "#/components/responses/KratosError"
+          $ref: "#/components/responses/CountedError"
 
   /health:
     get:
@@ -581,10 +795,39 @@ components:
       schema:
         type: string
         const: Bearer
+    RateLimitLimit:
+      description: Calls that the plan of the user allows per minute.
+      schema:
+        type: integer
+        minimum: 1
+    RateLimitRemaining:
+      description: Calls left in the current minute.
+      schema:
+        type: integer
+        minimum: 0
+    RateLimitReset:
+      description: Seconds until the current minute ends.
+      schema:
+        type: integer
+        minimum: 1
+    RetryAfter:
+      description: Seconds until the window of the reached limit ends.
+      schema:
+        type: integer
+        minimum: 1
 
   responses:
     InvalidDeviceRequest:
-      description: The body is invalid.
+      description: |
+        The body is invalid. Without a bearer token in the `Authorization` header the body is read before the
+        caller is authenticated, and the answer has no `X-RateLimit` headers.
+      headers:
+        X-RateLimit-Limit:
+          $ref: "#/components/headers/RateLimitLimit"
+        X-RateLimit-Remaining:
+          $ref: "#/components/headers/RateLimitRemaining"
+        X-RateLimit-Reset:
+          $ref: "#/components/headers/RateLimitReset"
       content:
         application/json:
           schema:
@@ -660,6 +903,13 @@ components:
                 error: "an API key cannot be used here; a session token is required"
     ForbiddenReadAccount:
       description: The API key lacks the ReadAccount permission.
+      headers:
+        X-RateLimit-Limit:
+          $ref: "#/components/headers/RateLimitLimit"
+        X-RateLimit-Remaining:
+          $ref: "#/components/headers/RateLimitRemaining"
+        X-RateLimit-Reset:
+          $ref: "#/components/headers/RateLimitReset"
       content:
         application/json:
           schema:
@@ -668,6 +918,13 @@ components:
             error: the API key lacks the ReadAccount permission
     ForbiddenWriteAccount:
       description: The API key lacks the WriteAccount permission.
+      headers:
+        X-RateLimit-Limit:
+          $ref: "#/components/headers/RateLimitLimit"
+        X-RateLimit-Remaining:
+          $ref: "#/components/headers/RateLimitRemaining"
+        X-RateLimit-Reset:
+          $ref: "#/components/headers/RateLimitReset"
       content:
         application/json:
           schema:
@@ -676,6 +933,13 @@ components:
             error: the API key lacks the WriteAccount permission
     ForbiddenSendMessages:
       description: The API key lacks the SendMessages permission.
+      headers:
+        X-RateLimit-Limit:
+          $ref: "#/components/headers/RateLimitLimit"
+        X-RateLimit-Remaining:
+          $ref: "#/components/headers/RateLimitRemaining"
+        X-RateLimit-Reset:
+          $ref: "#/components/headers/RateLimitReset"
       content:
         application/json:
           schema:
@@ -692,8 +956,16 @@ components:
             $ref: "#/components/schemas/Error"
     Unavailable:
       description: |
-        Kratos or the database is not available, the API key could not be checked, too many requests are
-        in progress, or the server is shutting down. Try again later.
+        Kratos or the database is not available, the API key or the limits could not be checked, too many
+        requests are in progress, or the server is shutting down. Try again later. The `X-RateLimit` headers
+        are sent only when the call was counted before the failure.
+      headers:
+        X-RateLimit-Limit:
+          $ref: "#/components/headers/RateLimitLimit"
+        X-RateLimit-Remaining:
+          $ref: "#/components/headers/RateLimitRemaining"
+        X-RateLimit-Reset:
+          $ref: "#/components/headers/RateLimitReset"
       content:
         application/json:
           schema:
@@ -705,8 +977,83 @@ components:
             keyCheck:
               value:
                 error: the API key could not be checked; try again later
+            limits:
+              value:
+                error: the limits could not be checked; try again later
     KratosError:
       description: Another error, with the status code from Kratos, or `500` for an unexpected server error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyCalls:
+      description: |
+        The user made too many calls this minute. The request is not counted and nothing is done.
+      headers:
+        X-RateLimit-Limit:
+          $ref: "#/components/headers/RateLimitLimit"
+        X-RateLimit-Remaining:
+          $ref: "#/components/headers/RateLimitRemaining"
+        X-RateLimit-Reset:
+          $ref: "#/components/headers/RateLimitReset"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/LimitReached"
+          example:
+            error: too many API calls this minute
+            limit: calls_per_minute
+    LogoutUnavailable:
+      description: |
+        Kratos or the database is not available, the limits could not be checked, too many requests are in
+        progress, or the server is shutting down. Try again later. The `X-RateLimit` headers are sent only when
+        the call was counted, which is when Kratos fails to revoke the session.
+      headers:
+        X-RateLimit-Limit:
+          $ref: "#/components/headers/RateLimitLimit"
+        X-RateLimit-Remaining:
+          $ref: "#/components/headers/RateLimitRemaining"
+        X-RateLimit-Reset:
+          $ref: "#/components/headers/RateLimitReset"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            busy:
+              value:
+                error: the server is busy or shutting down
+            limits:
+              value:
+                error: the limits could not be checked; try again later
+    SessionCheckUnavailable:
+      description: |
+        Kratos or the database is not available, the limits could not be checked, too many requests are in
+        progress, or the server is shutting down. Try again later.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            busy:
+              value:
+                error: the server is busy or shutting down
+            limits:
+              value:
+                error: the limits could not be checked; try again later
+    CountedError:
+      description: |
+        Another error, with the status code from Kratos, or `500` for an unexpected server error. The
+        `X-RateLimit` headers are sent only when the call was counted before the error.
+      headers:
+        X-RateLimit-Limit:
+          $ref: "#/components/headers/RateLimitLimit"
+        X-RateLimit-Remaining:
+          $ref: "#/components/headers/RateLimitRemaining"
+        X-RateLimit-Reset:
+          $ref: "#/components/headers/RateLimitReset"
       content:
         application/json:
           schema:
@@ -720,6 +1067,18 @@ components:
         error:
           type: string
           description: The reason, for people to read. Do not match on it.
+
+    LimitReached:
+      type: object
+      required: [error, limit]
+      properties:
+        error:
+          type: string
+          description: The reason, for people to read. Do not match on it.
+        limit:
+          type: string
+          enum: [calls_per_minute, calls_per_month, messages_per_day, messages_per_month]
+          description: The limit that was reached.
 
     IdentityId:
       type: string
