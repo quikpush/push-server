@@ -935,6 +935,12 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteCallerAccount(Caller caller
         {
             m_Logger.Error("[account] Failed to record that the account of {} was deleted", uuids::to_string(userId));
         }
+
+        // After the mark is completed, so that a crash in between leaves a mark by which the rows can be found
+        if (!co_await m_UsageStore->DeleteUsage(userId))
+        {
+            m_Logger.Error("[account] Failed to delete the usage and plan of {}", uuids::to_string(userId));
+        }
     }
     else if (!co_await m_TokenStore->CancelOwnerDeletion(userId))
     {

@@ -668,6 +668,8 @@ TEST_CASE_METHOD(HttpKeysFixture, "The monthly call quota refuses only the send,
 {
     const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     CAPTURE(endpoint.Name);
+    // Deleting the account would otherwise take the count with it
+    m_UsageStore->SetDeleteUsageFails(true);
     m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MonthCalls = FREE_LIMITS.CallsPerMonth });
     const State before = ReadState();
 
@@ -701,6 +703,8 @@ TEST_CASE_METHOD(HttpKeysFixture, "A call is counted under its route template an
     CAPTURE(endpoint.Name, isKey);
     const std::string bearerToken = isKey ? CreateKey(m_AliceId, "caller", DEFINED_TOKEN_PERMISSIONS) : std::string(ALICE_TOKEN);
     const std::string credential = isKey ? HashUserToken(bearerToken).value() : std::string("session");
+    // Deleting the account would otherwise take the record with it
+    m_UsageStore->SetDeleteUsageFails(true);
 
     const drogon::HttpResponsePtr response = Call(endpoint.Id, bearerToken);
 
