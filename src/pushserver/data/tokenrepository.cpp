@@ -23,6 +23,7 @@
 #include <stduuid/uuid.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -36,6 +37,14 @@ namespace QuikPush
 
 namespace
 {
+
+// The cleanup removes marks with these conditions in one statement and without the owner's lock: a simultaneous
+// RemoveTokens() or CompleteOwnerDeletion() writes the row, so Postgres makes the removal wait and then checks the
+// condition against the new row. CreateToken() only reads the mark, and a mark this old no longer has to refuse it.
+std::string IsOlderThanMarkLifetime(const char* column)
+{
+    return fmt::format("{} < now() - INTERVAL '{} seconds'", column, std::chrono::seconds(DELETION_MARK_LIFETIME).count());
+}
 
 // Times go over as microseconds since the epoch, so no time zone or text format is involved
 constexpr const char* TOKEN_COLUMNS =
@@ -78,9 +87,10 @@ UserToken ReadToken(const drogon::orm::Row& row, const uuids::uuid& owner)
 
 } // namespace
 
-TokenRepository::TokenRepository(const Options::DatabaseConfig& options, Logger& logger)
+TokenRepository::TokenRepository(const Options::DatabaseConfig& options, Logger& logger, size_t deletionPageSize)
     : m_Client(drogon::orm::DbClient::newPgClient(BuildConnectionString(options), options.Connections))
     , m_Logger(logger)
+    , m_DeletionPageSize(deletionPageSize)
 {
     m_Client->setTimeout(QUERY_TIMEOUT_SECONDS);
 }
@@ -305,6 +315,78 @@ drogon::Task<bool> TokenRepository::CompleteOwnerDeletion(uuids::uuid owner)
         "INSERT INTO deleted_owners (owner, completed_at) VALUES ($1::uuid, now()) "
         "ON CONFLICT (owner) DO UPDATE SET completed_at = now()";
     co_return co_await MarkOwnerAndRemoveTokens(owner, markSql, "complete the deletion");
+}
+
+drogon::Task<std::optional<std::vector<uuids::uuid>>> TokenRepository::FindCompletedDeletions(std::optional<uuids::uuid> after)
+{
+    const std::string selectSql = fmt::format(
+        "SELECT owner FROM deleted_owners WHERE {} AND ($1::uuid IS NULL OR owner > $1::uuid) ORDER BY owner LIMIT $2::bigint",
+        IsOlderThanMarkLifetime("completed_at"));
+    std::optional<std::string> afterText;
+    if (after.has_value())
+    {
+        afterText = uuids::to_string(*after);
+    }
+
+    try
+    {
+        const drogon::orm::Result result = co_await m_Client->execSqlCoro(selectSql, afterText, std::to_string(m_DeletionPageSize));
+
+        std::vector<uuids::uuid> owners;
+        owners.reserve(result.size());
+        for (const drogon::orm::Row& row : result)
+        {
+            const std::optional<uuids::uuid> owner = uuids::uuid::from_string(row["owner"].as<std::string>());
+            if (!owner.has_value())
+            {
+                m_Logger.Error("[tokens] A deleted owner is not a UUID");
+                co_return std::nullopt;
+            }
+            owners.push_back(*owner);
+        }
+        co_return owners;
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[tokens] Failed to read the completed deletions: {}", e.base().what());
+    }
+
+    co_return std::nullopt;
+}
+
+drogon::Task<std::optional<size_t>> TokenRepository::RemoveCompletedDeletion(uuids::uuid owner)
+{
+    const std::string identity = uuids::to_string(owner);
+    const std::string deleteSql = fmt::format("DELETE FROM deleted_owners WHERE owner = $1::uuid AND {}", IsOlderThanMarkLifetime("completed_at"));
+
+    try
+    {
+        const drogon::orm::Result result = co_await m_Client->execSqlCoro(deleteSql, identity);
+        co_return result.affectedRows();
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[tokens] Failed to remove the deletion mark of {}: {}", identity, e.base().what());
+    }
+
+    co_return std::nullopt;
+}
+
+drogon::Task<std::optional<size_t>> TokenRepository::RemoveUnfinishedDeletions()
+{
+    const std::string deleteSql = fmt::format("DELETE FROM deleted_owners WHERE completed_at IS NULL AND {}", IsOlderThanMarkLifetime("started_at"));
+
+    try
+    {
+        const drogon::orm::Result result = co_await m_Client->execSqlCoro(deleteSql);
+        co_return result.affectedRows();
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[tokens] Failed to remove unfinished deletion marks: {}", e.base().what());
+    }
+
+    co_return std::nullopt;
 }
 
 drogon::Task<bool> TokenRepository::MarkOwnerAndRemoveTokens(uuids::uuid owner, const char* markSql, const char* action)

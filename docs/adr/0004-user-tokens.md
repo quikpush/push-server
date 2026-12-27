@@ -34,7 +34,9 @@ database must not be enough to use somebody's token.
   table `deleted_owners`, and no token is created for a marked owner. The mark is removed when Kratos
   keeps the account. When Kratos deletes it, or answers that it is already gone, the completion is
   recorded under the same lock, which also removes any token of the owner. Cancelling never removes a
-  completed mark, but a later deletion that removes the tokens reopens it as not completed.
+  completed mark, but a later deletion that removes the tokens reopens it as not completed. The
+  cleanup of ADR 0006 removes a completed mark an hour after the completion, and a mark that was not
+  completed an hour after the deletion started.
 - Validating a token and setting its last-used time are one statement, and Postgres's clock decides
   whether the token has expired.
 
@@ -45,7 +47,7 @@ database must not be enough to use somebody's token.
 - An unknown and an expired token give the same answer. A database error gives a different one, so
   callers can answer 503 instead of 401.
 - A token cannot be created while its account is being deleted. If the mark of a kept account cannot
-  be removed, which is logged, its owner cannot create tokens until the row is gone.
+  be removed, which is logged, its owner cannot create tokens until the cleanup removes the row.
 - A second deletion that starts after the first completed, and then fails in Kratos with something
   other than 404, lifts the mark.
 - Expired tokens stay in the table and in the user's list, and keep their name taken until removed.

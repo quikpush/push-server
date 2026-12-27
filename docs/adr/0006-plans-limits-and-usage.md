@@ -56,8 +56,18 @@ should depend on what they pay for, and users should later be able to see what t
 - `GET /v1/users/me/usage?granularity=hour|day|month` shows the plan, its limits, the current counts
   and the history that is kept. A key needs ReadAccount. The call is counted like any other, so it is
   part of the answer. A key appears under the hash of its token, which is its id.
-- An hourly cleanup of old history is not there yet. It comes in the next change; until then no history
-  is removed, and the endpoint leaves out what is past retention.
+- Every server instance cleans up at startup and then every hour. The endpoint leaves out what is past
+  retention, whether or not it has been removed yet.
+- The cleanup deletes old history in batches of at most 10,000 rows, each its own transaction, because
+  one statement over a large backlog could hit the query timeout every time and never finish. An
+  advisory lock makes the batches of several instances, and account deletions, take turns.
+- An hour after a deletion was completed (`completed_at` in `deleted_owners`, ADR 0004), the cleanup
+  deletes the usage and plan of that owner again, which catches requests that were in progress during
+  the deletion, and then removes the row. When the first step fails, the row stays for the next run.
+- A row without `completed_at` whose deletion started over an hour ago is removed, so that an
+  interrupted deletion does not refuse new keys for ever. The usage and plan of that owner stay.
+- A failed cleanup is logged and tried again the next hour. Shutdown waits for the step in progress
+  and skips the rest.
 
 ## Consequences
 
@@ -71,5 +81,7 @@ should depend on what they pay for, and users should later be able to see what t
 - The usage store has its own pool of `connections` database connections.
 - Calendar windows allow up to twice the per-minute limit in a short time around the start of a minute.
 - The monthly call count can pass the quota, because calls to other endpoints go on and are counted.
-- Usage and plan rows can remain after an account is deleted: when their deletion fails, or when a
-  request that was still in progress counts after it.
+- Usage and plan rows can remain for an hour or two after an account is deleted: when their deletion
+  fails, or when a request that was still in progress counts after it. They stay longer while the
+  cleanup keeps failing, and for good when the completion of the deletion could not be recorded or when
+  a request counts after the cleanup removed the row.

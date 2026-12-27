@@ -10,6 +10,7 @@
 
 #include <drogon/orm/DbClient.h>
 
+#include <cstddef>
 #include <expected>
 #include <optional>
 #include <string>
@@ -19,6 +20,11 @@ namespace QuikPush
 {
 
 class Logger;
+
+/**
+ * @brief How many users one call of TokenRepository::FindCompletedDeletions() gives at most.
+ */
+constexpr size_t DELETION_PAGE_SIZE = 100;
 
 /**
  * @brief ITokenStore backed by the tokens and deleted_owners tables in Postgres.
@@ -32,8 +38,9 @@ public:
      * @brief Starts connecting in the background; call CreateTable() before any other method.
      * @param options The database settings.
      * @param logger Must outlive the repository.
+     * @param deletionPageSize How many users FindCompletedDeletions() gives at most, at least 1.
      */
-    TokenRepository(const Options::DatabaseConfig& options, Logger& logger);
+    TokenRepository(const Options::DatabaseConfig& options, Logger& logger, size_t deletionPageSize = DELETION_PAGE_SIZE);
     ~TokenRepository() override;
 
     TokenRepository(const TokenRepository&) = delete;
@@ -54,6 +61,9 @@ public:
     [[nodiscard]] drogon::Task<bool> RemoveTokens(uuids::uuid owner) override;
     [[nodiscard]] drogon::Task<bool> CancelOwnerDeletion(uuids::uuid owner) override;
     [[nodiscard]] drogon::Task<bool> CompleteOwnerDeletion(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<std::optional<std::vector<uuids::uuid>>> FindCompletedDeletions(std::optional<uuids::uuid> after) override;
+    [[nodiscard]] drogon::Task<std::optional<size_t>> RemoveCompletedDeletion(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<std::optional<size_t>> RemoveUnfinishedDeletions() override;
 
 private:
     /**
@@ -66,6 +76,7 @@ private:
 
     drogon::orm::DbClientPtr m_Client;
     Logger& m_Logger;
+    size_t m_DeletionPageSize;
 };
 
 } // namespace QuikPush

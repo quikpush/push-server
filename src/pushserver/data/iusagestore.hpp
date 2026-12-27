@@ -10,6 +10,7 @@
 #include <stduuid/uuid.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -143,6 +144,15 @@ struct UsageReport
 };
 
 /**
+ * @brief What one call of IUsageStore::DeleteExpiredUsage() did.
+ */
+struct ExpiredUsageBatch
+{
+    size_t Deleted = 0;
+    bool MayHaveMore = false; // the batch was full, so another call may delete more
+};
+
+/**
  * @brief What users pay for and use, shared by every server instance.
  *
  * Calls may come from several threads at once.
@@ -195,11 +205,12 @@ public:
     [[nodiscard]] virtual drogon::Task<bool> DeleteUsage(uuids::uuid owner) = 0;
 
     /**
-     * @brief Deletes the history of all users that is no longer kept, as described at FindUsage(). Counters and plans
-     *        stay. Several server instances may call it at once.
-     * @return Whether it worked.
+     * @brief Deletes one batch of the history of all users that is no longer kept, as described at FindUsage().
+     *        Counters and plans stay. One call deletes only so much that a large backlog cannot make it run into the
+     *        query timeout every time. Several server instances may call it at once.
+     * @return What was deleted, or std::nullopt when the store failed and nothing was.
      */
-    [[nodiscard]] virtual drogon::Task<bool> DeleteExpiredUsage() = 0;
+    [[nodiscard]] virtual drogon::Task<std::optional<ExpiredUsageBatch>> DeleteExpiredUsage() = 0;
 };
 
 } // namespace QuikPush

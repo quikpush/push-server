@@ -113,7 +113,7 @@ drogon::Task<bool> FakeTokenStore::RemoveTokens(uuids::uuid owner)
     }
 
     std::erase_if(m_Tokens, [&owner](const UserToken& token) { return token.Owner == owner; });
-    m_DeletedOwners.insert_or_assign(owner, false);
+    m_DeletedOwners.insert_or_assign(owner, Deletion{ .IsCompleted = false, .Since = std::chrono::system_clock::now() });
     co_return true;
 }
 
@@ -135,8 +135,8 @@ drogon::Task<bool> FakeTokenStore::CancelOwnerDeletion(uuids::uuid owner)
         co_return false;
     }
 
-    const std::map<uuids::uuid, bool>::const_iterator deletion = m_DeletedOwners.find(owner);
-    if (deletion != m_DeletedOwners.end() && !deletion->second)
+    const std::map<uuids::uuid, Deletion>::const_iterator deletion = m_DeletedOwners.find(owner);
+    if (deletion != m_DeletedOwners.end() && !deletion->second.IsCompleted)
     {
         m_DeletedOwners.erase(deletion);
     }
@@ -162,8 +162,72 @@ drogon::Task<bool> FakeTokenStore::CompleteOwnerDeletion(uuids::uuid owner)
     }
 
     std::erase_if(m_Tokens, [&owner](const UserToken& token) { return token.Owner == owner; });
-    m_DeletedOwners.insert_or_assign(owner, true);
+    m_DeletedOwners.insert_or_assign(owner, Deletion{ .IsCompleted = true, .Since = std::chrono::system_clock::now() });
     co_return true;
+}
+
+drogon::Task<std::optional<std::vector<uuids::uuid>>> FakeTokenStore::FindCompletedDeletions(std::optional<uuids::uuid> after)
+{
+    const std::scoped_lock lock(m_Lock);
+    if (m_FindDeletionsFails)
+    {
+        co_return std::nullopt;
+    }
+
+    std::vector<uuids::uuid> owners;
+    for (const auto& [owner, deletion] : m_DeletedOwners)
+    {
+        if (owners.size() < FAKE_DELETION_PAGE_SIZE && (!after.has_value() || *after < owner) && deletion.IsCompleted && IsOld(deletion))
+        {
+            owners.push_back(owner);
+        }
+    }
+    co_return owners;
+}
+
+drogon::Task<std::optional<size_t>> FakeTokenStore::RemoveCompletedDeletion(uuids::uuid owner)
+{
+    const std::scoped_lock lock(m_Lock);
+    if (m_RemoveDeletionFails)
+    {
+        co_return std::nullopt;
+    }
+
+    co_return std::erase_if(m_DeletedOwners, [&owner](const auto& deletion) { return deletion.first == owner && deletion.second.IsCompleted && IsOld(deletion.second); });
+}
+
+drogon::Task<std::optional<size_t>> FakeTokenStore::RemoveUnfinishedDeletions()
+{
+    const std::scoped_lock lock(m_Lock);
+    if (m_RemoveDeletionFails)
+    {
+        co_return std::nullopt;
+    }
+
+    co_return std::erase_if(m_DeletedOwners, [](const auto& deletion) { return !deletion.second.IsCompleted && IsOld(deletion.second); });
+}
+
+void FakeTokenStore::AgeDeletion(uuids::uuid owner, std::chrono::seconds age)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_DeletedOwners.at(owner).Since -= age;
+}
+
+void FakeTokenStore::SetFindDeletionsFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_FindDeletionsFails = fails;
+}
+
+void FakeTokenStore::SetRemoveDeletionFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_RemoveDeletionFails = fails;
+}
+
+bool FakeTokenStore::IsOld(const Deletion& deletion)
+{
+    return deletion.Since < std::chrono::system_clock::now() - DELETION_MARK_LIFETIME;
 }
 
 void FakeTokenStore::SetValidateFails(bool fails)
@@ -199,8 +263,8 @@ bool FakeTokenStore::IsOwnerDeleted(uuids::uuid owner) const
 bool FakeTokenStore::IsDeletionCompleted(uuids::uuid owner) const
 {
     const std::scoped_lock lock(m_Lock);
-    const std::map<uuids::uuid, bool>::const_iterator deletion = m_DeletedOwners.find(owner);
-    return deletion != m_DeletedOwners.end() && deletion->second;
+    const std::map<uuids::uuid, Deletion>::const_iterator deletion = m_DeletedOwners.find(owner);
+    return deletion != m_DeletedOwners.end() && deletion->second.IsCompleted;
 }
 
 void FakeTokenStore::SetRemoveAllFails(bool fails)

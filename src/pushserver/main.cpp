@@ -28,6 +28,7 @@
 #include <exception>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <ostream>
@@ -46,6 +47,7 @@ constexpr const char* DEFAULT_CONFIG_PATH = "/etc/quikpush/server.toml";
 constexpr size_t OUTBOUND_THREADS = 2;
 constexpr std::chrono::seconds DRAIN_TIMEOUT(10);
 constexpr double SHUTDOWN_POLL_SECONDS = 0.1;
+constexpr double CLEANUP_INTERVAL_SECONDS = 3600.0;
 
 // Set by a signal handler, which may only touch lock-free atomics
 std::atomic<bool> g_StopRequested = false;
@@ -64,6 +66,11 @@ bool RunUntilStopped(const QuikPush::Options::ServerConfig& options, QuikPush::H
     app.setUploadPath((std::filesystem::temp_directory_path() / "quikpush").string()); // Drogon creates it even though nothing is uploaded
     app.setTermSignalHandler([]() { g_StopRequested = true; });
     app.setIntSignalHandler([]() { g_StopRequested = true; });
+
+    // A coroutine, so it does not block the main loop while it waits for the database
+    const std::function<void()> cleanUp = [&api]() { drogon::async_run([&api]() { return api.CleanUp(); }); };
+    app.registerBeginningAdvice(cleanUp); // once, as soon as the server runs
+    app.getLoop()->runEvery(CLEANUP_INTERVAL_SECONDS, cleanUp);
 
     // Drogon's quit() stops the event loops at once, so it is called only when nothing needs them any more
     bool isClosed = false;

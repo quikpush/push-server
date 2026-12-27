@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -185,9 +186,10 @@ MessageCount RefusedMessage(const PlanLimits& limits, const drogon::orm::Row& co
 
 } // namespace
 
-UsageRepository::UsageRepository(const Options::DatabaseConfig& options, Logger& logger)
+UsageRepository::UsageRepository(const Options::DatabaseConfig& options, Logger& logger, size_t expiredBatchSize)
     : m_Client(drogon::orm::DbClient::newPgClient(BuildConnectionString(options), options.Connections))
     , m_Logger(logger)
+    , m_ExpiredBatchSize(expiredBatchSize)
 {
     m_Client->setTimeout(QUERY_TIMEOUT_SECONDS);
 }
@@ -434,25 +436,30 @@ drogon::Task<bool> UsageRepository::DeleteUsage(uuids::uuid owner)
     co_return false;
 }
 
-drogon::Task<bool> UsageRepository::DeleteExpiredUsage()
+drogon::Task<std::optional<ExpiredUsageBatch>> UsageRepository::DeleteExpiredUsage()
 {
-    // One condition per granularity, each of which the usage_records_expiry index serves
-    const std::string deleteSql = fmt::format(
-        "DELETE FROM usage_records WHERE (granularity = 'hour' AND bucket_start < {}) "
-        "OR (granularity = 'day' AND bucket_start < {}) OR (granularity = 'month' AND bucket_start < {})",
-        OldestKeptSql(UsageGranularity::Hour), OldestKeptSql(UsageGranularity::Day), OldestKeptSql(UsageGranularity::Month));
+    // One search per granularity, so that each is a range of the usage_records_expiry index, and ordered like it so that
+    // Postgres reads the index rather than the whole table. The rows of expired buckets are never updated, so their
+    // ctid holds until they are deleted.
+    const auto findExpired = [](UsageGranularity granularity) {
+        return fmt::format("(SELECT ctid FROM usage_records WHERE granularity = '{}' AND bucket_start < {} ORDER BY bucket_start LIMIT $1::bigint)",
+                           GranularityName(granularity), OldestKeptSql(granularity));
+    };
+    const std::string deleteSql = fmt::format("DELETE FROM usage_records WHERE ctid = ANY(ARRAY({} UNION ALL {} UNION ALL {} LIMIT $1::bigint))",
+                                              findExpired(UsageGranularity::Hour), findExpired(UsageGranularity::Day), findExpired(UsageGranularity::Month));
 
     try
     {
         std::shared_ptr<drogon::orm::Transaction> transaction = co_await m_Client->newTransactionCoro();
         transaction->setTimeout(QUERY_TIMEOUT_SECONDS);
         static_cast<void>(co_await transaction->execSqlCoro(LOCK_CLEANUP_SQL));
-        static_cast<void>(co_await transaction->execSqlCoro(deleteSql));
+        const drogon::orm::Result deletion = co_await transaction->execSqlCoro(deleteSql, std::to_string(m_ExpiredBatchSize));
+        const size_t deleted = deletion.affectedRows();
 
         const bool isCommitted = co_await CommitAwaiter(std::move(transaction));
         if (isCommitted)
         {
-            co_return true;
+            co_return ExpiredUsageBatch{ .Deleted = deleted, .MayHaveMore = deleted >= m_ExpiredBatchSize };
         }
         m_Logger.Error("[usage] Failed to commit the removal of old records");
     }
@@ -461,7 +468,7 @@ drogon::Task<bool> UsageRepository::DeleteExpiredUsage()
         m_Logger.Error("[usage] Failed to remove old records: {}", e.base().what());
     }
 
-    co_return false;
+    co_return std::nullopt;
 }
 
 } // namespace QuikPush

@@ -461,6 +461,7 @@ HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, siz
     , m_UsageStore(std::move(usageStore))
     , m_Logger(logger)
     , m_Options(options)
+    , m_Cleanup(m_TokenStore, m_UsageStore, logger)
     , m_Kratos(options.Kratos.AdminUrl, options.Kratos.PublicUrl)
     , m_Cors(options.Server.AllowedOrigins)
 {
@@ -522,11 +523,17 @@ void HttpApi::Close()
 {
     m_Sends.Close();
     m_DeviceRequests.Close();
+    m_Cleanup.Close();
 }
 
 size_t HttpApi::ActiveCount() const
 {
-    return m_Sends.ActiveCount() + m_DeviceRequests.ActiveCount();
+    return m_Sends.ActiveCount() + m_DeviceRequests.ActiveCount() + m_Cleanup.ActiveCount();
+}
+
+drogon::Task<void> HttpApi::CleanUp()
+{
+    return m_Cleanup.Run();
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::ListDevices(drogon::HttpRequestPtr request)

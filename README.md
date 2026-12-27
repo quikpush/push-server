@@ -98,7 +98,8 @@ milliseconds.
 
 Creating a token is answered with `409` when the user already has one with that name, or
 already has 100 tokens, expired ones included. It is also answered with `409` while the
-account is being deleted, and after it has been. Deleting is answered with `404` when the id
+account is being deleted, and after it has been. If a deletion was interrupted, this ends an
+hour or two later, when the server cleans up. Deleting is answered with `404` when the id
 is malformed, unknown or belongs to another user.
 
 ### Register a device
@@ -222,6 +223,10 @@ has ended. `usage` has one row per bucket, credential and route that was used, o
 `session` or the `id` of the API key, as `GET /v1/auth/tokens` lists it; the usage of a deleted key
 stays. The current hour and the 72 before it, the current day and the 33 before it, or the current
 month and the 12 before it are returned.
+
+The server removes older history at startup and then every hour. The same cleanup removes, an
+hour or more after an account was deleted, the usage and plan that were left of it, for example
+because a request was still in progress. Several server instances may share one database.
 
 ### Status codes
 

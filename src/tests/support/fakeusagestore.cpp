@@ -12,7 +12,9 @@
 #include <trantor/net/EventLoop.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -140,8 +142,18 @@ drogon::Task<std::optional<UsageReport>> FakeUsageStore::FindUsage(uuids::uuid o
 
 drogon::Task<bool> FakeUsageStore::DeleteUsage(uuids::uuid owner)
 {
+    std::function<void(uuids::uuid)> onDelete;
+    {
+        const std::scoped_lock lock(m_Lock);
+        onDelete = m_OnDeleteUsage;
+    }
+    if (onDelete)
+    {
+        onDelete(owner);
+    }
+
     const std::scoped_lock lock(m_Lock);
-    if (m_DeleteUsageFails)
+    if (m_DeleteUsageFails || m_DeleteUsageFailures.contains(owner))
     {
         co_return false;
     }
@@ -154,10 +166,31 @@ drogon::Task<bool> FakeUsageStore::DeleteUsage(uuids::uuid owner)
     co_return true;
 }
 
-drogon::Task<bool> FakeUsageStore::DeleteExpiredUsage()
+drogon::Task<std::optional<ExpiredUsageBatch>> FakeUsageStore::DeleteExpiredUsage()
 {
+    std::function<void()> onDelete;
+    {
+        const std::scoped_lock lock(m_Lock);
+        onDelete = m_OnDeleteExpiredUsage;
+    }
+    if (onDelete)
+    {
+        onDelete();
+    }
+
     const std::scoped_lock lock(m_Lock);
-    co_return !m_DeleteExpiredUsageFails;
+    ++m_DeleteExpiredCallCount;
+    if (m_DeleteExpiredUsageFails)
+    {
+        co_return std::nullopt;
+    }
+    if (m_ExpiredBatches == 0)
+    {
+        co_return ExpiredUsageBatch{};
+    }
+
+    --m_ExpiredBatches;
+    co_return ExpiredUsageBatch{ .Deleted = 1, .MayHaveMore = true };
 }
 
 void FakeUsageStore::SetPlan(uuids::uuid owner, Plan plan)
@@ -212,6 +245,36 @@ void FakeUsageStore::SetDeleteExpiredUsageFails(bool fails)
 {
     const std::scoped_lock lock(m_Lock);
     m_DeleteExpiredUsageFails = fails;
+}
+
+void FakeUsageStore::SetDeleteUsageFailsFor(uuids::uuid owner)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_DeleteUsageFailures.insert(owner);
+}
+
+void FakeUsageStore::SetOnDeleteUsage(std::function<void(uuids::uuid)> onDelete)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_OnDeleteUsage = std::move(onDelete);
+}
+
+void FakeUsageStore::SetExpiredBatches(size_t batches)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_ExpiredBatches = batches;
+}
+
+void FakeUsageStore::SetOnDeleteExpiredUsage(std::function<void()> onDelete)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_OnDeleteExpiredUsage = std::move(onDelete);
+}
+
+size_t FakeUsageStore::DeleteExpiredCallCount() const
+{
+    const std::scoped_lock lock(m_Lock);
+    return m_DeleteExpiredCallCount;
 }
 
 void FakeUsageStore::SetHistory(uuids::uuid owner, UsageGranularity granularity, std::vector<UsageRow> rows)

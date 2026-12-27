@@ -16,6 +16,7 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <drogon/orm/DbClient.h>
 #include <drogon/orm/Exception.h>
 #include <drogon/orm/Result.h>
@@ -23,9 +24,11 @@
 #include <stduuid/uuid.h>
 #include <tests/support/testdatabase.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <latch>
 #include <memory>
@@ -96,6 +99,97 @@ protected:
     Options::DatabaseConfig m_Options;
     Logger m_Logger;
     std::unique_ptr<TokenRepository> m_Repository;
+};
+
+/**
+ * @brief For the tests of the cleanup, which reach the marks of all users. They take turns, also between test
+ *        processes, so that none removes the old marks of another. Marks of other tests are too new to be reached.
+ */
+class DeletionMarkFixture : public TokenRepositoryFixture
+{
+protected:
+    DeletionMarkFixture()
+        : m_Client(drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1))
+        , m_Turn(drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1))
+    {
+        static_cast<void>(m_Turn->execSqlSync("SELECT pg_advisory_lock(hashtextextended('deletion mark tests', 0))"));
+    }
+
+    ~DeletionMarkFixture()
+    {
+        m_Turn->closeAll(); // ends the session and with it the turn
+        m_Client->closeAll();
+    }
+
+    DeletionMarkFixture(const DeletionMarkFixture&) = delete;
+    DeletionMarkFixture& operator=(const DeletionMarkFixture&) = delete;
+    DeletionMarkFixture(DeletionMarkFixture&&) = delete;
+    DeletionMarkFixture& operator=(DeletionMarkFixture&&) = delete;
+
+    /**
+     * @brief A new user with a mark as if its deletion had started, and if isCompleted also completed, that long ago.
+     */
+    [[nodiscard]] uuids::uuid Mark(bool isCompleted, std::chrono::minutes age)
+    {
+        const uuids::uuid owner = NewUserId();
+        REQUIRE(drogon::sync_wait(m_Repository->RemoveTokens(owner)));
+        if (isCompleted)
+        {
+            REQUIRE(drogon::sync_wait(m_Repository->CompleteOwnerDeletion(owner)));
+        }
+        Age(owner, age);
+        return owner;
+    }
+
+    void Age(const uuids::uuid& owner, std::chrono::minutes age)
+    {
+        const std::string updateSql =
+            "UPDATE deleted_owners SET started_at = now() - $2::integer * INTERVAL '1 minute', "
+            "completed_at = CASE WHEN completed_at IS NOT NULL THEN now() - $2::integer * INTERVAL '1 minute' END "
+            "WHERE owner = $1::uuid";
+        static_cast<void>(m_Client->execSqlSync(updateSql, uuids::to_string(owner), std::to_string(age.count())));
+    }
+
+    [[nodiscard]] bool IsMarked(const uuids::uuid& owner)
+    {
+        return !m_Client->execSqlSync("SELECT 1 FROM deleted_owners WHERE owner = $1::uuid", uuids::to_string(owner)).empty();
+    }
+
+    /**
+     * @brief All pages of FindCompletedDeletions(), one after the other.
+     */
+    [[nodiscard]] std::vector<uuids::uuid> FindAll(size_t pageSize)
+    {
+        std::vector<uuids::uuid> owners;
+        std::optional<uuids::uuid> last;
+        for (;;)
+        {
+            const std::optional<std::vector<uuids::uuid>> page = drogon::sync_wait(m_Repository->FindCompletedDeletions(last));
+            REQUIRE(page.has_value());
+            if (page->empty())
+            {
+                return owners;
+            }
+            REQUIRE(page->size() <= pageSize);
+            owners.insert(owners.end(), page->begin(), page->end());
+            last = page->back();
+        }
+    }
+
+    [[nodiscard]] std::optional<size_t> RemoveCompleted(const uuids::uuid& owner)
+    {
+        return drogon::sync_wait(m_Repository->RemoveCompletedDeletion(owner));
+    }
+
+    [[nodiscard]] std::optional<size_t> RemoveUnfinished()
+    {
+        return drogon::sync_wait(m_Repository->RemoveUnfinishedDeletions());
+    }
+
+    drogon::orm::DbClientPtr m_Client;
+
+private:
+    drogon::orm::DbClientPtr m_Turn;
 };
 
 } // namespace
@@ -591,6 +685,177 @@ TEST_CASE_METHOD(TokenRepositoryFixture, "No token is left when CreateToken runs
     // Both orders happened, or the test showed nothing
     CHECK(created > 0);
     CHECK(refused > 0);
+}
+
+TEST_CASE_METHOD(DeletionMarkFixture, "Only deletions completed over an hour ago are found and removed", "[database]")
+{
+    const uuids::uuid old = Mark(true, std::chrono::minutes(61));
+    const uuids::uuid recent = Mark(true, std::chrono::minutes(59));
+    const uuids::uuid unfinished = Mark(false, std::chrono::minutes(600));
+
+    const std::vector<uuids::uuid> found = FindAll(DELETION_PAGE_SIZE);
+    CHECK(std::ranges::count(found, old) == 1);
+    CHECK(std::ranges::count(found, recent) == 0);
+    CHECK(std::ranges::count(found, unfinished) == 0);
+
+    CHECK(RemoveCompleted(recent) == 0);
+    CHECK(RemoveCompleted(unfinished) == 0);
+    CHECK(RemoveCompleted(old) == 1);
+    CHECK(RemoveCompleted(old) == 0);
+    CHECK(IsMarked(recent));
+    CHECK(IsMarked(unfinished));
+    CHECK_FALSE(IsMarked(old));
+}
+
+TEST_CASE_METHOD(DeletionMarkFixture, "Unfinished deletions are removed once they started over an hour ago", "[database]")
+{
+    const uuids::uuid old = Mark(false, std::chrono::minutes(61));
+    const uuids::uuid recent = Mark(false, std::chrono::minutes(59));
+    const uuids::uuid completed = Mark(true, std::chrono::minutes(600));
+
+    const std::optional<size_t> removed = RemoveUnfinished();
+
+    REQUIRE(removed.has_value());
+    CHECK(*removed >= 1);
+    CHECK_FALSE(IsMarked(old));
+    CHECK(IsMarked(recent));
+    CHECK(IsMarked(completed));
+    CHECK(CreateError(recent, "ci") == TokenCreateError::OwnerDeleted);
+    static_cast<void>(Create(old, NewUserToken{ .Name = "ci" }));
+}
+
+TEST_CASE_METHOD(DeletionMarkFixture, "A mark that a new deletion refreshed after it was found stays", "[database]")
+{
+    const uuids::uuid owner = Mark(true, std::chrono::minutes(61));
+    REQUIRE(std::ranges::count(FindAll(DELETION_PAGE_SIZE), owner) == 1);
+
+    REQUIRE(drogon::sync_wait(m_Repository->RemoveTokens(owner)));
+    CHECK(RemoveCompleted(owner) == 0);
+    CHECK(RemoveUnfinished().has_value());
+    CHECK(IsMarked(owner));
+
+    REQUIRE(drogon::sync_wait(m_Repository->CompleteOwnerDeletion(owner)));
+    CHECK(RemoveCompleted(owner) == 0);
+    CHECK(IsMarked(owner));
+}
+
+TEST_CASE_METHOD(DeletionMarkFixture, "A removal that meets a refresh not yet committed leaves the mark", "[database]")
+{
+    const bool isCompleted = GENERATE(false, true);
+    CAPTURE(isCompleted);
+    const uuids::uuid owner = Mark(isCompleted, std::chrono::minutes(61));
+    std::optional<size_t> removed;
+    std::jthread removal;
+    {
+        const std::shared_ptr<drogon::orm::Transaction> refresh = m_Client->newTransaction();
+        const std::string backend = refresh->execSqlSync("SELECT pg_backend_pid()")[0][0].as<std::string>();
+        static_cast<void>(refresh->execSqlSync("UPDATE deleted_owners SET started_at = now(), completed_at = NULL WHERE owner = $1::uuid", uuids::to_string(owner)));
+        removal = std::jthread([&] { removed = isCompleted ? RemoveCompleted(owner) : RemoveUnfinished(); });
+
+        const drogon::orm::DbClientPtr observer = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+        const std::string blockedSql = "SELECT count(*) FROM pg_stat_activity WHERE $1::integer = ANY(pg_blocking_pids(pid))";
+        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        bool isBlocking = false;
+        while (!isBlocking && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            isBlocking = observer->execSqlSync(blockedSql, backend)[0][0].as<int64_t>() > 0;
+        }
+        observer->closeAll();
+        CHECK(isBlocking);
+    }
+    removal.join();
+
+    CHECK(removed.has_value());
+    CHECK(IsMarked(owner));
+}
+
+TEST_CASE_METHOD(DeletionMarkFixture, "Completed deletions are given in pages that together hold all of them", "[database]")
+{
+    constexpr size_t pageSize = 2;
+    std::vector<uuids::uuid> owners;
+    owners.reserve(5);
+    for (int i = 0; i < 5; ++i)
+    {
+        owners.push_back(Mark(true, std::chrono::minutes(61)));
+    }
+    m_Repository = std::make_unique<TokenRepository>(m_Options, m_Logger, pageSize);
+
+    const std::vector<uuids::uuid> found = FindAll(pageSize);
+
+    CHECK(std::is_sorted(found.begin(), found.end()));
+    for (const uuids::uuid& owner : owners)
+    {
+        CHECK(std::ranges::count(found, owner) == 1);
+        CHECK(RemoveCompleted(owner) == 1);
+    }
+}
+
+TEST_CASE_METHOD(DeletionMarkFixture, "Several instances can remove the same marks at once", "[database]")
+{
+    constexpr size_t instanceCount = 6;
+    const uuids::uuid completed = Mark(true, std::chrono::minutes(61));
+    const uuids::uuid unfinished = Mark(false, std::chrono::minutes(61));
+    std::vector<std::unique_ptr<TokenRepository>> instances;
+    instances.reserve(instanceCount);
+    for (size_t i = 0; i < instanceCount; ++i)
+    {
+        instances.push_back(std::make_unique<TokenRepository>(m_Options, m_Logger));
+    }
+
+    std::atomic<size_t> succeeded = 0;
+    std::atomic<size_t> completedRemoved = 0;
+    {
+        std::latch start(instanceCount);
+        std::vector<std::jthread> threads;
+        threads.reserve(instanceCount);
+        for (const std::unique_ptr<TokenRepository>& instance : instances)
+        {
+            threads.emplace_back([&, repository = instance.get()] {
+                start.arrive_and_wait();
+                const std::optional<size_t> first = drogon::sync_wait(repository->RemoveCompletedDeletion(completed));
+                const std::optional<size_t> second = drogon::sync_wait(repository->RemoveUnfinishedDeletions());
+                completedRemoved += first.value_or(0);
+                succeeded += first.has_value() && second.has_value() ? 1 : 0;
+            });
+        }
+    }
+
+    CHECK(succeeded == instanceCount);
+    CHECK(completedRemoved == 1);
+    CHECK_FALSE(IsMarked(completed));
+    CHECK_FALSE(IsMarked(unfinished));
+}
+
+TEST_CASE_METHOD(DeletionMarkFixture, "Cleaning up deletion marks fails while their table is blocked and recovers", "[database]")
+{
+    const uuids::uuid owner = Mark(true, std::chrono::minutes(61));
+    {
+        const std::shared_ptr<drogon::orm::Transaction> transaction = m_Client->newTransaction();
+        static_cast<void>(transaction->execSqlSync("LOCK TABLE deleted_owners IN ACCESS EXCLUSIVE MODE"));
+
+        CHECK_FALSE(drogon::sync_wait(m_Repository->FindCompletedDeletions(std::nullopt)).has_value());
+        CHECK_FALSE(RemoveCompleted(owner).has_value());
+        CHECK_FALSE(RemoveUnfinished().has_value());
+    }
+
+    CHECK(RemoveCompleted(owner) == 1);
+}
+
+TEST_CASE("Cleaning up deletion marks fails when the database cannot be reached", "[database]")
+{
+    Options::DatabaseConfig options;
+    options.Host = "127.0.0.1";
+    options.Port = 1;
+    options.Username = "nobody";
+    options.Name = "nothing";
+    options.Connections = 1;
+    Logger logger(LogLevel::Fatal);
+    TokenRepository repository(options, logger);
+
+    CHECK_FALSE(drogon::sync_wait(repository.FindCompletedDeletions(std::nullopt)).has_value());
+    CHECK_FALSE(drogon::sync_wait(repository.RemoveCompletedDeletion(NewUserId())).has_value());
+    CHECK_FALSE(drogon::sync_wait(repository.RemoveUnfinishedDeletions()).has_value());
 }
 
 } // namespace QuikPush::Tests
