@@ -1008,6 +1008,62 @@ TEST_CASE_METHOD(HttpKeysFixture, "A message counts once, however many devices i
     CHECK(CountedMessages() == 1);
 }
 
+TEST_CASE_METHOD(HttpKeysFixture, "A message stays counted when its waited send cannot be done", "[http]")
+{
+    m_Store->SetFindFails(true);
+
+    const drogon::HttpResponsePtr response = SendMessage(ALICE_TOKEN, true);
+
+    CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(ErrorText(response) == "the push could not be sent; try again later");
+    CHECK(HasCallHeaders(response));
+    CHECK(m_Transport->GetSends().empty());
+    CHECK(CountedMessages() == 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A device request with the session token in its body is counted and limited too", "[http]")
+{
+    const Route route = GENERATE(Route::Subscribe, Route::Unsubscribe);
+    CAPTURE(ExpectedTemplate(route));
+    nlohmann::json body = { { "device_token", PHONE }, { "session_token", ALICE_TOKEN } };
+    if (route == Route::Subscribe)
+    {
+        body["platform"] = "android";
+    }
+
+    SECTION("below the limit")
+    {
+        const drogon::HttpResponsePtr response = Call(route, "", body.dump());
+
+        CHECK(response->getStatusCode() == drogon::k204NoContent);
+        CHECK(Header(response, "X-RateLimit-Remaining") == "59");
+        CHECK(m_UsageStore->Recorded(m_AliceId, "session", ExpectedTemplate(route)).Calls == 1);
+    }
+    SECTION("at the limit")
+    {
+        m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MinuteCalls = FREE_LIMITS.CallsPerMinute });
+        const State before = ReadState();
+
+        const drogon::HttpResponsePtr response = Call(route, "", body.dump());
+
+        CHECK(response->getStatusCode() == drogon::k429TooManyRequests);
+        CHECK(HasCallHeaders(response));
+        CHECK(Header(response, "Retry-After") == std::to_string(FAKE_RESETS_IN.count()));
+        CHECK(ReadState() == before);
+    }
+    SECTION("when the call cannot be counted")
+    {
+        m_UsageStore->SetCountCallFails(true);
+        const State before = ReadState();
+
+        const drogon::HttpResponsePtr response = Call(route, "", body.dump());
+
+        CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+        CHECK(HasNoLimitHeaders(response));
+        CHECK(ReadState() == before);
+    }
+}
+
 TEST_CASE_METHOD(HttpKeysFixture, "A send that is refused before the message is counted counts no message", "[http]")
 {
     const bool wait = GENERATE(false, true);

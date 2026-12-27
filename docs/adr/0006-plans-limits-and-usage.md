@@ -62,7 +62,7 @@ should depend on what they pay for, and users should later be able to see what t
   A refused one reads the counters as well, and a send also counts its message in the same way.
 - Requests of one user wait for each other while they are counted, because they update the same row.
 - Every authenticated endpoint needs the database now, logout and validate included.
-- Unlike in ADR 0005, logout and validate take an operation slot, so that shutdown waits until their
+- Logout and validate take an operation slot now, so that shutdown waits until their
   call is counted. They share `max_pending_sends` with the device and token requests and account
   deletion, and answer `503` when the server is busy.
 - The usage store has its own pool of `connections` database connections.
