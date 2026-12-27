@@ -119,6 +119,11 @@ void CorsPolicy::AddHeaders(const drogon::HttpRequestPtr& request, const drogon:
     if (IsAllowed(origin))
     {
         response->addHeader("Access-Control-Allow-Origin", origin);
+        // A preflight has no answer to read, so only the request itself lets the website see these
+        if (request->method() != drogon::Options)
+        {
+            response->addHeader("Access-Control-Expose-Headers", "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After");
+        }
     }
 }
 

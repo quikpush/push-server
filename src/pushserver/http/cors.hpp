@@ -31,7 +31,8 @@ public:
     [[nodiscard]] drogon::HttpResponsePtr AnswerPreflight(const drogon::HttpRequestPtr& request) const;
 
     /**
-     * @brief Adds the headers that let an allowed website read the answer, also when it is an error.
+     * @brief Adds the headers that let an allowed website read the answer, also when it is an error, and the rate limit
+     *        headers of it.
      */
     void AddHeaders(const drogon::HttpRequestPtr& request, const drogon::HttpResponsePtr& response) const;
 

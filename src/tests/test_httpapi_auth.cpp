@@ -23,6 +23,7 @@
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/fakesessionvalidator.hpp>
 #include <tests/support/faketokenstore.hpp>
+#include <tests/support/fakeusagestore.hpp>
 #include <tests/support/signingkey.hpp>
 
 #include <algorithm>
@@ -102,7 +103,7 @@ protected:
         , m_TokenStore(std::make_shared<FakeTokenStore>())
         , m_Logger(LogLevel::Fatal)
         , m_Options(CreateOptions(m_Kratos.Url()))
-        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_TokenStore, m_Logger, m_Options)
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_TokenStore, std::make_shared<FakeUsageStore>(), m_Logger, m_Options)
     {
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Kratos.AddSession(BOB_TOKEN, BOB);
@@ -186,7 +187,7 @@ protected:
     {
         m_UnreachableOptions = CreateOptions(UNREACHABLE_URL);
         m_UnreachableOptions.Server.RegistrationAllowed = true;
-        return std::make_unique<HttpApi>(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_UnreachableOptions);
+        return std::make_unique<HttpApi>(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), std::make_shared<FakeUsageStore>(), m_Logger, m_UnreachableOptions);
     }
 
     void SeedDevices(const uuids::uuid& userId, const std::vector<std::string>& deviceTokens)

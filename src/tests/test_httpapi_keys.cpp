@@ -6,9 +6,11 @@
 #include <pushserver/auth/usertoken.hpp>
 #include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/data/itokenstore.hpp>
+#include <pushserver/data/iusagestore.hpp>
 #include <pushserver/data/token.hpp>
 #include <pushserver/http/httpapi.hpp>
 #include <pushserver/http/routes.hpp>
+#include <pushserver/limits/planlimits.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/logger.hpp>
@@ -28,13 +30,17 @@
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/fakesessionvalidator.hpp>
 #include <tests/support/faketokenstore.hpp>
+#include <tests/support/fakeusagestore.hpp>
 #include <tests/support/signingkey.hpp>
+#include <trantor/net/EventLoop.h>
+#include <trantor/net/EventLoopThreadPool.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -122,9 +128,10 @@ protected:
         , m_Transport(std::make_shared<FakeFcmTransport>())
         , m_Store(std::make_shared<FakePushDeviceStore>())
         , m_TokenStore(std::make_shared<FakeTokenStore>())
+        , m_UsageStore(std::make_shared<FakeUsageStore>())
         , m_Logger(LogLevel::Fatal)
         , m_Options(CreateOptions())
-        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_TokenStore, m_Logger, m_Options)
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_TokenStore, m_UsageStore, m_Logger, m_Options)
     {
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceName = "unknown", .DeviceToken = PHONE, .Platform = "android", .LastSeen = std::chrono::system_clock::now() });
@@ -211,6 +218,29 @@ protected:
         return nullptr;
     }
 
+    [[nodiscard]] static std::string Header(const drogon::HttpResponsePtr& response, const std::string& name)
+    {
+        return response->getHeader(name);
+    }
+
+    [[nodiscard]] static bool HasCallHeaders(const drogon::HttpResponsePtr& response)
+    {
+        return !Header(response, "X-RateLimit-Limit").empty() && !Header(response, "X-RateLimit-Remaining").empty() && !Header(response, "X-RateLimit-Reset").empty();
+    }
+
+    [[nodiscard]] static bool HasNoLimitHeaders(const drogon::HttpResponsePtr& response)
+    {
+        return Header(response, "X-RateLimit-Limit").empty() && Header(response, "X-RateLimit-Remaining").empty() && Header(response, "X-RateLimit-Reset").empty() && Header(response, "Retry-After").empty();
+    }
+
+    /**
+     * @brief How many calls of Alice's were counted, with all credentials and routes together.
+     */
+    [[nodiscard]] int64_t CountedCalls()
+    {
+        return drogon::sync_wait(m_UsageStore->FindUsage(m_AliceId, UsageGranularity::Hour)).value().Current.CallsThisMonth;
+    }
+
     [[nodiscard]] std::vector<UserToken> Tokens()
     {
         return drogon::sync_wait(m_TokenStore->FindTokens(m_AliceId)).value();
@@ -272,6 +302,7 @@ protected:
     FakeKratos m_Kratos;
     std::shared_ptr<FakePushDeviceStore> m_Store;
     std::shared_ptr<FakeTokenStore> m_TokenStore;
+    std::shared_ptr<FakeUsageStore> m_UsageStore;
     Logger m_Logger;
     Options m_Options;
     HttpApi m_Api;
@@ -543,6 +574,305 @@ TEST_CASE_METHOD(HttpKeysFixture, "DeleteAccount after Close answers 503 before 
     m_Api.Close();
 
     CHECK(Call(Route::DeleteAccount, "")->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(m_Kratos.GetRequests().empty());
+}
+
+namespace
+{
+
+/**
+ * @brief The route template that a call is counted under, written out so that a wrong route table is noticed.
+ */
+std::string ExpectedTemplate(Route route)
+{
+    switch (route)
+    {
+    case Route::ListDevices:
+        return "GET /v1/devices";
+    case Route::Subscribe:
+        return "PUT /v1/devices";
+    case Route::Unsubscribe:
+        return "DELETE /v1/devices";
+    case Route::Send:
+        return "POST /v1/users/{user-id}/messages";
+    case Route::GetTokens:
+        return "GET /v1/auth/tokens";
+    case Route::CreateToken:
+        return "POST /v1/auth/tokens";
+    case Route::DeleteToken:
+        return "DELETE /v1/auth/tokens/{token-id}";
+    case Route::DeleteAccount:
+        return "DELETE /v1/users/me";
+    case Route::Logout:
+        return "POST /v1/auth/logout";
+    case Route::Validate:
+        return "POST /v1/auth/validate";
+    }
+
+    return {};
+}
+
+/**
+ * @brief The routes that a credential can use: every route for a session, those that take keys for a key.
+ */
+bool TakesCredential(const Endpoint& endpoint, bool isKey)
+{
+    return !isKey || endpoint.Permission.has_value();
+}
+
+} // namespace
+
+TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint answers 429 at the per-minute limit and does nothing", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const bool isKey = GENERATE(false, true);
+    if (!TakesCredential(endpoint, isKey))
+    {
+        return;
+    }
+    CAPTURE(endpoint.Name, isKey);
+    const std::string bearerToken = isKey ? CreateKey(m_AliceId, "caller", DEFINED_TOKEN_PERMISSIONS) : std::string(ALICE_TOKEN);
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MinuteCalls = FREE_LIMITS.CallsPerMinute });
+    const State before = ReadState();
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, bearerToken);
+
+    REQUIRE(response->getStatusCode() == drogon::k429TooManyRequests);
+    CHECK(nlohmann::json::parse(response->getBody()) == nlohmann::json{ { "error", "too many API calls this minute" }, { "limit", "calls_per_minute" } });
+    CHECK(Header(response, "X-RateLimit-Limit") == "60");
+    CHECK(Header(response, "X-RateLimit-Remaining") == "0");
+    CHECK(Header(response, "X-RateLimit-Reset") == std::to_string(FAKE_RESETS_IN.count()));
+    CHECK(Header(response, "Retry-After") == std::to_string(FAKE_RESETS_IN.count()));
+    CHECK(ReadState() == before);
+    CHECK(CountedCalls() == 0);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The monthly call quota refuses only the send, and the other calls are still counted", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    CAPTURE(endpoint.Name);
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MonthCalls = FREE_LIMITS.CallsPerMonth });
+    const State before = ReadState();
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, ALICE_TOKEN);
+
+    CHECK(HasCallHeaders(response));
+    if (endpoint.Id == Route::Send)
+    {
+        REQUIRE(response->getStatusCode() == drogon::k429TooManyRequests);
+        CHECK(nlohmann::json::parse(response->getBody()) == nlohmann::json{ { "error", "the monthly quota of API calls is used up" }, { "limit", "calls_per_month" } });
+        CHECK(Header(response, "Retry-After") == std::to_string(FAKE_RETRY_AFTER.count()));
+        CHECK(ReadState() == before);
+        CHECK(CountedCalls() == FREE_LIMITS.CallsPerMonth);
+    }
+    else
+    {
+        CHECK(response->getStatusCode() == endpoint.Success);
+        CHECK(Header(response, "Retry-After").empty());
+        CHECK(CountedCalls() == FREE_LIMITS.CallsPerMonth + 1);
+    }
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A call is counted under its route template and its credential", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const bool isKey = GENERATE(false, true);
+    if (!TakesCredential(endpoint, isKey))
+    {
+        return;
+    }
+    CAPTURE(endpoint.Name, isKey);
+    const std::string bearerToken = isKey ? CreateKey(m_AliceId, "caller", DEFINED_TOKEN_PERMISSIONS) : std::string(ALICE_TOKEN);
+    const std::string credential = isKey ? HashUserToken(bearerToken).value() : std::string("session");
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, bearerToken);
+
+    CHECK(response->getStatusCode() == endpoint.Success);
+    CHECK(Header(response, "X-RateLimit-Remaining") == "59");
+    CHECK(m_UsageStore->Recorded(m_AliceId, credential, ExpectedTemplate(endpoint.Id)).Calls == 1);
+    CHECK(CountedCalls() == 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A call that is refused after authentication is counted and has the headers", "[http]")
+{
+    drogon::HttpResponsePtr response;
+    drogon::HttpStatusCode status = drogon::k200OK;
+    Route route = Route::Send;
+    std::string credential = "session";
+    SECTION("an invalid body")
+    {
+        status = drogon::k400BadRequest;
+        response = Call(route, ALICE_TOKEN, "not json");
+    }
+    SECTION("an invalid body of a device request")
+    {
+        status = drogon::k400BadRequest;
+        route = Route::Subscribe;
+        response = Call(route, ALICE_TOKEN, "not json");
+    }
+    SECTION("a missing permission")
+    {
+        status = drogon::k403Forbidden;
+        route = Route::ListDevices;
+        const std::string key = CreateKey(m_AliceId, "caller", 0);
+        credential = HashUserToken(key).value();
+        response = Call(route, key);
+    }
+    SECTION("another user id in the path")
+    {
+        status = drogon::k401Unauthorized;
+        response = Call(route, ALICE_TOKEN, std::nullopt, BOB);
+    }
+    SECTION("an unknown token id")
+    {
+        status = drogon::k404NotFound;
+        route = Route::DeleteToken;
+        response = drogon::sync_wait(m_Api.DeleteToken(CreateRequest("", ALICE_TOKEN), "unknown"));
+    }
+    SECTION("a taken token name")
+    {
+        status = drogon::k409Conflict;
+        route = Route::CreateToken;
+        response = Call(route, ALICE_TOKEN, R"({"name":"target","permissions":0})");
+    }
+    SECTION("a failed store lookup")
+    {
+        status = drogon::k500InternalServerError;
+        route = Route::ListDevices;
+        m_Store->SetFindFails(true);
+        response = Call(route, ALICE_TOKEN);
+    }
+
+    CHECK(response->getStatusCode() == status);
+    CHECK(Header(response, "X-RateLimit-Limit") == "60");
+    CHECK(Header(response, "X-RateLimit-Remaining") == "59");
+    CHECK(Header(response, "X-RateLimit-Reset") == std::to_string(FAKE_RESETS_IN.count()));
+    CHECK(Header(response, "Retry-After").empty());
+    CHECK(m_UsageStore->Recorded(m_AliceId, credential, ExpectedTemplate(route)).Calls == 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A send in the background has the headers", "[http]")
+{
+    const drogon::HttpResponsePtr response = Call(Route::Send, ALICE_TOKEN, R"({"data":{"type":"ping"}})");
+
+    CHECK(response->getStatusCode() == drogon::k202Accepted);
+    CHECK(Header(response, "X-RateLimit-Remaining") == "59");
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A request that fails authentication is not counted and has no headers", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Credential credential = GENERATE(Credential::None, Credential::ExpiredKey, Credential::UnknownKey);
+    CAPTURE(endpoint.Name, static_cast<int>(credential));
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, CreateCredential(credential));
+
+    CHECK(response->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(HasNoLimitHeaders(response));
+    CHECK(CountedCalls() == 0);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A request that cannot be authenticated has no headers", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    CAPTURE(endpoint.Name);
+    m_Kratos.SetUnavailable(true);
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, ALICE_TOKEN);
+
+    CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasNoLimitHeaders(response));
+    CHECK(CountedCalls() == 0);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint answers 503 and does nothing when the call cannot be counted", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const bool isKey = GENERATE(false, true);
+    if (!TakesCredential(endpoint, isKey))
+    {
+        return;
+    }
+    CAPTURE(endpoint.Name, isKey);
+    const std::string bearerToken = isKey ? CreateKey(m_AliceId, "caller", DEFINED_TOKEN_PERMISSIONS) : std::string(ALICE_TOKEN);
+    m_UsageStore->SetCountCallFails(true);
+    const State before = ReadState();
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, bearerToken);
+
+    CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(ErrorText(response) == "the limits could not be checked; try again later");
+    CHECK(HasNoLimitHeaders(response));
+    CHECK(ReadState() == before);
+    CHECK(m_Api.ActiveCount() == 0);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A request goes on in its own event loop after it was counted", "[http]")
+{
+    // Otherwise a slow call to Kratos would block the thread that counts everyone's requests
+    trantor::EventLoopThreadPool loops(2, "TestLoops");
+    loops.start();
+    trantor::EventLoop* const requestLoop = loops.getNextLoop();
+    trantor::EventLoop* const storeLoop = loops.getNextLoop();
+    REQUIRE(requestLoop != storeLoop);
+    m_UsageStore->SetCountLoop(storeLoop);
+    drogon::HttpResponsePtr response;
+    std::promise<trantor::EventLoop*> resumed;
+
+    // Validate() does nothing after the count that could change the thread again
+    requestLoop->queueInLoop([&] {
+        drogon::async_run([&]() -> drogon::Task<void> {
+            response = co_await m_Api.Validate(CreateRequest("", ALICE_TOKEN));
+            resumed.set_value(trantor::EventLoop::getEventLoopOfCurrentThread());
+        });
+    });
+
+    CHECK(resumed.get_future().get() == requestLoop);
+    CHECK(response->getStatusCode() == drogon::k200OK);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The session and the keys of a user share the per-minute limit", "[http]")
+{
+    const std::string first = CreateKey(m_AliceId, "first", DEFINED_TOKEN_PERMISSIONS);
+    const std::string second = CreateKey(m_AliceId, "second", DEFINED_TOKEN_PERMISSIONS);
+    const std::string other = CreateKey(m_BobId, "other", DEFINED_TOKEN_PERMISSIONS);
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MinuteCalls = FREE_LIMITS.CallsPerMinute - 3 });
+
+    CHECK(Header(Call(Route::ListDevices, ALICE_TOKEN), "X-RateLimit-Remaining") == "2");
+    CHECK(Header(Call(Route::ListDevices, first), "X-RateLimit-Remaining") == "1");
+    CHECK(Header(Call(Route::ListDevices, second), "X-RateLimit-Remaining") == "0");
+
+    for (const std::string& bearerToken : { std::string(ALICE_TOKEN), first, second })
+    {
+        CHECK(Call(Route::ListDevices, bearerToken)->getStatusCode() == drogon::k429TooManyRequests);
+    }
+    CHECK(Call(Route::ListDevices, other)->getStatusCode() == drogon::k200OK);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The headers follow the user's plan and Remaining is never negative", "[http]")
+{
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MinuteCalls = FREE_LIMITS.CallsPerMinute + 5 });
+    const drogon::HttpResponsePtr refused = Call(Route::ListDevices, ALICE_TOKEN);
+    CHECK(refused->getStatusCode() == drogon::k429TooManyRequests);
+    CHECK(Header(refused, "X-RateLimit-Remaining") == "0");
+
+    m_UsageStore->SetPlan(m_AliceId, Plan::Plus);
+    const drogon::HttpResponsePtr accepted = Call(Route::ListDevices, ALICE_TOKEN);
+    CHECK(accepted->getStatusCode() == drogon::k200OK);
+    CHECK(Header(accepted, "X-RateLimit-Limit") == "300");
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "Logout and Validate are refused after Close without being counted", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LOGOUT, VALIDATE);
+    CAPTURE(endpoint.Name);
+    m_Api.Close();
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, ALICE_TOKEN);
+
+    CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(HasNoLimitHeaders(response));
+    CHECK(CountedCalls() == 0);
     CHECK(m_Kratos.GetRequests().empty());
 }
 

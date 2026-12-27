@@ -9,6 +9,7 @@
 
 #include <drogon/utils/coroutine.h>
 #include <stduuid/uuid.h>
+#include <trantor/net/EventLoop.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -37,6 +38,16 @@ drogon::Task<std::optional<Plan>> FakeUsageStore::FindPlan(uuids::uuid owner)
 
 drogon::Task<std::optional<CallCount>> FakeUsageStore::CountCall(uuids::uuid owner, std::string credential, std::string route, bool enforcesMonthlyCalls)
 {
+    trantor::EventLoop* loop = nullptr;
+    {
+        const std::scoped_lock lock(m_Lock);
+        loop = m_CountLoop;
+    }
+    if (loop != nullptr)
+    {
+        co_await drogon::switchThreadCoro(loop);
+    }
+
     const std::scoped_lock lock(m_Lock);
     if (m_ReadsFail || m_CountCallFails)
     {
@@ -155,6 +166,12 @@ void FakeUsageStore::SetCountCallFails(bool fails)
 {
     const std::scoped_lock lock(m_Lock);
     m_CountCallFails = fails;
+}
+
+void FakeUsageStore::SetCountLoop(trantor::EventLoop* loop)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_CountLoop = loop;
 }
 
 void FakeUsageStore::SetCountMessageFails(bool fails)

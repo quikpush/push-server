@@ -32,6 +32,7 @@ namespace QuikPush
 class Logger;
 class IPushDeviceStore;
 class ITokenStore;
+class IUsageStore;
 
 /**
  * @brief Who sent an authenticated request.
@@ -49,6 +50,9 @@ struct Caller
 /**
  * @brief The server's HTTP endpoints. Each checks the caller, parses the request and hands it to PushServer.
  *
+ * Every authenticated request is counted against the limits of its user's plan, and the answers to it carry the
+ * X-RateLimit headers.
+ *
  * It must stay alive until the framework has stopped and ActiveCount() is 0.
  */
 class HttpApi final
@@ -58,13 +62,14 @@ public:
      * @param pushServer Does the work.
      * @param apiKey server.api_key, which is not used yet. It is not one of the API keys that users generate.
      * @param maxPendingSends How many sends may be in progress, in the background or waited for, before new ones are
-     *                        refused. The same limit applies separately to device and token
-     *                        requests together.
+     *                        refused. The same limit applies separately to all other authenticated requests
+     *                        together.
      * @param deviceStore Holds the registered devices.
      * @param tokenStore Holds the tokens that users generate.
+     * @param usageStore Counts requests against the limits of the user's plan.
      * @param logger Must outlive the API.
      */
-    HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, std::shared_ptr<ITokenStore> tokenStore, Logger& logger, const Options& options);
+    HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, std::shared_ptr<ITokenStore> tokenStore, std::shared_ptr<IUsageStore> usageStore, Logger& logger, const Options& options);
 
     /**
      * @brief Adds the routes, JSON error pages and body size limit to the framework, before it runs.
@@ -77,7 +82,7 @@ public:
     void Close();
 
     /**
-     * @brief How many device requests, token requests and sends are in progress.
+     * @brief How many authenticated requests and sends are in progress.
      */
     [[nodiscard]] size_t ActiveCount() const;
 
@@ -157,14 +162,36 @@ private:
     [[nodiscard]] drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> AuthenticateKey(std::string key);
 
     /**
-     * @brief Authenticates a request of the device routes, checks its permission and parses its body. With a bearer
-     *        token in the header the body is parsed last; without one first, because it holds the session token.
-     * @param parse Parses the body of the route.
+     * @brief Takes an authenticated request through the steps that all routes share, in this order: authenticate, count
+     *        the call, check the permission, and then do the work of the route. The caller of this function holds the
+     *        operation slot, because counting writes to the database.
+     * @param work Called with the Caller once the request may go on; returns the task that answers it.
+     * @param bodyToken The session_token of the body, as for Authenticate().
+     * @return The answer. Every answer to a request that was counted or refused by a limit has the X-RateLimit headers.
      */
-    template <typename Body>
-    [[nodiscard]] drogon::Task<std::expected<std::pair<Caller, Body>, drogon::HttpResponsePtr>> AdmitDeviceRequest(drogon::HttpRequestPtr request, Route route, std::expected<Body, Error> (*parse)(std::string_view));
+    template <typename Work>
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Serve(drogon::HttpRequestPtr request, Route route, Work work, std::optional<std::string> bodyToken = std::nullopt);
 
-private:
+    /**
+     * @brief Serve() for the device routes, which also parses their body. With a bearer token in the header the body
+     *        is parsed after the other checks; without one first, because it holds the session token.
+     * @param parse Parses the body of the route.
+     * @param work Called with the Caller and the parsed body.
+     */
+    template <typename Body, typename Work>
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ServeDeviceRequest(drogon::HttpRequestPtr request, Route route, std::expected<Body, Error> (*parse)(std::string_view), Work work);
+
+    // The work of the routes, called once Serve() let the request through
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ListCallerDevices(Caller caller);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> SubscribeDevice(uuids::uuid owner, SubscribeRequest body);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> UnsubscribeDevice(uuids::uuid owner, UnsubscribeRequest body);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> SendForCaller(drogon::HttpRequestPtr request, Caller caller, std::string userIdText, OperationLimiter::Slot slot);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> RevokeCallerSession(Caller caller);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ListCallerTokens(Caller caller);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> CreateCallerToken(drogon::HttpRequestPtr request, Caller caller);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteCallerToken(Caller caller, std::string tokenId);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteCallerAccount(Caller caller);
+
     /**
      * @brief Sends and logs the outcome; the slot counts the send as pending until it is done.
      */
@@ -176,6 +203,7 @@ private:
     OperationLimiter m_DeviceRequests;
     std::shared_ptr<IPushDeviceStore> m_DeviceStore;
     std::shared_ptr<ITokenStore> m_TokenStore;
+    std::shared_ptr<IUsageStore> m_UsageStore;
     Logger& m_Logger;
     const Options& m_Options;
 
