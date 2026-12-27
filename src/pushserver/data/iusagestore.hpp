@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace QuikPush
@@ -74,6 +75,40 @@ enum class UsageGranularity : uint8_t
     Day,
     Month
 };
+
+/**
+ * @brief The name of a granularity, as the usage_records table and the API spell it.
+ */
+[[nodiscard]] constexpr std::string_view GranularityName(UsageGranularity granularity)
+{
+    switch (granularity)
+    {
+    case UsageGranularity::Day:
+        return "day";
+    case UsageGranularity::Month:
+        return "month";
+    case UsageGranularity::Hour:
+        break;
+    }
+
+    return "hour";
+}
+
+/**
+ * @brief The granularity with exactly the given name, or std::nullopt when there is none.
+ */
+[[nodiscard]] constexpr std::optional<UsageGranularity> ParseGranularity(std::string_view name)
+{
+    for (const UsageGranularity granularity : { UsageGranularity::Hour, UsageGranularity::Day, UsageGranularity::Month })
+    {
+        if (GranularityName(granularity) == name)
+        {
+            return granularity;
+        }
+    }
+
+    return std::nullopt;
+}
 
 /**
  * @brief What counts against the limits now. A window that has ended counts 0.

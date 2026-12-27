@@ -247,6 +247,8 @@ drogon::HttpResponsePtr SendFromWebsite(const std::string& path, drogon::HttpMet
     const drogon::HttpClientPtr client = drogon::HttpClient::newHttpClient(TestServer::Instance().Origin(), TestServer::Instance().Loops().getNextLoop());
     const drogon::HttpRequestPtr request = drogon::HttpRequest::newHttpRequest();
     request->setMethod(method);
+    // A path may carry a query, which must go out as it is
+    request->setPathEncode(false);
     request->setPath(path);
     if (!origin.empty())
     {
@@ -395,6 +397,10 @@ TEST_CASE("The auth and account routes reach their handlers", "[server]")
     CHECK(deleteAccount.Status == 401);
     CHECK(IsErrorJson(deleteAccount.Body));
 
+    const HttpResult getUsage = SendRequestTo("/v1/users/me/usage", drogon::Get, "", "");
+    CHECK(getUsage.Status == 401);
+    CHECK(IsErrorJson(getUsage.Body));
+
     const HttpResult getTokens = SendRequestTo("/v1/auth/tokens", drogon::Get, "", "");
     CHECK(getTokens.Status == 401);
     CHECK(IsErrorJson(getTokens.Body));
@@ -449,6 +455,8 @@ TEST_CASE("The auth, account and health routes answer other methods with 405", "
         { "/v1/auth/validate", drogon::Get },
         { "/v1/users/me", drogon::Post },
         { "/v1/users/me", drogon::Get },
+        { "/v1/users/me/usage", drogon::Post },
+        { "/v1/users/me/usage", drogon::Delete },
     };
 
     for (const auto& [path, method] : wrongMethods)
@@ -482,6 +490,7 @@ TEST_CASE("An allowed website can call the account and messages endpoints and li
         { "/v1/auth/register", "POST" },
         { "/v1/auth/validate", "POST" },
         { "/v1/users/me", "DELETE" },
+        { "/v1/users/me/usage", "GET" },
         { "/v1/devices", "GET" },
         { std::string("/v1/users/") + ALICE + "/messages", "POST" },
     };
@@ -542,6 +551,30 @@ TEST_CASE("Only an allowed website is told that it may read the rate limit heade
         CHECK(refused->statusCode() == drogon::k200OK);
         CHECK(refused->getHeader("access-control-expose-headers").empty());
         CHECK_FALSE(refused->getHeader("x-ratelimit-limit").empty());
+    }
+}
+
+TEST_CASE("A website can read its user's usage", "[server]")
+{
+    const drogon::HttpResponsePtr response = SendFromWebsite("/v1/users/me/usage?granularity=day", drogon::Get, WEBSITE, ALICE_TOKEN);
+
+    CHECK(response->statusCode() == drogon::k200OK);
+    CHECK(response->getHeader("access-control-allow-origin") == WEBSITE);
+    CHECK(response->getHeader("access-control-expose-headers") == EXPOSED_HEADERS);
+    CHECK(response->getHeader("vary") == "Origin");
+    CHECK(nlohmann::json::parse(response->getBody()).at("granularity") == "day");
+}
+
+TEST_CASE("The usage granularity is read from the query, and the last of a repeated one counts", "[server]")
+{
+    const drogon::HttpResponsePtr repeated = SendFromWebsite("/v1/users/me/usage?granularity=hour&granularity=month", drogon::Get, WEBSITE, ALICE_TOKEN);
+    CHECK(repeated->statusCode() == drogon::k200OK);
+    CHECK(nlohmann::json::parse(repeated->getBody()).at("granularity") == "month");
+
+    for (const std::string& query : { std::string(), std::string("?granularity=hour&granularity="), std::string("?granularity"), std::string("?Granularity=hour") })
+    {
+        INFO(query);
+        CHECK(SendFromWebsite("/v1/users/me/usage" + query, drogon::Get, WEBSITE, ALICE_TOKEN)->statusCode() == drogon::k400BadRequest);
     }
 }
 

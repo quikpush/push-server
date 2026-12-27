@@ -62,7 +62,7 @@ instead of a session token. The permissions of a key say what it may do:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `0x1` ReadAccount | `GET /v1/devices`, `GET /v1/auth/tokens` |
+| `0x1` ReadAccount | `GET /v1/devices`, `GET /v1/auth/tokens`, `GET /v1/users/me/usage` |
 | `0x2` WriteAccount | `PUT /v1/devices`, `DELETE /v1/devices`, `POST /v1/auth/tokens`, `DELETE /v1/auth/tokens/<token id>`, `DELETE /v1/users/me` |
 | `0x4` SendMessages | `POST /v1/users/<user uuid>/messages` |
 
@@ -193,6 +193,36 @@ ON CONFLICT (owner) DO UPDATE SET plan = EXCLUDED.plan, paid_until = EXCLUDED.pa
 The plan is `plus` or `pro`. It applies from the next request, and Free applies again as soon
 as `paid_until` has passed or the row is deleted.
 
+### Usage
+
+```
+GET /v1/users/me/usage?granularity=hour
+Authorization: Bearer <session token or API key>
+```
+
+An API key needs ReadAccount. `granularity` is required and is `hour`, `day` or `month`, spelled
+like that; anything else is answered with `400`. The call itself is counted, so it is part of the
+answer.
+
+```
+{
+  "plan": "free",
+  "limits": { "calls_per_minute": 60, "calls_per_month": 100000, "messages_per_day": 5000, "messages_per_month": 25000 },
+  "current": { "calls_this_month": 1200, "messages_today": 40, "messages_this_month": 310 },
+  "granularity": "hour",
+  "usage": [
+    { "start": 1798300800, "credential": "session", "route": "GET /v1/devices", "calls": 3, "messages": 0 }
+  ]
+}
+```
+
+`messages_per_day` is `null` on a plan without a daily cap. `current` shows 0 for a window that
+has ended. `usage` has one row per bucket, credential and route that was used, ordered by `start`,
+`credential` and `route`. `start` is in whole seconds since 1970-01-01 UTC. `credential` is
+`session` or the `id` of the API key, as `GET /v1/auth/tokens` lists it; the usage of a deleted key
+stays. The current hour and the 72 before it, the current day and the 33 before it, or the current
+month and the 12 before it are returned.
+
 ### Status codes
 
 | Code | Meaning |
@@ -202,7 +232,7 @@ as `paid_until` has passed or the row is deleted.
 | `403` | The API key lacks the permission that the endpoint needs. |
 | `413` | The body is too large. |
 | `429` | A limit of the user's plan is reached (see "Plans and limits"). |
-| `500` | An unexpected error, a database error in a token request, or the devices or tokens of an account could not be removed. |
+| `500` | An unexpected error, a database error in a token or usage request, or the devices or tokens of an account could not be removed. |
 | `503` | The database or Kratos is not available, an API key or the limits could not be checked, too many requests are in progress, or the server is shutting down. Try again later. |
 
 The caller and its permission are checked before the body, so a refused caller gets no errors
@@ -218,10 +248,10 @@ already taken.
 
 Browsers only let a website call the API when its origin is allowed. List the origins in
 `allowed_origins` in the `[server]` section, for example `["https://quikpu.sh"]`; it is
-empty by default. This covers sending messages, listing devices with `GET /v1/devices` and
-the requests under "Accounts and sessions" and "Tokens", but not registering or removing
-devices. Allowed websites can read `Retry-After` and the `X-RateLimit` headers. The two
-OpenAPI files can be read from any website.
+empty by default. This covers sending messages, listing devices with `GET /v1/devices`,
+reading the usage with `GET /v1/users/me/usage` and the requests under "Accounts and sessions"
+and "Tokens", but not registering or removing devices. Allowed websites can read `Retry-After`
+and the `X-RateLimit` headers. The two OpenAPI files can be read from any website.
 
 ## Build
 

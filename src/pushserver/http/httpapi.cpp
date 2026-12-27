@@ -14,6 +14,7 @@
 #include <pushserver/http/requests.hpp>
 #include <pushserver/http/routes.hpp>
 #include <pushserver/kratos/types.hpp>
+#include <pushserver/limits/planlimits.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/error.hpp>
@@ -291,6 +292,7 @@ std::string_view SelectMissingTokenMessage(Route route)
     case Route::GetTokens:
     case Route::CreateToken:
     case Route::DeleteToken:
+    case Route::GetUsage:
     case Route::DeleteAccount:
         return "a valid session token or API key is required";
     case Route::Logout:
@@ -413,6 +415,40 @@ std::expected<bool, drogon::HttpResponsePtr> ValidateCallerAccess(const Caller& 
     return std::unexpected(CreateErrorResponse(drogon::k403Forbidden, fmt::format("the API key lacks the {} permission", PermissionName(*required))));
 }
 
+/**
+ * @brief The body of GET /v1/users/me/usage.
+ */
+nlohmann::json CreateUsageBody(const UsageReport& report, UsageGranularity granularity)
+{
+    const PlanLimits& limits = LimitsOf(report.UserPlan);
+    nlohmann::json body;
+    body["plan"] = PlanName(report.UserPlan);
+    body["limits"] = { { "calls_per_minute", limits.CallsPerMinute },
+                       { "calls_per_month", limits.CallsPerMonth },
+                       { "messages_per_day", nullptr },
+                       { "messages_per_month", limits.MessagesPerMonth } };
+    if (limits.MessagesPerDay.has_value())
+    {
+        body["limits"]["messages_per_day"] = *limits.MessagesPerDay;
+    }
+    body["current"] = { { "calls_this_month", report.Current.CallsThisMonth },
+                        { "messages_today", report.Current.MessagesToday },
+                        { "messages_this_month", report.Current.MessagesThisMonth } };
+    body["granularity"] = GranularityName(granularity);
+
+    nlohmann::json rows = nlohmann::json::array();
+    for (const UsageRow& row : report.History)
+    {
+        rows.push_back({ { "start", std::chrono::duration_cast<std::chrono::seconds>(row.Start.time_since_epoch()).count() },
+                         { "credential", row.Credential },
+                         { "route", row.Route },
+                         { "calls", row.Calls },
+                         { "messages", row.Messages } });
+    }
+    body["usage"] = std::move(rows);
+    return body;
+}
+
 } // namespace
 
 HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, std::shared_ptr<ITokenStore> tokenStore, std::shared_ptr<IUsageStore> usageStore, Logger& logger, const Options& options)
@@ -456,6 +492,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto getTokens = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return GetTokens(std::move(request)); };
     auto createToken = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return CreateToken(std::move(request)); };
     auto deleteToken = [this](drogon::HttpRequestPtr request, std::string tokenId) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteToken(std::move(request), std::move(tokenId)); };
+    auto getUsage = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return GetUsage(std::move(request)); };
     auto deleteAccount = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteAccount(std::move(request)); };
     auto health = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateStatusResponse(drogon::k200OK, "ok")); };
     auto openApiEnglish = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiEnglish())); };
@@ -474,6 +511,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerHandler("/v1/auth/tokens", std::move(createToken), { drogon::Post });
     app.registerHandler("/v1/auth/tokens/{token-id}", std::move(deleteToken), { drogon::Delete });
 
+    app.registerHandler("/v1/users/me/usage", std::move(getUsage), { drogon::Get });
     app.registerHandler("/v1/users/me", std::move(deleteAccount), { drogon::Delete });
     app.registerHandler("/health", std::move(health), { drogon::Get });
     app.registerHandler("/openapi.yaml", std::move(openApiEnglish), { drogon::Get });
@@ -650,6 +688,17 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
     }
 
     co_return co_await Serve(request, Route::DeleteToken, [this, &tokenId](const Caller& caller) { return DeleteCallerToken(caller, std::move(tokenId)); });
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::GetUsage(drogon::HttpRequestPtr request)
+{
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
+    co_return co_await Serve(request, Route::GetUsage, [this, &request](const Caller& caller) { return ReadCallerUsage(request, caller); });
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequestPtr request)
@@ -890,6 +939,24 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteCallerToken(Caller caller, 
     default:
         co_return CreateErrorResponse(drogon::k500InternalServerError, "the token could not be removed; try again later");
     }
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::ReadCallerUsage(drogon::HttpRequestPtr request, Caller caller)
+{
+    // Of a repeated parameter Drogon keeps the last value
+    const std::optional<UsageGranularity> granularity = ParseGranularity(request->getParameter("granularity"));
+    if (!granularity.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k400BadRequest, "granularity must be hour, day or month");
+    }
+
+    const std::optional<UsageReport> report = co_await m_UsageStore->FindUsage(caller.Owner, *granularity);
+    if (!report.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching usage for '{}'.", uuids::to_string(caller.Owner)));
+    }
+
+    co_return CreateJsonResponse(drogon::k200OK, CreateUsageBody(*report, *granularity));
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteCallerAccount(Caller caller)

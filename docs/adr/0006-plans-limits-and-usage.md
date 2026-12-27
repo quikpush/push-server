@@ -53,8 +53,11 @@ should depend on what they pay for, and users should later be able to see what t
   `X-RateLimit-Reset` for the per-minute limit, also when a limit refused it.
 - Deleting an account deletes its usage and plan, after Kratos has deleted the identity. A failure there
   is logged and does not change the answer. Deleting a key keeps its usage, so that totals stay right.
-- An endpoint to read the usage and an hourly cleanup of old history are not there yet. They come in the
-  next change; until then no history is removed.
+- `GET /v1/users/me/usage?granularity=hour|day|month` shows the plan, its limits, the current counts
+  and the history that is kept. A key needs ReadAccount. The call is counted like any other, so it is
+  part of the answer. A key appears under the hash of its token, which is its id.
+- An hourly cleanup of old history is not there yet. It comes in the next change; until then no history
+  is removed, and the endpoint leaves out what is past retention.
 
 ## Consequences
 

@@ -441,6 +441,79 @@ paths:
         default:
           $ref: "#/components/responses/CountedError"
 
+  /v1/users/me/usage:
+    get:
+      tags: [compte]
+      operationId: getUsage
+      summary: Lire le forfait et l'utilisation de l'utilisateur
+      description: |
+        Renvoie le forfait de l'utilisateur, ses limites, ce qui compte actuellement contre elles et
+        l'historique des appels et des messages par identifiant et par route. Cet appel est compté comme les
+        autres, il fait donc partie de la réponse. Une clé d'API a besoin du droit d'accès ReadAccount.
+        L'historique est conservé pour l'heure en cours et les 72 précédentes, le jour en cours et les 33
+        précédents, ou le mois en cours et les 12 précédents, en UTC.
+      parameters:
+        - name: granularity
+          in: query
+          required: true
+          description: La taille des intervalles, écrite exactement comme dans la liste. Si le paramètre est répété, la dernière valeur compte.
+          schema:
+            $ref: "#/components/schemas/UsageGranularity"
+      responses:
+        "200":
+          description: Le forfait et l'utilisation de l'utilisateur.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Usage"
+        "400":
+          description: Le paramètre `granularity` est absent, vide ou inconnu.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: granularity must be hour, day or month
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenReadAccount"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
+        "500":
+          description: |
+            La base de données a échoué et l'utilisation n'a pas pu être lue, ou l'identifiant de l'utilisateur de
+            la session n'est pas un UUID. Seul le premier cas a les en-têtes `X-RateLimit`.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/CountedError"
+
   /v1/devices:
     get:
       tags: [appareils]
@@ -1188,6 +1261,113 @@ components:
         success:
           type: boolean
           const: true
+
+    UsageGranularity:
+      type: string
+      enum: [hour, day, month]
+      description: La taille des intervalles de l'historique, qui commencent à l'heure juste, à minuit ou le 1er du mois, en UTC.
+
+    UsageLimits:
+      type: object
+      required: [calls_per_minute, calls_per_month, messages_per_day, messages_per_month]
+      properties:
+        calls_per_minute:
+          type: integer
+          format: int64
+        calls_per_month:
+          type: integer
+          format: int64
+        messages_per_day:
+          type: [integer, "null"]
+          format: int64
+          description: "`null` quand le forfait n'a pas de plafond quotidien."
+        messages_per_month:
+          type: integer
+          format: int64
+
+    CurrentUsage:
+      type: object
+      required: [calls_this_month, messages_today, messages_this_month]
+      properties:
+        calls_this_month:
+          type: integer
+          format: int64
+          minimum: 0
+        messages_today:
+          type: integer
+          format: int64
+          minimum: 0
+        messages_this_month:
+          type: integer
+          format: int64
+          minimum: 0
+
+    UsageRow:
+      type: object
+      required: [start, credential, route, calls, messages]
+      properties:
+        start:
+          type: integer
+          format: int64
+          description: Le début de l'intervalle, en secondes entières depuis le 1er janvier 1970 UTC.
+        credential:
+          type: string
+          pattern: "^(session|[0-9a-f]{64})$"
+          description: |
+            `session` pour les appels faits avec un jeton de session, ou l'`id` de la clé d'API, tel que
+            `GET /v1/auth/tokens` l'affiche. L'utilisation d'une clé supprimée est conservée.
+        route:
+          type: string
+          description: La méthode et le modèle de chemin de l'opération, par exemple `GET /v1/devices`.
+        calls:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Les appels comptés dans l'intervalle.
+        messages:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Les messages acceptés dans l'intervalle.
+
+    Usage:
+      type: object
+      required: [plan, limits, current, granularity, usage]
+      properties:
+        plan:
+          type: string
+          enum: [free, plus, pro]
+          description: Le forfait en vigueur.
+        limits:
+          $ref: "#/components/schemas/UsageLimits"
+        current:
+          $ref: "#/components/schemas/CurrentUsage"
+          description: Ce qui compte actuellement contre les limites. Une période terminée affiche 0.
+        granularity:
+          $ref: "#/components/schemas/UsageGranularity"
+        usage:
+          type: array
+          description: Lignes triées par `start`, `credential` et `route`. Les intervalles sans utilisation sont omis.
+          items:
+            $ref: "#/components/schemas/UsageRow"
+      examples:
+        - plan: free
+          limits:
+            calls_per_minute: 60
+            calls_per_month: 100000
+            messages_per_day: 5000
+            messages_per_month: 25000
+          current:
+            calls_this_month: 1200
+            messages_today: 40
+            messages_this_month: 310
+          granularity: hour
+          usage:
+            - start: 1798300800
+              credential: session
+              route: GET /v1/devices
+              calls: 3
+              messages: 0
 
     RegisterDeviceRequest:
       type: object

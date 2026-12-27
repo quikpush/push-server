@@ -107,21 +107,6 @@ FROM usage_limits WHERE owner = $1::uuid
 constexpr const char* LOCK_CLEANUP_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('usage cleanup', 0))";
 constexpr const char* SHARE_CLEANUP_LOCK_SQL = "SELECT pg_advisory_xact_lock_shared(hashtextextended('usage cleanup', 0))";
 
-std::string GranularityName(UsageGranularity granularity)
-{
-    switch (granularity)
-    {
-    case UsageGranularity::Day:
-        return "day";
-    case UsageGranularity::Month:
-        return "month";
-    case UsageGranularity::Hour:
-        break;
-    }
-
-    return "hour";
-}
-
 // The start of the oldest bucket that is still kept. Reading and cleanup both use it, so they cannot disagree.
 // Calculated in UTC for the same reason as in FIND_COUNTERS_SQL.
 const char* OldestKeptSql(UsageGranularity granularity)
@@ -400,7 +385,7 @@ drogon::Task<std::optional<UsageReport>> UsageRepository::FindUsage(uuids::uuid 
                                            .MessagesThisMonth = counters[0]["month_messages"].as<int64_t>() };
         }
 
-        const drogon::orm::Result records = co_await m_Client->execSqlCoro(selectSql, identity, GranularityName(granularity));
+        const drogon::orm::Result records = co_await m_Client->execSqlCoro(selectSql, identity, std::string(GranularityName(granularity)));
         report.History.reserve(records.size());
         for (const drogon::orm::Row& row : records)
         {

@@ -142,6 +142,11 @@ public:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteToken(drogon::HttpRequestPtr request, std::string tokenId);
 
     /**
+     * @brief GET /v1/users/me/usage?granularity=hour|day|month. Its times are in seconds since the epoch.
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> GetUsage(drogon::HttpRequestPtr request);
+
+    /**
      * @brief DELETE /v1/users/me
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
@@ -190,6 +195,7 @@ private:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ListCallerTokens(Caller caller);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> CreateCallerToken(drogon::HttpRequestPtr request, Caller caller);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteCallerToken(Caller caller, std::string tokenId);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ReadCallerUsage(drogon::HttpRequestPtr request, Caller caller);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteCallerAccount(Caller caller);
 
     /**
