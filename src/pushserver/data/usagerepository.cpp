@@ -4,6 +4,7 @@
 
 #include <pushserver/data/usagerepository.hpp>
 
+#include <pushserver/data/commitawaiter.hpp>
 #include <pushserver/data/iusagestore.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
 #include <pushserver/limits/planlimits.hpp>
@@ -23,8 +24,11 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace QuikPush
 {
@@ -80,8 +84,8 @@ WITH consumed AS (
 SELECT month_messages FROM consumed
 )sql";
 
-// Only read after a refusal. A window that has ended counts 0 and stands for the current one. Days and months are added
-// in UTC, because Postgres would otherwise add them in the time zone of the connection.
+// Read after a refusal and for the usage report. A window that has ended counts 0 and stands for the current one. Days
+// and months are added in UTC, because Postgres would otherwise add them in the time zone of the connection.
 constexpr const char* FIND_COUNTERS_SQL = R"sql(
 SELECT
   CASE WHEN minute_start >= date_trunc('minute', now(), 'UTC') THEN minute_calls ELSE 0 END AS minute_calls,
@@ -96,6 +100,51 @@ SELECT
     ((GREATEST(month_start, date_trunc('month', now(), 'UTC')) AT TIME ZONE 'UTC') + INTERVAL '1 month') AT TIME ZONE 'UTC' - now()))), 1)::bigint AS month_ends_in
 FROM usage_limits WHERE owner = $1::uuid
 )sql";
+
+// Makes cleanups of several server instances take turns, so that they cannot deadlock on the rows
+constexpr const char* LOCK_CLEANUP_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('usage cleanup', 0))";
+
+const char* GranularityName(UsageGranularity granularity)
+{
+    switch (granularity)
+    {
+    case UsageGranularity::Day:
+        return "day";
+    case UsageGranularity::Month:
+        return "month";
+    case UsageGranularity::Hour:
+        break;
+    }
+
+    return "hour";
+}
+
+// The start of the oldest bucket that is still kept. Reading and cleanup both use it, so they cannot disagree.
+// Calculated in UTC for the same reason as in FIND_COUNTERS_SQL.
+const char* OldestKeptSql(UsageGranularity granularity)
+{
+    switch (granularity)
+    {
+    case UsageGranularity::Day:
+        return "(date_trunc('day', now() AT TIME ZONE 'UTC') - INTERVAL '33 days') AT TIME ZONE 'UTC'";
+    case UsageGranularity::Month:
+        return "(date_trunc('month', now() AT TIME ZONE 'UTC') - INTERVAL '12 months') AT TIME ZONE 'UTC'";
+    case UsageGranularity::Hour:
+        break;
+    }
+
+    return "(date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '72 hours') AT TIME ZONE 'UTC'";
+}
+
+UsageRow ReadUsageRow(const drogon::orm::Row& row)
+{
+    const std::chrono::seconds sinceEpoch(row["start_seconds"].as<int64_t>());
+    return UsageRow{ .Start = std::chrono::system_clock::time_point(sinceEpoch),
+                     .Credential = row["credential"].as<std::string>(),
+                     .Route = row["route"].as<std::string>(),
+                     .Calls = row["calls"].as<int64_t>(),
+                     .Messages = row["messages"].as<int64_t>() };
+}
 
 CallWindow MakeWindow(const PlanLimits& limits, int64_t minuteCalls, int64_t endsIn)
 {
@@ -318,6 +367,112 @@ drogon::Task<std::optional<MessageCount>> UsageRepository::CountMessage(uuids::u
     }
 
     co_return std::nullopt;
+}
+
+drogon::Task<std::optional<UsageReport>> UsageRepository::FindUsage(uuids::uuid owner, UsageGranularity granularity)
+{
+    const std::optional<Plan> plan = co_await FindPlan(owner);
+    if (!plan.has_value())
+    {
+        co_return std::nullopt;
+    }
+
+    const std::string identity = uuids::to_string(owner);
+    // "C" keeps the order the same whatever the locale of the database is
+    const std::string selectSql = std::format(
+        "SELECT EXTRACT(EPOCH FROM bucket_start)::bigint AS start_seconds, credential, route, calls, messages "
+        "FROM usage_records WHERE owner = $1::uuid AND granularity = $2 AND bucket_start >= {} "
+        "ORDER BY bucket_start, credential COLLATE \"C\", route COLLATE \"C\"",
+        OldestKeptSql(granularity));
+
+    try
+    {
+        UsageReport report{ .UserPlan = *plan };
+
+        const drogon::orm::Result counters = co_await m_Client->execSqlCoro(FIND_COUNTERS_SQL, identity);
+        if (!counters.empty())
+        {
+            report.Current = CurrentUsage{ .CallsThisMonth = counters[0]["month_calls"].as<int64_t>(),
+                                           .MessagesToday = counters[0]["day_messages"].as<int64_t>(),
+                                           .MessagesThisMonth = counters[0]["month_messages"].as<int64_t>() };
+        }
+
+        const drogon::orm::Result records = co_await m_Client->execSqlCoro(selectSql, identity, std::string(GranularityName(granularity)));
+        report.History.reserve(records.size());
+        for (const drogon::orm::Row& row : records)
+        {
+            report.History.push_back(ReadUsageRow(row));
+        }
+        co_return report;
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[usage] Failed to read the usage of {}: {}", identity, e.base().what());
+    }
+
+    co_return std::nullopt;
+}
+
+drogon::Task<bool> UsageRepository::DeleteUsage(uuids::uuid owner)
+{
+    const std::string identity = uuids::to_string(owner);
+    // The counters are locked before the history, as the counting statements do, so that a simultaneous count cannot
+    // deadlock with this
+    const std::string deleteLimitsSql = "DELETE FROM usage_limits WHERE owner = $1::uuid";
+    const std::string deleteRecordsSql = "DELETE FROM usage_records WHERE owner = $1::uuid";
+    const std::string deletePlanSql = "DELETE FROM user_plans WHERE owner = $1::uuid";
+
+    try
+    {
+        std::shared_ptr<drogon::orm::Transaction> transaction = co_await m_Client->newTransactionCoro();
+        transaction->setTimeout(QUERY_TIMEOUT_SECONDS);
+        static_cast<void>(co_await transaction->execSqlCoro(deleteLimitsSql, identity));
+        static_cast<void>(co_await transaction->execSqlCoro(deleteRecordsSql, identity));
+        static_cast<void>(co_await transaction->execSqlCoro(deletePlanSql, identity));
+
+        const bool isCommitted = co_await CommitAwaiter(std::move(transaction));
+        if (isCommitted)
+        {
+            co_return true;
+        }
+        m_Logger.Error("[usage] Failed to commit the deletion of the usage of {}", identity);
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[usage] Failed to delete the usage of {}: {}", identity, e.base().what());
+    }
+
+    co_return false;
+}
+
+drogon::Task<bool> UsageRepository::DeleteExpiredUsage()
+{
+    // One condition per granularity, each of which the usage_records_expiry index serves
+    const std::string deleteSql = std::format(
+        "DELETE FROM usage_records WHERE (granularity = 'hour' AND bucket_start < {}) "
+        "OR (granularity = 'day' AND bucket_start < {}) OR (granularity = 'month' AND bucket_start < {})",
+        OldestKeptSql(UsageGranularity::Hour), OldestKeptSql(UsageGranularity::Day), OldestKeptSql(UsageGranularity::Month));
+
+    try
+    {
+        std::shared_ptr<drogon::orm::Transaction> transaction = co_await m_Client->newTransactionCoro();
+        transaction->setTimeout(QUERY_TIMEOUT_SECONDS);
+        static_cast<void>(co_await transaction->execSqlCoro(LOCK_CLEANUP_SQL));
+        static_cast<void>(co_await transaction->execSqlCoro(deleteSql));
+
+        const bool isCommitted = co_await CommitAwaiter(std::move(transaction));
+        if (isCommitted)
+        {
+            co_return true;
+        }
+        m_Logger.Error("[usage] Failed to commit the removal of old records");
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[usage] Failed to remove old records: {}", e.base().what());
+    }
+
+    co_return false;
 }
 
 } // namespace QuikPush

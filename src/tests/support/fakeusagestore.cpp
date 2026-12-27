@@ -17,6 +17,8 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace QuikPush::Tests
 {
@@ -90,6 +92,53 @@ drogon::Task<std::optional<MessageCount>> FakeUsageStore::CountMessage(uuids::uu
     co_return MessageCount{};
 }
 
+drogon::Task<std::optional<UsageReport>> FakeUsageStore::FindUsage(uuids::uuid owner, UsageGranularity granularity)
+{
+    const std::scoped_lock lock(m_Lock);
+    if (m_ReadsFail || m_FindUsageFails)
+    {
+        co_return std::nullopt;
+    }
+
+    const std::map<uuids::uuid, Plan>::const_iterator plan = m_Plans.find(owner);
+    UsageReport report{ .UserPlan = plan != m_Plans.end() ? plan->second : Plan::Free };
+    const std::map<uuids::uuid, FakeUsageCounters>::const_iterator counters = m_Counters.find(owner);
+    if (counters != m_Counters.end())
+    {
+        report.Current = CurrentUsage{ .CallsThisMonth = counters->second.MonthCalls,
+                                       .MessagesToday = counters->second.DayMessages,
+                                       .MessagesThisMonth = counters->second.MonthMessages };
+    }
+    const std::map<std::pair<uuids::uuid, UsageGranularity>, std::vector<UsageRow>>::const_iterator history = m_History.find({ owner, granularity });
+    if (history != m_History.end())
+    {
+        report.History = history->second;
+    }
+    co_return report;
+}
+
+drogon::Task<bool> FakeUsageStore::DeleteUsage(uuids::uuid owner)
+{
+    const std::scoped_lock lock(m_Lock);
+    if (m_DeleteUsageFails)
+    {
+        co_return false;
+    }
+
+    m_Plans.erase(owner);
+    m_Counters.erase(owner);
+    std::erase_if(m_Records, [&owner](const auto& record) { return std::get<0>(record.first) == owner; });
+    std::erase_if(m_History, [&owner](const auto& history) { return history.first.first == owner; });
+    m_Deleted.insert(owner);
+    co_return true;
+}
+
+drogon::Task<bool> FakeUsageStore::DeleteExpiredUsage()
+{
+    const std::scoped_lock lock(m_Lock);
+    co_return !m_DeleteExpiredUsageFails;
+}
+
 void FakeUsageStore::SetPlan(uuids::uuid owner, Plan plan)
 {
     const std::scoped_lock lock(m_Lock);
@@ -118,6 +167,36 @@ void FakeUsageStore::SetCounters(uuids::uuid owner, const FakeUsageCounters& cou
 {
     const std::scoped_lock lock(m_Lock);
     m_Counters.insert_or_assign(owner, counters);
+}
+
+void FakeUsageStore::SetFindUsageFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_FindUsageFails = fails;
+}
+
+void FakeUsageStore::SetDeleteUsageFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_DeleteUsageFails = fails;
+}
+
+void FakeUsageStore::SetDeleteExpiredUsageFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_DeleteExpiredUsageFails = fails;
+}
+
+void FakeUsageStore::SetHistory(uuids::uuid owner, UsageGranularity granularity, std::vector<UsageRow> rows)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_History.insert_or_assign({ owner, granularity }, std::move(rows));
+}
+
+bool FakeUsageStore::WasDeleted(uuids::uuid owner) const
+{
+    const std::scoped_lock lock(m_Lock);
+    return m_Deleted.contains(owner);
 }
 
 FakeUsageRecord FakeUsageStore::Recorded(uuids::uuid owner, const std::string& credential, const std::string& route) const

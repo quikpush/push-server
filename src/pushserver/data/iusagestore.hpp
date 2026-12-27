@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace QuikPush
 {
@@ -65,6 +66,48 @@ struct MessageCount
 };
 
 /**
+ * @brief The size of the buckets of the usage history.
+ */
+enum class UsageGranularity : uint8_t
+{
+    Hour,
+    Day,
+    Month
+};
+
+/**
+ * @brief What counts against the limits now. A window that has ended counts 0.
+ */
+struct CurrentUsage
+{
+    int64_t CallsThisMonth = 0;
+    int64_t MessagesToday = 0;
+    int64_t MessagesThisMonth = 0;
+};
+
+/**
+ * @brief What one credential did on one route during one bucket.
+ */
+struct UsageRow
+{
+    std::chrono::system_clock::time_point Start; // of the bucket, in whole seconds
+    std::string Credential;                      // "session" or the hash of the token
+    std::string Route;
+    int64_t Calls = 0;
+    int64_t Messages = 0;
+};
+
+/**
+ * @brief The plan and the usage of a user.
+ */
+struct UsageReport
+{
+    Plan UserPlan = Plan::Free;
+    CurrentUsage Current{};
+    std::vector<UsageRow> History{}; // ordered by start, credential and route, the text compared byte by byte
+};
+
+/**
  * @brief What users pay for and use, shared by every server instance.
  *
  * Calls may come from several threads at once.
@@ -102,6 +145,26 @@ public:
      * @return std::nullopt when the store failed or no call of the user was ever counted.
      */
     [[nodiscard]] virtual drogon::Task<std::optional<MessageCount>> CountMessage(uuids::uuid owner, std::string credential, std::string route) = 0;
+
+    /**
+     * @brief Reads the plan, the current counts and the history of a user. The history holds only the buckets that are
+     *        still kept: from the start of the current one back 72 hours, 33 days or 12 months, in UTC.
+     * @return std::nullopt when the store failed.
+     */
+    [[nodiscard]] virtual drogon::Task<std::optional<UsageReport>> FindUsage(uuids::uuid owner, UsageGranularity granularity) = 0;
+
+    /**
+     * @brief Deletes the counters, the history and the plan of a user, all or nothing.
+     * @return Whether it worked, also when there was nothing to delete.
+     */
+    [[nodiscard]] virtual drogon::Task<bool> DeleteUsage(uuids::uuid owner) = 0;
+
+    /**
+     * @brief Deletes the history of all users that is no longer kept, as described at FindUsage(). Counters and plans
+     *        stay. Several server instances may call it at once.
+     * @return Whether it worked.
+     */
+    [[nodiscard]] virtual drogon::Task<bool> DeleteExpiredUsage() = 0;
 };
 
 } // namespace QuikPush

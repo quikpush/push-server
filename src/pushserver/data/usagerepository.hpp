@@ -50,6 +50,9 @@ public:
     [[nodiscard]] drogon::Task<std::optional<Plan>> FindPlan(uuids::uuid owner) override;
     [[nodiscard]] drogon::Task<std::optional<CallCount>> CountCall(uuids::uuid owner, std::string credential, std::string route, bool enforcesMonthlyCalls) override;
     [[nodiscard]] drogon::Task<std::optional<MessageCount>> CountMessage(uuids::uuid owner, std::string credential, std::string route) override;
+    [[nodiscard]] drogon::Task<std::optional<UsageReport>> FindUsage(uuids::uuid owner, UsageGranularity granularity) override;
+    [[nodiscard]] drogon::Task<bool> DeleteUsage(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<bool> DeleteExpiredUsage() override;
 
 private:
     drogon::orm::DbClientPtr m_Client;

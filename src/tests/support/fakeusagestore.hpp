@@ -15,8 +15,11 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace QuikPush::Tests
 {
@@ -47,7 +50,8 @@ struct FakeUsageRecord
 };
 
 /**
- * @brief In-memory IUsageStore. A plan set here never runs out, and counters only change by counting or SetCounters().
+ * @brief In-memory IUsageStore. A plan set here never runs out, and counters only change by counting, SetCounters() or
+ *        DeleteUsage(). The history is what SetHistory() stored; counting does not add to it, and it never expires.
  *        Thread-safe.
  */
 class FakeUsageStore final : public IUsageStore
@@ -56,6 +60,9 @@ public:
     [[nodiscard]] drogon::Task<std::optional<Plan>> FindPlan(uuids::uuid owner) override;
     [[nodiscard]] drogon::Task<std::optional<CallCount>> CountCall(uuids::uuid owner, std::string credential, std::string route, bool enforcesMonthlyCalls) override;
     [[nodiscard]] drogon::Task<std::optional<MessageCount>> CountMessage(uuids::uuid owner, std::string credential, std::string route) override;
+    [[nodiscard]] drogon::Task<std::optional<UsageReport>> FindUsage(uuids::uuid owner, UsageGranularity granularity) override;
+    [[nodiscard]] drogon::Task<bool> DeleteUsage(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<bool> DeleteExpiredUsage() override;
 
     /**
      * @brief Gives a user a plan. A user without one has Free.
@@ -78,6 +85,31 @@ public:
     void SetCountMessageFails(bool fails);
 
     /**
+     * @brief Makes FindUsage() fail from now on. SetReadsFail() does too.
+     */
+    void SetFindUsageFails(bool fails);
+
+    /**
+     * @brief Makes DeleteUsage() fail from now on.
+     */
+    void SetDeleteUsageFails(bool fails);
+
+    /**
+     * @brief Makes DeleteExpiredUsage() fail from now on.
+     */
+    void SetDeleteExpiredUsageFails(bool fails);
+
+    /**
+     * @brief Replaces the history that FindUsage() returns for a user, in the given order.
+     */
+    void SetHistory(uuids::uuid owner, UsageGranularity granularity, std::vector<UsageRow> rows);
+
+    /**
+     * @brief Whether DeleteUsage() has succeeded for the user.
+     */
+    [[nodiscard]] bool WasDeleted(uuids::uuid owner) const;
+
+    /**
      * @brief Replaces the current counters of a user.
      */
     void SetCounters(uuids::uuid owner, const FakeUsageCounters& counters);
@@ -97,9 +129,14 @@ private:
     bool m_ReadsFail = false;
     bool m_CountCallFails = false;
     bool m_CountMessageFails = false;
+    bool m_FindUsageFails = false;
+    bool m_DeleteUsageFails = false;
+    bool m_DeleteExpiredUsageFails = false;
     std::map<uuids::uuid, Plan> m_Plans;
     std::map<uuids::uuid, FakeUsageCounters> m_Counters;
     std::map<std::tuple<uuids::uuid, std::string, std::string>, FakeUsageRecord> m_Records; // by owner, credential and route
+    std::map<std::pair<uuids::uuid, UsageGranularity>, std::vector<UsageRow>> m_History;
+    std::set<uuids::uuid> m_Deleted;
 };
 
 } // namespace QuikPush::Tests

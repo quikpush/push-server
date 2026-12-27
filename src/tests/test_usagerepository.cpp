@@ -15,6 +15,7 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <drogon/orm/DbClient.h>
 #include <drogon/orm/Exception.h>
 #include <drogon/orm/Result.h>
@@ -34,6 +35,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace QuikPush::Tests
@@ -57,6 +59,77 @@ struct Counters
     int64_t MonthMessages = 0;
 
     bool operator==(const Counters&) const = default;
+};
+
+/**
+ * @brief A granularity with its Postgres unit and the number of buckets kept before the current one.
+ */
+struct Retention
+{
+    UsageGranularity Granularity = UsageGranularity::Hour;
+    const char* Unit = "hour";
+    int Kept = 0;
+};
+
+constexpr Retention HOURS{ .Granularity = UsageGranularity::Hour, .Unit = "hour", .Kept = 72 };
+constexpr Retention DAYS{ .Granularity = UsageGranularity::Day, .Unit = "day", .Kept = 33 };
+constexpr Retention MONTHS{ .Granularity = UsageGranularity::Month, .Unit = "month", .Kept = 12 };
+
+int64_t Seconds(std::chrono::system_clock::time_point time)
+{
+    return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
+}
+
+/**
+ * @brief One "credential route calls messages" per row, without the start.
+ */
+std::vector<std::string> Lines(const std::vector<UsageRow>& rows)
+{
+    std::vector<std::string> lines;
+    lines.reserve(rows.size());
+    for (const UsageRow& row : rows)
+    {
+        lines.push_back(std::format("{} | {} | {} | {}", row.Credential, row.Route, row.Calls, row.Messages));
+    }
+    return lines;
+}
+
+/**
+ * @brief A database of its own with its own time zone, dropped again on destruction.
+ */
+class TemporaryDatabase final
+{
+public:
+    TemporaryDatabase(drogon::orm::DbClientPtr admin, const std::string& timeZone)
+        : m_Admin(std::move(admin))
+        , m_Name("quikpush_test_" + uuids::to_string(NewUserId()).substr(0, 8))
+    {
+        static_cast<void>(m_Admin->execSqlSync(std::format("CREATE DATABASE {}", m_Name)));
+        static_cast<void>(m_Admin->execSqlSync(std::format("ALTER DATABASE {} SET timezone TO '{}'", m_Name, timeZone)));
+    }
+
+    ~TemporaryDatabase()
+    {
+        try
+        {
+            static_cast<void>(m_Admin->execSqlSync(std::format("DROP DATABASE {} WITH (FORCE)", m_Name)));
+        }
+        catch (const drogon::orm::DrogonDbException& e)
+        {
+            WARN("could not drop " << m_Name << ": " << e.base().what());
+        }
+    }
+
+    TemporaryDatabase(const TemporaryDatabase&) = delete;
+    TemporaryDatabase& operator=(const TemporaryDatabase&) = delete;
+    TemporaryDatabase(TemporaryDatabase&&) = delete;
+    TemporaryDatabase& operator=(TemporaryDatabase&&) = delete;
+
+    [[nodiscard]] const std::string& Name() const { return m_Name; }
+
+private:
+    drogon::orm::DbClientPtr m_Admin;
+    std::string m_Name;
 };
 
 class UsageRepositoryFixture
@@ -235,6 +308,105 @@ protected:
         const std::string totals = isMessage ? " | 0 | 5" : " | 5 | 0";
         const std::string key = std::format(" | {} | {}{}", SESSION, SEND, totals);
         CHECK(History(owner) == std::vector<std::string>{ "day" + key, "hour" + key, "month" + key });
+    }
+
+    [[nodiscard]] UsageReport Usage(const uuids::uuid& owner, UsageGranularity granularity)
+    {
+        std::optional<UsageReport> report = drogon::sync_wait(m_Repository->FindUsage(owner, granularity));
+        REQUIRE(report.has_value());
+        return std::move(*report);
+    }
+
+    [[nodiscard]] bool Delete(const uuids::uuid& owner)
+    {
+        return drogon::sync_wait(m_Repository->DeleteUsage(owner));
+    }
+
+    [[nodiscard]] bool Cleanup()
+    {
+        return drogon::sync_wait(m_Repository->DeleteExpiredUsage());
+    }
+
+    /**
+     * @brief The start of the bucket that many before the current one, by the database's clock, in seconds.
+     */
+    [[nodiscard]] int64_t BucketStart(const std::string& unit, int bucketsAgo)
+    {
+        const std::string selectSql = std::format("SELECT EXTRACT(EPOCH FROM ((date_trunc('{0}', now() AT TIME ZONE 'UTC') - $1::integer * INTERVAL '1 {0}') AT TIME ZONE 'UTC'))::bigint AS start_seconds", unit);
+        return m_Client->execSqlSync(selectSql, std::to_string(bucketsAgo))[0]["start_seconds"].as<int64_t>();
+    }
+
+    void InsertRecord(const uuids::uuid& owner, const std::string& unit, int64_t start, const std::string& credential = SESSION, const std::string& route = SEND, int64_t calls = 1, int64_t messages = 0)
+    {
+        const std::string insertSql =
+            "INSERT INTO usage_records (owner, granularity, bucket_start, credential, route, calls, messages) "
+            "VALUES ($1::uuid, $2, to_timestamp($3::bigint), $4, $5, $6::bigint, $7::bigint)";
+        static_cast<void>(m_Client->execSqlSync(insertSql, uuids::to_string(owner), unit, std::to_string(start), credential, route, std::to_string(calls), std::to_string(messages)));
+    }
+
+    /**
+     * @brief The starts of the user's stored records of one granularity, oldest first.
+     */
+    [[nodiscard]] std::vector<int64_t> StoredStarts(const uuids::uuid& owner, const std::string& unit)
+    {
+        const std::string selectSql = "SELECT EXTRACT(EPOCH FROM bucket_start)::bigint AS start_seconds FROM usage_records WHERE owner = $1::uuid AND granularity = $2 ORDER BY bucket_start";
+        std::vector<int64_t> starts;
+        for (const drogon::orm::Row& row : m_Client->execSqlSync(selectSql, uuids::to_string(owner), unit))
+        {
+            starts.push_back(row["start_seconds"].as<int64_t>());
+        }
+        return starts;
+    }
+
+    /**
+     * @brief The number of rows of the user in the three tables of usage.
+     */
+    [[nodiscard]] std::vector<int64_t> RowCounts(const uuids::uuid& owner)
+    {
+        const std::string selectSql =
+            "SELECT (SELECT count(*) FROM usage_limits WHERE owner = $1::uuid) AS limits, "
+            "(SELECT count(*) FROM usage_records WHERE owner = $1::uuid) AS records, "
+            "(SELECT count(*) FROM user_plans WHERE owner = $1::uuid) AS plans";
+        const drogon::orm::Result rows = m_Client->execSqlSync(selectSql, uuids::to_string(owner));
+        return { rows[0]["limits"].as<int64_t>(), rows[0]["records"].as<int64_t>(), rows[0]["plans"].as<int64_t>() };
+    }
+
+    /**
+     * @brief Puts records at the oldest bucket that is kept and at the one before it, then reads and cleans up. Starts
+     *        over if a new bucket began in between, because that moves the boundary.
+     */
+    void CheckRetention(const Retention& retention)
+    {
+        uuids::uuid owner;
+        int64_t current = 0;
+        int64_t oldest = 0;
+        int64_t expired = 0;
+        std::vector<UsageRow> history;
+        std::vector<int64_t> beforeCleanup;
+        std::vector<int64_t> afterCleanup;
+        do
+        {
+            owner = NewUserId();
+            current = BucketStart(retention.Unit, 0);
+            oldest = BucketStart(retention.Unit, retention.Kept);
+            expired = BucketStart(retention.Unit, retention.Kept + 1);
+            InsertRecord(owner, retention.Unit, expired);
+            InsertRecord(owner, retention.Unit, oldest);
+            InsertRecord(owner, retention.Unit, current);
+
+            history = Usage(owner, retention.Granularity).History;
+            beforeCleanup = StoredStarts(owner, retention.Unit);
+            REQUIRE(Cleanup());
+            afterCleanup = StoredStarts(owner, retention.Unit);
+        } while (BucketStart(retention.Unit, 0) != current);
+
+        INFO(retention.Unit);
+        REQUIRE(history.size() == 2);
+        CHECK(Seconds(history[0].Start) == oldest);
+        CHECK(Seconds(history[1].Start) == current);
+        // Another test process may clean up at any time, so only what must survive is certain before the cleanup
+        CHECK(beforeCleanup.size() >= 2);
+        CHECK(afterCleanup == std::vector<int64_t>{ oldest, current });
     }
 
     Options::DatabaseConfig m_Options;
@@ -719,6 +891,317 @@ TEST_CASE("Counting gives nothing when the database cannot be reached", "[databa
 
     CHECK_FALSE(drogon::sync_wait(repository.CountCall(NewUserId(), SESSION, SEND, true)).has_value());
     CHECK_FALSE(drogon::sync_wait(repository.CountMessage(NewUserId(), SESSION, SEND)).has_value());
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "A user without usage has an empty report", "[database]")
+{
+    const UsageGranularity granularity = GENERATE(UsageGranularity::Hour, UsageGranularity::Day, UsageGranularity::Month);
+
+    const UsageReport report = Usage(NewUserId(), granularity);
+
+    CHECK(report.UserPlan == Plan::Free);
+    CHECK(report.Current.CallsThisMonth == 0);
+    CHECK(report.Current.MessagesToday == 0);
+    CHECK(report.Current.MessagesThisMonth == 0);
+    CHECK(report.History.empty());
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "The report holds what was counted, for each granularity", "[database]")
+{
+    const Retention retention = GENERATE(HOURS, DAYS, MONTHS);
+    const std::string key = "key-hash";
+    uuids::uuid owner;
+    int64_t current = 0;
+    UsageReport report;
+    do
+    {
+        owner = NewUserId();
+        current = BucketStart(retention.Unit, 0);
+        CHECK_FALSE(Call(owner, false, SESSION, DEVICES).Refusal.has_value());
+        CHECK_FALSE(Call(owner, false, SESSION, DEVICES).Refusal.has_value());
+        CHECK_FALSE(Call(owner, true, key, SEND).Refusal.has_value());
+        CHECK_FALSE(Message(owner, key, SEND).Refusal.has_value());
+        report = Usage(owner, retention.Granularity);
+    } while (BucketStart(retention.Unit, 0) != current);
+
+    INFO(retention.Unit);
+    CHECK(report.Current.CallsThisMonth == 3);
+    CHECK(report.Current.MessagesToday == 1);
+    CHECK(report.Current.MessagesThisMonth == 1);
+    CHECK(Lines(report.History) == std::vector<std::string>{ std::format("{} | {} | 1 | 1", key, SEND), std::format("{} | {} | 2 | 0", SESSION, DEVICES) });
+    for (const UsageRow& row : report.History)
+    {
+        CHECK(Seconds(row.Start) == current);
+        CHECK(row.Start == std::chrono::floor<std::chrono::seconds>(row.Start));
+    }
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "The history is ordered by start, then credential and route byte by byte", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    const int64_t current = BucketStart("day", 0);
+    const int64_t previous = BucketStart("day", 1);
+    InsertRecord(owner, "day", current, "B", "GET /b");
+    InsertRecord(owner, "day", current, "a", "GET /b");
+    InsertRecord(owner, "day", current, "a", "GET /B");
+    InsertRecord(owner, "day", current, "_", "GET /b");
+    InsertRecord(owner, "day", previous, "z", "GET /z");
+
+    const std::vector<UsageRow> history = Usage(owner, UsageGranularity::Day).History;
+
+    CHECK(Lines(history) == std::vector<std::string>{ "z | GET /z | 1 | 0", "B | GET /b | 1 | 0", "_ | GET /b | 1 | 0", "a | GET /B | 1 | 0", "a | GET /b | 1 | 0" });
+    REQUIRE(history.size() == 5);
+    CHECK(Seconds(history[0].Start) == previous);
+    CHECK(Seconds(history[1].Start) == current);
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "A current count of a window that has ended is 0", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    Seed(owner, Counters{ .DayMessages = 3, .MonthCalls = 20, .MonthMessages = 10 });
+    CurrentUsage expected{ .CallsThisMonth = 20, .MessagesToday = 3, .MessagesThisMonth = 10 };
+
+    SECTION("none has ended")
+    {
+    }
+    SECTION("the day")
+    {
+        EndWindow(owner, "day");
+        expected.MessagesToday = 0;
+    }
+    SECTION("the month")
+    {
+        EndWindow(owner, "month");
+        expected.CallsThisMonth = 0;
+        expected.MessagesThisMonth = 0;
+    }
+
+    const CurrentUsage current = Usage(owner, UsageGranularity::Day).Current;
+
+    CHECK(current.CallsThisMonth == expected.CallsThisMonth);
+    CHECK(current.MessagesToday == expected.MessagesToday);
+    CHECK(current.MessagesThisMonth == expected.MessagesThisMonth);
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "The report names the plan that is in force", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    CHECK(Usage(owner, UsageGranularity::Hour).UserPlan == Plan::Free);
+
+    WritePlan(owner, "pro", std::chrono::hours(1));
+    CHECK(Usage(owner, UsageGranularity::Hour).UserPlan == Plan::Pro);
+
+    WritePlan(owner, "pro", -std::chrono::seconds(1));
+    CHECK(Usage(owner, UsageGranularity::Hour).UserPlan == Plan::Free);
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "The report of a user holds nothing of another", "[database]")
+{
+    const uuids::uuid alice = NewUserId();
+    const uuids::uuid bob = NewUserId();
+    WritePlan(alice, "pro", std::chrono::hours(1));
+    CHECK_FALSE(Call(alice).Refusal.has_value());
+    CHECK_FALSE(Message(alice).Refusal.has_value());
+
+    const UsageReport report = Usage(bob, UsageGranularity::Month);
+
+    CHECK(report.UserPlan == Plan::Free);
+    CHECK(report.Current.CallsThisMonth == 0);
+    CHECK(report.Current.MessagesThisMonth == 0);
+    CHECK(report.History.empty());
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "Reading and cleanup keep exactly the buckets within retention", "[database]")
+{
+    CheckRetention(GENERATE(HOURS, DAYS, MONTHS));
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "Retention does not depend on the time zone of the connection", "[database]")
+{
+    // Summer time, three hours ahead, began ten days ago, so days added in this zone across that change are off
+    const drogon::orm::Result days = m_Client->execSqlSync(
+        "SELECT LEAST(EXTRACT(DOY FROM (now() AT TIME ZONE 'UTC') - INTERVAL '10 days'), 365)::integer AS first, "
+        "LEAST(EXTRACT(DOY FROM (now() AT TIME ZONE 'UTC') + INTERVAL '100 days'), 365)::integer AS last");
+    const std::string timeZone = std::format("STD0DST-3,J{},J{}", days[0]["first"].as<int>(), days[0]["last"].as<int>());
+    const TemporaryDatabase database(m_Client, timeZone);
+    m_Options.Name = database.Name();
+    m_Repository = std::make_unique<UsageRepository>(m_Options, m_Logger);
+    REQUIRE(m_Repository->CreateTable().has_value());
+    const drogon::orm::DbClientPtr admin = std::exchange(m_Client, drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1));
+    REQUIRE(m_Client->execSqlSync("SHOW timezone")[0][0].as<std::string>() == timeZone);
+
+    for (const Retention& retention : { HOURS, DAYS, MONTHS })
+    {
+        CheckRetention(retention);
+    }
+
+    m_Repository.reset();
+    m_Client->closeAll();
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "DeleteUsage removes everything of one user and nothing of others", "[database]")
+{
+    const uuids::uuid alice = NewUserId();
+    const uuids::uuid bob = NewUserId();
+    for (const uuids::uuid& owner : { alice, bob })
+    {
+        WritePlan(owner, "plus", std::chrono::hours(1));
+        CHECK_FALSE(Call(owner).Refusal.has_value());
+        CHECK_FALSE(Message(owner).Refusal.has_value());
+    }
+    const std::string stored = Snapshot(bob);
+
+    CHECK(Delete(alice));
+
+    CHECK(RowCounts(alice) == std::vector<int64_t>{ 0, 0, 0 });
+    CHECK(Snapshot(bob) == stored);
+    CHECK(Find(bob) == Plan::Plus);
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "DeleteUsage succeeds when there is nothing to remove", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+
+    CHECK(Delete(owner));
+    CHECK(Delete(owner));
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "DeleteUsage locks the counters before the history, so a count cannot deadlock with it", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    CHECK_FALSE(Call(owner).Refusal.has_value());
+    const drogon::orm::DbClientPtr observer = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+    bool isDeleted = false;
+    std::jthread deletion;
+
+    {
+        // Takes the locks in the order of a count
+        const std::shared_ptr<drogon::orm::Transaction> counting = m_Client->newTransaction();
+        const std::string backend = counting->execSqlSync("SELECT pg_backend_pid()")[0][0].as<std::string>();
+        static_cast<void>(counting->execSqlSync("SELECT 1 FROM usage_limits WHERE owner = $1::uuid FOR UPDATE", uuids::to_string(owner)));
+        deletion = std::jthread([&] { isDeleted = Delete(owner); });
+        const std::string blockedSql = "SELECT count(*) FROM pg_stat_activity WHERE $1::integer = ANY(pg_blocking_pids(pid))";
+        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (observer->execSqlSync(blockedSql, backend)[0][0].as<int64_t>() == 0 && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+
+        CHECK_NOTHROW(counting->execSqlSync("UPDATE usage_records SET calls = calls + 1 WHERE owner = $1::uuid", uuids::to_string(owner)));
+    }
+    deletion.join();
+
+    CHECK(isDeleted);
+    CHECK(RowCounts(owner) == std::vector<int64_t>{ 0, 0, 0 });
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "Cleanup leaves the counters and plans alone", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    WritePlan(owner, "pro", -std::chrono::hours(24 * 1000));
+    Seed(owner, Counters{ .MonthCalls = 5 });
+    EndWindow(owner, "month");
+    InsertRecord(owner, "month", BucketStart("month", 40));
+
+    REQUIRE(Cleanup());
+
+    CHECK(RowCounts(owner) == std::vector<int64_t>{ 1, 0, 1 });
+    CHECK(ReadCounters(owner) == Counters{ .MonthCalls = 5 });
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "Several instances can clean up at once", "[database]")
+{
+    constexpr size_t instanceCount = 6;
+    const uuids::uuid owner = NewUserId();
+    for (int i = 0; i < 100; ++i)
+    {
+        InsertRecord(owner, "hour", BucketStart("hour", 100 + i));
+    }
+    const int64_t current = BucketStart("hour", 0);
+    InsertRecord(owner, "hour", current);
+    std::vector<std::unique_ptr<UsageRepository>> instances;
+    instances.reserve(instanceCount);
+    for (size_t i = 0; i < instanceCount; ++i)
+    {
+        instances.push_back(std::make_unique<UsageRepository>(m_Options, m_Logger));
+    }
+
+    std::atomic<size_t> succeeded = 0;
+    {
+        std::latch start(instanceCount);
+        std::vector<std::jthread> threads;
+        threads.reserve(instanceCount);
+        for (const std::unique_ptr<UsageRepository>& instance : instances)
+        {
+            threads.emplace_back([&start, &succeeded, repository = instance.get()] {
+                start.arrive_and_wait();
+                succeeded += drogon::sync_wait(repository->DeleteExpiredUsage()) ? 1 : 0;
+            });
+        }
+    }
+
+    CHECK(succeeded == instanceCount);
+    CHECK(StoredStarts(owner, "hour") == std::vector<int64_t>{ current });
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "FindUsage gives nothing while a table is blocked and recovers", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    CHECK_FALSE(Call(owner).Refusal.has_value());
+    const std::string table = GENERATE("user_plans", "usage_limits", "usage_records");
+    INFO(table);
+
+    {
+        const std::shared_ptr<drogon::orm::Transaction> transaction = m_Client->newTransaction();
+        static_cast<void>(transaction->execSqlSync("LOCK TABLE " + table + " IN ACCESS EXCLUSIVE MODE"));
+
+        CHECK_FALSE(drogon::sync_wait(m_Repository->FindUsage(owner, UsageGranularity::Day)).has_value());
+    }
+
+    CHECK(Usage(owner, UsageGranularity::Day).Current.CallsThisMonth == 1);
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "DeleteUsage removes nothing while a table is blocked and recovers", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    WritePlan(owner, "plus", std::chrono::hours(1));
+    CHECK_FALSE(Call(owner).Refusal.has_value());
+    const std::vector<int64_t> stored = RowCounts(owner);
+    const std::string table = GENERATE("user_plans", "usage_limits", "usage_records");
+    INFO(table);
+
+    {
+        const std::shared_ptr<drogon::orm::Transaction> transaction = m_Client->newTransaction();
+        static_cast<void>(transaction->execSqlSync("LOCK TABLE " + table + " IN ACCESS EXCLUSIVE MODE"));
+
+        CHECK_FALSE(Delete(owner));
+    }
+
+    CHECK(RowCounts(owner) == stored);
+    CHECK(Delete(owner));
+    CHECK(RowCounts(owner) == std::vector<int64_t>{ 0, 0, 0 });
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "Cleanup fails while the history is blocked and recovers", "[database]")
+{
+    {
+        const std::shared_ptr<drogon::orm::Transaction> transaction = m_Client->newTransaction();
+        static_cast<void>(transaction->execSqlSync("LOCK TABLE usage_records IN ACCESS EXCLUSIVE MODE"));
+
+        CHECK_FALSE(Cleanup());
+    }
+
+    CHECK(Cleanup());
+}
+
+TEST_CASE("Reading, deleting and cleaning up fail when the database cannot be reached", "[database]")
+{
+    Logger logger(LogLevel::Fatal);
+    UsageRepository repository(UnreachableDatabase(), logger);
+
+    CHECK_FALSE(drogon::sync_wait(repository.FindUsage(NewUserId(), UsageGranularity::Hour)).has_value());
+    CHECK_FALSE(drogon::sync_wait(repository.DeleteUsage(NewUserId())));
+    CHECK_FALSE(drogon::sync_wait(repository.DeleteExpiredUsage()));
 }
 
 } // namespace QuikPush::Tests

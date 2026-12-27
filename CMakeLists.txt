@@ -52,6 +52,7 @@ set(PUSHSERVER_FILES
     src/pushserver/auth/sessionidentity.hpp
     src/pushserver/auth/usertoken.cpp
     src/pushserver/auth/usertoken.hpp
+    src/pushserver/data/commitawaiter.hpp
     src/pushserver/data/ipushdevicestore.hpp
     src/pushserver/data/itokenstore.hpp
     src/pushserver/data/iusagestore.hpp

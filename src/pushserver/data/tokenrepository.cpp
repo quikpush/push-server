@@ -5,6 +5,7 @@
 #include <pushserver/data/tokenrepository.hpp>
 
 #include <pushserver/auth/usertoken.hpp>
+#include <pushserver/data/commitawaiter.hpp>
 #include <pushserver/data/itokenstore.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
 #include <pushserver/data/token.hpp>
@@ -21,7 +22,6 @@
 #include <stduuid/uuid.h>
 
 #include <chrono>
-#include <coroutine>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -75,36 +75,6 @@ UserToken ReadToken(const drogon::orm::Row& row, const uuids::uuid& owner)
     token.Permissions = static_cast<uint16_t>(row["permissions"].as<int32_t>()); // the table only accepts 0 to 65535
     return token;
 }
-
-/**
- * @brief Commits a transaction and waits for the outcome: true when it was committed.
- *
- * Drogon commits when the last reference is dropped, so the caller must move its only one in here, and no statement of
- * the transaction may have failed.
- */
-class CommitAwaiter final : public drogon::CallbackAwaiter<bool>
-{
-public:
-    explicit CommitAwaiter(std::shared_ptr<drogon::orm::Transaction> transaction)
-        : m_Transaction(std::move(transaction))
-    {
-    }
-
-    // NOLINTNEXTLINE(readability-identifier-naming): the language prescribes this name
-    void await_suspend(std::coroutine_handle<> handle)
-    {
-        // Local, because the callback may resume the coroutine and destroy this object before reset() returns
-        std::shared_ptr<drogon::orm::Transaction> transaction = std::move(m_Transaction);
-        transaction->setCommitCallback([this, handle](bool isCommitted) {
-            setValue(isCommitted);
-            handle.resume();
-        });
-        transaction.reset();
-    }
-
-private:
-    std::shared_ptr<drogon::orm::Transaction> m_Transaction;
-};
 
 } // namespace
 
