@@ -355,6 +355,32 @@ drogon::HttpResponsePtr CreateLimitReachedResponse(const LimitReached& reached)
 }
 
 /**
+ * @brief The 503 answer to a request that could not be counted against its limits.
+ */
+drogon::HttpResponsePtr CreateLimitsUncheckedResponse()
+{
+    return CreateErrorResponse(drogon::k503ServiceUnavailable, "the limits could not be checked; try again later");
+}
+
+/**
+ * @brief Awaits a count of the usage store and goes on in the given event loop. The store resumes on the thread that
+ *        serves its database connections. A call to Kratos blocks its thread, which would there keep every other
+ *        request from being counted, and the rest of a request does not belong there either.
+ * @param loop The loop of the request, or nullptr to stay where the store resumed.
+ */
+template <typename Result>
+drogon::Task<Result> CountAndReturnTo(trantor::EventLoop* loop, drogon::Task<Result> count)
+{
+    Result result = co_await std::move(count);
+    if (loop != nullptr)
+    {
+        co_await drogon::switchThreadCoro(loop);
+    }
+
+    co_return result;
+}
+
+/**
  * @brief Tells the caller where the per-minute call limit stands.
  */
 void AddCallWindowHeaders(const drogon::HttpResponsePtr& response, const CallWindow& window)
@@ -717,6 +743,17 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::SendForCaller(drogon::HttpRequest
         co_return CreateErrorResponse(drogon::k400BadRequest, body.error().Message);
     }
 
+    // Only a valid send counts, and before the wait branch so that one in the background counts as well
+    const std::optional<MessageCount> count = co_await CountAndReturnTo(trantor::EventLoop::getEventLoopOfCurrentThread(), m_UsageStore->CountMessage(userId, caller.Credential, std::string{ RulesOf(Route::Send).Name }));
+    if (!count.has_value())
+    {
+        co_return CreateLimitsUncheckedResponse();
+    }
+    if (count->Refusal.has_value())
+    {
+        co_return CreateLimitReachedResponse(*count->Refusal);
+    }
+
     if (!body->Wait)
     {
         drogon::async_run([task = SendInBackground(userId, std::move(*body), std::move(slot))]() mutable { return std::move(task); });
@@ -986,17 +1023,10 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Serve(drogon::HttpRequestPtr requ
 
     // Before every other check, so that whatever an authenticated caller is answered with counts
     const RouteRule& rules = RulesOf(route);
-    const std::optional<CallCount> count = co_await m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, rules.EnforcesMonthlyCalls);
+    const std::optional<CallCount> count = co_await CountAndReturnTo(requestLoop, m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, rules.EnforcesMonthlyCalls));
     if (!count.has_value())
     {
-        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the limits could not be checked; try again later");
-    }
-
-    // The store resumes on the thread that serves its database connections. A call to Kratos blocks its thread, which
-    // would there keep every other request from being counted.
-    if (requestLoop != nullptr)
-    {
-        co_await drogon::switchThreadCoro(requestLoop);
+        co_return CreateLimitsUncheckedResponse();
     }
 
     drogon::HttpResponsePtr response;

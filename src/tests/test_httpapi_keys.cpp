@@ -11,6 +11,7 @@
 #include <pushserver/http/httpapi.hpp>
 #include <pushserver/http/routes.hpp>
 #include <pushserver/limits/planlimits.hpp>
+#include <pushserver/net/httpclientpool.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/logger.hpp>
@@ -64,6 +65,9 @@ constexpr const char* TARGET_TOKEN_NAME = "target"; // the token that DELETE /v1
 constexpr const char* SUBSCRIBE_BODY = R"({"device_token":"fcm-token-new","platform":"android"})";
 constexpr const char* UNSUBSCRIBE_BODY = R"({"device_token":"fcm-token-phone"})";
 constexpr const char* SEND_BODY = R"({"data":{"type":"ping"},"wait":true})";
+constexpr const char* BACKGROUND_SEND_BODY = R"({"data":{"type":"ping"},"wait":false})";
+constexpr const char* TABLET = "fcm-token-tablet";
+constexpr const char* SEND_TEMPLATE = "POST /v1/users/{user-id}/messages";
 constexpr const char* CREATE_TOKEN_BODY = R"({"name":"created","permissions":0})";
 
 constexpr size_t MAX_PENDING_SENDS = 2;
@@ -239,6 +243,19 @@ protected:
     [[nodiscard]] int64_t CountedCalls()
     {
         return drogon::sync_wait(m_UsageStore->FindUsage(m_AliceId, UsageGranularity::Hour)).value().Current.CallsThisMonth;
+    }
+
+    /**
+     * @brief How many messages of Alice's were counted, with all credentials together.
+     */
+    [[nodiscard]] int64_t CountedMessages()
+    {
+        return drogon::sync_wait(m_UsageStore->FindUsage(m_AliceId, UsageGranularity::Hour)).value().Current.MessagesThisMonth;
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr SendMessage(const std::string& bearerToken, bool wait)
+    {
+        return Call(Route::Send, bearerToken, wait ? SEND_BODY : BACKGROUND_SEND_BODY);
     }
 
     [[nodiscard]] std::vector<UserToken> Tokens()
@@ -874,6 +891,207 @@ TEST_CASE_METHOD(HttpKeysFixture, "Logout and Validate are refused after Close w
     CHECK(HasNoLimitHeaders(response));
     CHECK(CountedCalls() == 0);
     CHECK(m_Kratos.GetRequests().empty());
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A send at a message limit answers 429 and sends nothing", "[http]")
+{
+    const bool wait = GENERATE(false, true);
+    const bool isKey = GENERATE(false, true);
+    const bool isDaily = GENERATE(false, true);
+    CAPTURE(wait, isKey, isDaily);
+    const std::string bearerToken = isKey ? CreateKey(TokenPermission::SendMessages) : std::string(ALICE_TOKEN);
+    m_UsageStore->SetCounters(m_AliceId, isDaily ? FakeUsageCounters{ .DayMessages = FREE_LIMITS.MessagesPerDay.value() } : FakeUsageCounters{ .MonthMessages = FREE_LIMITS.MessagesPerMonth });
+    const int64_t messagesBefore = CountedMessages();
+
+    const drogon::HttpResponsePtr response = SendMessage(bearerToken, wait);
+
+    REQUIRE(response->getStatusCode() == drogon::k429TooManyRequests);
+    const nlohmann::json expected = isDaily ? nlohmann::json{ { "error", "the daily message cap is reached" }, { "limit", "messages_per_day" } }
+                                            : nlohmann::json{ { "error", "the monthly message quota is used up" }, { "limit", "messages_per_month" } };
+    CHECK(nlohmann::json::parse(response->getBody()) == expected);
+    CHECK(Header(response, "X-RateLimit-Limit") == "60");
+    CHECK(Header(response, "X-RateLimit-Remaining") == "59");
+    CHECK(Header(response, "X-RateLimit-Reset") == std::to_string(FAKE_RESETS_IN.count()));
+    CHECK(Header(response, "Retry-After") == std::to_string(FAKE_RETRY_AFTER.count()));
+    // A send holds its slot until it is done, so with none held the push is missing and not merely late
+    CHECK(m_Api.ActiveCount() == 0);
+    CHECK(m_Transport->GetSends().empty());
+    CHECK(CountedMessages() == messagesBefore);
+    CHECK(CountedCalls() == 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "Plus and Pro have no daily message cap", "[http]")
+{
+    const bool wait = GENERATE(false, true);
+    const Plan plan = GENERATE(Plan::Plus, Plan::Pro);
+    CAPTURE(wait, static_cast<int>(plan));
+    m_UsageStore->SetPlan(m_AliceId, plan);
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .DayMessages = FREE_LIMITS.MessagesPerDay.value() });
+
+    CHECK(SendMessage(ALICE_TOKEN, wait)->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
+    CHECK(m_Api.ActiveCount() == 0);
+    CHECK(m_Transport->GetSends().size() == 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The message limits do not block the other endpoints", "[http]")
+{
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    CAPTURE(endpoint.Name);
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .DayMessages = FREE_LIMITS.MessagesPerDay.value(), .MonthMessages = FREE_LIMITS.MessagesPerMonth });
+
+    CHECK(Call(endpoint.Id, ALICE_TOKEN)->getStatusCode() == endpoint.Success);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A send answers 503 and sends nothing when the message cannot be counted", "[http]")
+{
+    const bool wait = GENERATE(false, true);
+    CAPTURE(wait);
+    m_UsageStore->SetCountMessageFails(true);
+
+    const drogon::HttpResponsePtr response = SendMessage(ALICE_TOKEN, wait);
+
+    CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
+    CHECK(ErrorText(response) == "the limits could not be checked; try again later");
+    // The call was counted, so the answer says where the limit stands
+    CHECK(HasCallHeaders(response));
+    CHECK(Header(response, "Retry-After").empty());
+    CHECK(m_Api.ActiveCount() == 0);
+    CHECK(m_Transport->GetSends().empty());
+    CHECK(CountedCalls() == 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "An accepted send counts one call and one message under its credential and route", "[http]")
+{
+    const bool wait = GENERATE(false, true);
+    const bool isKey = GENERATE(false, true);
+    CAPTURE(wait, isKey);
+    const std::string bearerToken = isKey ? CreateKey(TokenPermission::SendMessages) : std::string(ALICE_TOKEN);
+    const std::string credential = isKey ? HashUserToken(bearerToken).value() : std::string("session");
+
+    CHECK(SendMessage(bearerToken, wait)->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
+
+    const FakeUsageRecord record = m_UsageStore->Recorded(m_AliceId, credential, SEND_TEMPLATE);
+    CHECK(record.Calls == 1);
+    CHECK(record.Messages == 1);
+    CHECK(CountedCalls() == 1);
+    CHECK(CountedMessages() == 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A message counts once, however many devices it reaches and whether or not FCM delivers it", "[http]")
+{
+    const bool wait = GENERATE(false, true);
+    CAPTURE(wait);
+    size_t sends = 1;
+    SECTION("several devices")
+    {
+        sends = 2;
+        m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceName = "unknown", .DeviceToken = TABLET, .Platform = "android", .LastSeen = std::chrono::system_clock::now() });
+    }
+    SECTION("no devices")
+    {
+        sends = 0;
+        REQUIRE(drogon::sync_wait(m_Store->RemoveDevice(m_AliceId, PHONE)) == PushDeviceRemoveResult::Removed);
+    }
+    SECTION("FCM fails")
+    {
+        m_Transport->QueueSendResponse(PHONE, HttpResult{ .Status = 400, .Body = R"({"error":{"code":400,"status":"INVALID_ARGUMENT"}})" });
+    }
+
+    CHECK(SendMessage(ALICE_TOKEN, wait)->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
+
+    CHECK(m_Api.ActiveCount() == 0);
+    CHECK(m_Transport->GetSends().size() == sends);
+    CHECK(CountedMessages() == 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A send that is refused before the message is counted counts no message", "[http]")
+{
+    const bool wait = GENERATE(false, true);
+    CAPTURE(wait);
+    const std::string body = wait ? SEND_BODY : BACKGROUND_SEND_BODY;
+    drogon::HttpResponsePtr response;
+    drogon::HttpStatusCode status = drogon::k429TooManyRequests;
+    SECTION("no credential")
+    {
+        status = drogon::k401Unauthorized;
+        response = Call(Route::Send, "", body);
+    }
+    SECTION("another user id in the path")
+    {
+        status = drogon::k401Unauthorized;
+        response = Call(Route::Send, ALICE_TOKEN, body, BOB);
+    }
+    SECTION("a missing permission")
+    {
+        status = drogon::k403Forbidden;
+        response = Call(Route::Send, CreateKey(m_AliceId, "caller", 0), body);
+    }
+    SECTION("an invalid body")
+    {
+        status = drogon::k400BadRequest;
+        response = Call(Route::Send, ALICE_TOKEN, wait ? R"({"wait":true})" : R"({"wait":false})");
+    }
+    SECTION("the per-minute call limit")
+    {
+        m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MinuteCalls = FREE_LIMITS.CallsPerMinute });
+        response = Call(Route::Send, ALICE_TOKEN, body);
+    }
+    SECTION("the monthly call quota")
+    {
+        m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MonthCalls = FREE_LIMITS.CallsPerMonth });
+        response = Call(Route::Send, ALICE_TOKEN, body);
+    }
+
+    CHECK(response->getStatusCode() == status);
+    CHECK(m_Api.ActiveCount() == 0);
+    CHECK(m_Transport->GetSends().empty());
+    CHECK(CountedMessages() == 0);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The session and the keys of a user share the daily message cap", "[http]")
+{
+    const bool wait = GENERATE(false, true);
+    CAPTURE(wait);
+    const std::string first = CreateKey(m_AliceId, "first", DEFINED_TOKEN_PERMISSIONS);
+    const std::string second = CreateKey(m_AliceId, "second", DEFINED_TOKEN_PERMISSIONS);
+    const drogon::HttpStatusCode accepted = wait ? drogon::k200OK : drogon::k202Accepted;
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .DayMessages = FREE_LIMITS.MessagesPerDay.value() - 3 });
+
+    CHECK(SendMessage(ALICE_TOKEN, wait)->getStatusCode() == accepted);
+    CHECK(SendMessage(first, wait)->getStatusCode() == accepted);
+    CHECK(SendMessage(second, wait)->getStatusCode() == accepted);
+
+    for (const std::string& bearerToken : { std::string(ALICE_TOKEN), first, second })
+    {
+        CHECK(SendMessage(bearerToken, wait)->getStatusCode() == drogon::k429TooManyRequests);
+    }
+    CHECK(m_Api.ActiveCount() == 0);
+    CHECK(m_Transport->GetSends().size() == 3);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A send goes on in its own event loop after its message was counted", "[http]")
+{
+    // Otherwise the push would be sent from the thread that counts everyone's requests
+    const bool wait = GENERATE(false, true);
+    CAPTURE(wait);
+    trantor::EventLoopThreadPool loops(2, "TestLoops");
+    loops.start();
+    trantor::EventLoop* const requestLoop = loops.getNextLoop();
+    trantor::EventLoop* const storeLoop = loops.getNextLoop();
+    REQUIRE(requestLoop != storeLoop);
+    m_UsageStore->SetCountLoop(storeLoop);
+    drogon::HttpResponsePtr response;
+    std::promise<trantor::EventLoop*> resumed;
+
+    requestLoop->queueInLoop([&] {
+        drogon::async_run([&]() -> drogon::Task<void> {
+            response = co_await m_Api.Send(CreateRequest(wait ? SEND_BODY : BACKGROUND_SEND_BODY, ALICE_TOKEN), ALICE);
+            resumed.set_value(trantor::EventLoop::getEventLoopOfCurrentThread());
+        });
+    });
+
+    CHECK(resumed.get_future().get() == requestLoop);
+    CHECK(response->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
 }
 
 } // namespace QuikPush::Tests

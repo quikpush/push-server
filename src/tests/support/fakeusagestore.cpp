@@ -80,6 +80,16 @@ drogon::Task<std::optional<CallCount>> FakeUsageStore::CountCall(uuids::uuid own
 
 drogon::Task<std::optional<MessageCount>> FakeUsageStore::CountMessage(uuids::uuid owner, std::string credential, std::string route)
 {
+    trantor::EventLoop* loop = nullptr;
+    {
+        const std::scoped_lock lock(m_Lock);
+        loop = m_CountLoop;
+    }
+    if (loop != nullptr)
+    {
+        co_await drogon::switchThreadCoro(loop);
+    }
+
     const std::scoped_lock lock(m_Lock);
     const std::map<uuids::uuid, FakeUsageCounters>::iterator counters = m_Counters.find(owner);
     if (m_ReadsFail || m_CountMessageFails || counters == m_Counters.end())

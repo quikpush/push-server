@@ -82,7 +82,7 @@ public:
     void SetCountCallFails(bool fails);
 
     /**
-     * @brief Makes CountCall() resume its caller on the given loop, as a database client does. It must outlive the calls.
+     * @brief Makes CountCall() and CountMessage() resume their caller on the given loop, as a database client does. It must outlive the calls.
      */
     void SetCountLoop(trantor::EventLoop* loop);
 
