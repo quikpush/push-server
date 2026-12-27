@@ -12,6 +12,7 @@
 
 #include <expected>
 #include <optional>
+#include <string>
 
 namespace QuikPush
 {
@@ -47,6 +48,8 @@ public:
     [[nodiscard]] std::expected<void, Error> CreateTable();
 
     [[nodiscard]] drogon::Task<std::optional<Plan>> FindPlan(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<std::optional<CallCount>> CountCall(uuids::uuid owner, std::string credential, std::string route, bool enforcesMonthlyCalls) override;
+    [[nodiscard]] drogon::Task<std::optional<MessageCount>> CountMessage(uuids::uuid owner, std::string credential, std::string route) override;
 
 private:
     drogon::orm::DbClientPtr m_Client;

@@ -4,14 +4,19 @@
 
 #include <tests/support/fakeusagestore.hpp>
 
+#include <pushserver/data/iusagestore.hpp>
 #include <pushserver/limits/planlimits.hpp>
 
 #include <drogon/utils/coroutine.h>
 #include <stduuid/uuid.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <tuple>
 
 namespace QuikPush::Tests
 {
@@ -28,6 +33,63 @@ drogon::Task<std::optional<Plan>> FakeUsageStore::FindPlan(uuids::uuid owner)
     co_return plan != m_Plans.end() ? plan->second : Plan::Free;
 }
 
+drogon::Task<std::optional<CallCount>> FakeUsageStore::CountCall(uuids::uuid owner, std::string credential, std::string route, bool enforcesMonthlyCalls)
+{
+    const std::scoped_lock lock(m_Lock);
+    if (m_CountCallFails)
+    {
+        co_return std::nullopt;
+    }
+
+    const PlanLimits& limits = LimitsFor(owner);
+    FakeUsageCounters& counters = m_Counters[owner];
+    std::optional<LimitReached> refusal;
+    if (enforcesMonthlyCalls && counters.MonthCalls >= limits.CallsPerMonth)
+    {
+        refusal = LimitReached{ .Limit = UsageLimit::CallsPerMonth, .RetryAfter = FAKE_RETRY_AFTER };
+    }
+    else if (counters.MinuteCalls >= limits.CallsPerMinute)
+    {
+        refusal = LimitReached{ .Limit = UsageLimit::CallsPerMinute, .RetryAfter = FAKE_RESETS_IN };
+    }
+    else
+    {
+        ++counters.MinuteCalls;
+        ++counters.MonthCalls;
+        ++m_Records[{ owner, credential, route }].Calls;
+    }
+
+    co_return CallCount{ .Window = { .Limit = limits.CallsPerMinute,
+                                     .Remaining = std::max<int64_t>(limits.CallsPerMinute - counters.MinuteCalls, 0),
+                                     .ResetsIn = FAKE_RESETS_IN },
+                         .Refusal = refusal };
+}
+
+drogon::Task<std::optional<MessageCount>> FakeUsageStore::CountMessage(uuids::uuid owner, std::string credential, std::string route)
+{
+    const std::scoped_lock lock(m_Lock);
+    const std::map<uuids::uuid, FakeUsageCounters>::iterator counters = m_Counters.find(owner);
+    if (m_CountMessageFails || counters == m_Counters.end())
+    {
+        co_return std::nullopt;
+    }
+
+    const PlanLimits& limits = LimitsFor(owner);
+    if (counters->second.MonthMessages >= limits.MessagesPerMonth)
+    {
+        co_return MessageCount{ .Refusal = LimitReached{ .Limit = UsageLimit::MessagesPerMonth, .RetryAfter = FAKE_RETRY_AFTER } };
+    }
+    if (limits.MessagesPerDay.has_value() && counters->second.DayMessages >= *limits.MessagesPerDay)
+    {
+        co_return MessageCount{ .Refusal = LimitReached{ .Limit = UsageLimit::MessagesPerDay, .RetryAfter = FAKE_RETRY_AFTER } };
+    }
+
+    ++counters->second.DayMessages;
+    ++counters->second.MonthMessages;
+    ++m_Records[{ owner, credential, route }].Messages;
+    co_return MessageCount{};
+}
+
 void FakeUsageStore::SetPlan(uuids::uuid owner, Plan plan)
 {
     const std::scoped_lock lock(m_Lock);
@@ -38,6 +100,37 @@ void FakeUsageStore::SetReadsFail(bool fails)
 {
     const std::scoped_lock lock(m_Lock);
     m_ReadsFail = fails;
+}
+
+void FakeUsageStore::SetCountCallFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_CountCallFails = fails;
+}
+
+void FakeUsageStore::SetCountMessageFails(bool fails)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_CountMessageFails = fails;
+}
+
+void FakeUsageStore::SetCounters(uuids::uuid owner, const FakeUsageCounters& counters)
+{
+    const std::scoped_lock lock(m_Lock);
+    m_Counters.insert_or_assign(owner, counters);
+}
+
+FakeUsageRecord FakeUsageStore::Recorded(uuids::uuid owner, const std::string& credential, const std::string& route) const
+{
+    const std::scoped_lock lock(m_Lock);
+    const std::map<std::tuple<uuids::uuid, std::string, std::string>, FakeUsageRecord>::const_iterator record = m_Records.find({ owner, credential, route });
+    return record != m_Records.end() ? record->second : FakeUsageRecord{};
+}
+
+const PlanLimits& FakeUsageStore::LimitsFor(const uuids::uuid& owner) const
+{
+    const std::map<uuids::uuid, Plan>::const_iterator plan = m_Plans.find(owner);
+    return LimitsOf(plan != m_Plans.end() ? plan->second : Plan::Free);
 }
 
 } // namespace QuikPush::Tests

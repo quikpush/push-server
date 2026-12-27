@@ -4,6 +4,7 @@
 
 #include <pushserver/data/usagerepository.hpp>
 
+#include <pushserver/data/iusagestore.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
 #include <pushserver/limits/planlimits.hpp>
 #include <pushserver/options.hpp>
@@ -17,6 +18,9 @@
 #include <drogon/utils/coroutine.h>
 #include <stduuid/uuid.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -24,6 +28,125 @@
 
 namespace QuikPush
 {
+
+namespace
+{
+
+// The two counting statements each check the limits and count in one step, so simultaneous calls cannot exceed a limit.
+// No row returned means refused. Do not restructure them without repeating the parallel tests.
+constexpr const char* COUNT_CALL_SQL = R"sql(
+WITH consumed AS (
+  INSERT INTO usage_limits AS u (owner, minute_start, minute_calls, day_start, day_messages, month_start, month_calls, month_messages)
+  VALUES ($1::uuid, date_trunc('minute', now(), 'UTC'), 1, date_trunc('day', now(), 'UTC'), 0, date_trunc('month', now(), 'UTC'), 1, 0)
+  ON CONFLICT (owner) DO UPDATE SET
+    minute_calls = CASE WHEN u.minute_start >= EXCLUDED.minute_start THEN u.minute_calls + 1 ELSE 1 END,
+    minute_start = GREATEST(u.minute_start, EXCLUDED.minute_start),
+    day_messages = CASE WHEN u.day_start >= EXCLUDED.day_start THEN u.day_messages ELSE 0 END,
+    day_start = GREATEST(u.day_start, EXCLUDED.day_start),
+    month_calls = CASE WHEN u.month_start >= EXCLUDED.month_start THEN u.month_calls + 1 ELSE 1 END,
+    month_messages = CASE WHEN u.month_start >= EXCLUDED.month_start THEN u.month_messages ELSE 0 END,
+    month_start = GREATEST(u.month_start, EXCLUDED.month_start)
+  WHERE (u.minute_start < EXCLUDED.minute_start OR u.minute_calls < $4::bigint)
+    AND ($5::bigint IS NULL OR u.month_start < EXCLUDED.month_start OR u.month_calls < $5::bigint)
+  RETURNING owner, minute_calls,
+    GREATEST(CEIL(EXTRACT(EPOCH FROM (u.minute_start + INTERVAL '1 minute' - now()))), 1)::bigint AS minute_ends_in
+), recorded AS (
+  INSERT INTO usage_records AS r (owner, granularity, bucket_start, credential, route, calls, messages)
+  SELECT c.owner, g, date_trunc(g, now(), 'UTC'), $2::text, $3::text, 1, 0
+  FROM consumed c CROSS JOIN unnest(ARRAY['hour', 'day', 'month']) AS g
+  ON CONFLICT (owner, granularity, bucket_start, credential, route) DO UPDATE SET calls = r.calls + 1
+)
+SELECT minute_calls, minute_ends_in FROM consumed
+)sql";
+
+constexpr const char* COUNT_MESSAGE_SQL = R"sql(
+WITH consumed AS (
+  UPDATE usage_limits AS u SET
+    day_messages = CASE WHEN u.day_start >= date_trunc('day', now(), 'UTC') THEN u.day_messages + 1 ELSE 1 END,
+    day_start = GREATEST(u.day_start, date_trunc('day', now(), 'UTC')),
+    month_messages = CASE WHEN u.month_start >= date_trunc('month', now(), 'UTC') THEN u.month_messages + 1 ELSE 1 END,
+    month_calls = CASE WHEN u.month_start >= date_trunc('month', now(), 'UTC') THEN u.month_calls ELSE 0 END,
+    month_start = GREATEST(u.month_start, date_trunc('month', now(), 'UTC'))
+  WHERE u.owner = $1::uuid
+    AND ($4::bigint IS NULL OR u.day_start < date_trunc('day', now(), 'UTC') OR u.day_messages < $4::bigint)
+    AND (u.month_start < date_trunc('month', now(), 'UTC') OR u.month_messages < $5::bigint)
+  RETURNING owner, month_messages
+), recorded AS (
+  INSERT INTO usage_records AS r (owner, granularity, bucket_start, credential, route, calls, messages)
+  SELECT c.owner, g, date_trunc(g, now(), 'UTC'), $2::text, $3::text, 0, 1
+  FROM consumed c CROSS JOIN unnest(ARRAY['hour', 'day', 'month']) AS g
+  ON CONFLICT (owner, granularity, bucket_start, credential, route) DO UPDATE SET messages = r.messages + 1
+)
+SELECT month_messages FROM consumed
+)sql";
+
+// Only read after a refusal. A window that has ended counts 0 and stands for the current one. Days and months are added
+// in UTC, because Postgres would otherwise add them in the time zone of the connection.
+constexpr const char* FIND_COUNTERS_SQL = R"sql(
+SELECT
+  CASE WHEN minute_start >= date_trunc('minute', now(), 'UTC') THEN minute_calls ELSE 0 END AS minute_calls,
+  CASE WHEN day_start >= date_trunc('day', now(), 'UTC') THEN day_messages ELSE 0 END AS day_messages,
+  CASE WHEN month_start >= date_trunc('month', now(), 'UTC') THEN month_calls ELSE 0 END AS month_calls,
+  CASE WHEN month_start >= date_trunc('month', now(), 'UTC') THEN month_messages ELSE 0 END AS month_messages,
+  GREATEST(CEIL(EXTRACT(EPOCH FROM (
+    GREATEST(minute_start, date_trunc('minute', now(), 'UTC')) + INTERVAL '1 minute' - now()))), 1)::bigint AS minute_ends_in,
+  GREATEST(CEIL(EXTRACT(EPOCH FROM (
+    ((GREATEST(day_start, date_trunc('day', now(), 'UTC')) AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC' - now()))), 1)::bigint AS day_ends_in,
+  GREATEST(CEIL(EXTRACT(EPOCH FROM (
+    ((GREATEST(month_start, date_trunc('month', now(), 'UTC')) AT TIME ZONE 'UTC') + INTERVAL '1 month') AT TIME ZONE 'UTC' - now()))), 1)::bigint AS month_ends_in
+FROM usage_limits WHERE owner = $1::uuid
+)sql";
+
+CallWindow MakeWindow(const PlanLimits& limits, int64_t minuteCalls, int64_t endsIn)
+{
+    // More calls than the limit are possible after a change to a smaller plan
+    return CallWindow{ .Limit = limits.CallsPerMinute,
+                       .Remaining = std::max<int64_t>(limits.CallsPerMinute - minuteCalls, 0),
+                       .ResetsIn = std::chrono::seconds(endsIn) };
+}
+
+LimitReached Reached(UsageLimit limit, const drogon::orm::Row& counters, const char* endsInColumn)
+{
+    return LimitReached{ .Limit = limit, .RetryAfter = std::chrono::seconds(counters[endsInColumn].as<int64_t>()) };
+}
+
+CallCount RefusedCall(const PlanLimits& limits, bool enforcesMonthlyCalls, const drogon::orm::Row& counters)
+{
+    const int64_t minuteCalls = counters["minute_calls"].as<int64_t>();
+
+    // The window may have ended since the refusal, so that no limit is reached any more; the caller can retry at once
+    LimitReached refusal{ .Limit = UsageLimit::CallsPerMinute };
+    if (minuteCalls >= limits.CallsPerMinute)
+    {
+        refusal = Reached(UsageLimit::CallsPerMinute, counters, "minute_ends_in");
+    }
+    // Checked last, because the month ends last: retrying at the end of the minute would be refused again
+    if (enforcesMonthlyCalls && counters["month_calls"].as<int64_t>() >= limits.CallsPerMonth)
+    {
+        refusal = Reached(UsageLimit::CallsPerMonth, counters, "month_ends_in");
+    }
+
+    return CallCount{ .Window = MakeWindow(limits, minuteCalls, counters["minute_ends_in"].as<int64_t>()), .Refusal = refusal };
+}
+
+MessageCount RefusedMessage(const PlanLimits& limits, const drogon::orm::Row& counters)
+{
+    // As in RefusedCall(), for a window that ended since the refusal
+    LimitReached refusal{ .Limit = limits.MessagesPerDay.has_value() ? UsageLimit::MessagesPerDay : UsageLimit::MessagesPerMonth };
+    if (limits.MessagesPerDay.has_value() && counters["day_messages"].as<int64_t>() >= *limits.MessagesPerDay)
+    {
+        refusal = Reached(UsageLimit::MessagesPerDay, counters, "day_ends_in");
+    }
+    // The month ends last, as in RefusedCall()
+    if (counters["month_messages"].as<int64_t>() >= limits.MessagesPerMonth)
+    {
+        refusal = Reached(UsageLimit::MessagesPerMonth, counters, "month_ends_in");
+    }
+
+    return MessageCount{ .Refusal = refusal };
+}
+
+} // namespace
 
 UsageRepository::UsageRepository(const Options::DatabaseConfig& options, Logger& logger)
     : m_Client(drogon::orm::DbClient::newPgClient(BuildConnectionString(options), options.Connections))
@@ -114,6 +237,84 @@ drogon::Task<std::optional<Plan>> UsageRepository::FindPlan(uuids::uuid owner)
     catch (const drogon::orm::DrogonDbException& e)
     {
         m_Logger.Error("[usage] Failed to read the plan of {}: {}", identity, e.base().what());
+    }
+
+    co_return std::nullopt;
+}
+
+drogon::Task<std::optional<CallCount>> UsageRepository::CountCall(uuids::uuid owner, std::string credential, std::string route, bool enforcesMonthlyCalls)
+{
+    const std::optional<Plan> plan = co_await FindPlan(owner);
+    if (!plan.has_value())
+    {
+        co_return std::nullopt;
+    }
+
+    const std::string identity = uuids::to_string(owner);
+    const PlanLimits& limits = LimitsOf(*plan);
+    std::optional<std::string> monthlyLimit;
+    if (enforcesMonthlyCalls)
+    {
+        monthlyLimit = std::to_string(limits.CallsPerMonth);
+    }
+
+    try
+    {
+        const drogon::orm::Result counted = co_await m_Client->execSqlCoro(COUNT_CALL_SQL, identity, credential, route, std::to_string(limits.CallsPerMinute), monthlyLimit);
+        if (!counted.empty())
+        {
+            co_return CallCount{ .Window = MakeWindow(limits, counted[0]["minute_calls"].as<int64_t>(), counted[0]["minute_ends_in"].as<int64_t>()) };
+        }
+
+        const drogon::orm::Result counters = co_await m_Client->execSqlCoro(FIND_COUNTERS_SQL, identity);
+        if (!counters.empty())
+        {
+            co_return RefusedCall(limits, enforcesMonthlyCalls, counters[0]);
+        }
+        m_Logger.Error("[usage] The counters of {} disappeared while a call was counted", identity);
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[usage] Failed to count a call of {}: {}", identity, e.base().what());
+    }
+
+    co_return std::nullopt;
+}
+
+drogon::Task<std::optional<MessageCount>> UsageRepository::CountMessage(uuids::uuid owner, std::string credential, std::string route)
+{
+    const std::optional<Plan> plan = co_await FindPlan(owner);
+    if (!plan.has_value())
+    {
+        co_return std::nullopt;
+    }
+
+    const std::string identity = uuids::to_string(owner);
+    const PlanLimits& limits = LimitsOf(*plan);
+    std::optional<std::string> dailyCap;
+    if (limits.MessagesPerDay.has_value())
+    {
+        dailyCap = std::to_string(*limits.MessagesPerDay);
+    }
+
+    try
+    {
+        const drogon::orm::Result counted = co_await m_Client->execSqlCoro(COUNT_MESSAGE_SQL, identity, credential, route, dailyCap, std::to_string(limits.MessagesPerMonth));
+        if (!counted.empty())
+        {
+            co_return MessageCount{};
+        }
+
+        const drogon::orm::Result counters = co_await m_Client->execSqlCoro(FIND_COUNTERS_SQL, identity);
+        if (!counters.empty())
+        {
+            co_return RefusedMessage(limits, counters[0]);
+        }
+        m_Logger.Error("[usage] A message of {} was counted before any call", identity);
+    }
+    catch (const drogon::orm::DrogonDbException& e)
+    {
+        m_Logger.Error("[usage] Failed to count a message of {}: {}", identity, e.base().what());
     }
 
     co_return std::nullopt;
