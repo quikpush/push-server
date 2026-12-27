@@ -84,9 +84,10 @@ public:
     void SetCountCallFails(bool fails);
 
     /**
-     * @brief Makes CountCall() and CountMessage() resume their caller on the given loop, as a database client does. It must outlive the calls.
+     * @brief Makes CountCall(), CountMessage() and FindUsage() resume their caller on the given loop, as a database
+     *        client does. It must outlive the calls.
      */
-    void SetCountLoop(trantor::EventLoop* loop);
+    void SetResumeLoop(trantor::EventLoop* loop);
 
     /**
      * @brief Makes CountMessage() fail from now on.
@@ -160,7 +161,7 @@ private:
     [[nodiscard]] const PlanLimits& LimitsFor(const uuids::uuid& owner) const;
 
     mutable std::mutex m_Lock; // guards everything below
-    trantor::EventLoop* m_CountLoop = nullptr;
+    trantor::EventLoop* m_ResumeLoop = nullptr;
     bool m_ReadsFail = false;
     bool m_CountCallFails = false;
     bool m_CountMessageFails = false;

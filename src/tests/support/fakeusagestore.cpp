@@ -43,7 +43,7 @@ drogon::Task<std::optional<CallCount>> FakeUsageStore::CountCall(uuids::uuid own
     trantor::EventLoop* loop = nullptr;
     {
         const std::scoped_lock lock(m_Lock);
-        loop = m_CountLoop;
+        loop = m_ResumeLoop;
     }
     if (loop != nullptr)
     {
@@ -85,7 +85,7 @@ drogon::Task<std::optional<MessageCount>> FakeUsageStore::CountMessage(uuids::uu
     trantor::EventLoop* loop = nullptr;
     {
         const std::scoped_lock lock(m_Lock);
-        loop = m_CountLoop;
+        loop = m_ResumeLoop;
     }
     if (loop != nullptr)
     {
@@ -117,6 +117,16 @@ drogon::Task<std::optional<MessageCount>> FakeUsageStore::CountMessage(uuids::uu
 
 drogon::Task<std::optional<UsageReport>> FakeUsageStore::FindUsage(uuids::uuid owner, UsageGranularity granularity)
 {
+    trantor::EventLoop* loop = nullptr;
+    {
+        const std::scoped_lock lock(m_Lock);
+        loop = m_ResumeLoop;
+    }
+    if (loop != nullptr)
+    {
+        co_await drogon::switchThreadCoro(loop);
+    }
+
     const std::scoped_lock lock(m_Lock);
     if (m_ReadsFail || m_FindUsageFails)
     {
@@ -211,10 +221,10 @@ void FakeUsageStore::SetCountCallFails(bool fails)
     m_CountCallFails = fails;
 }
 
-void FakeUsageStore::SetCountLoop(trantor::EventLoop* loop)
+void FakeUsageStore::SetResumeLoop(trantor::EventLoop* loop)
 {
     const std::scoped_lock lock(m_Lock);
-    m_CountLoop = loop;
+    m_ResumeLoop = loop;
 }
 
 void FakeUsageStore::SetCountMessageFails(bool fails)

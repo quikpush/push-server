@@ -365,15 +365,15 @@ drogon::HttpResponsePtr CreateLimitsUncheckedResponse()
 }
 
 /**
- * @brief Awaits a count of the usage store and goes on in the given event loop. The store resumes on the thread that
+ * @brief Awaits a task of the usage store and goes on in the given event loop. The store resumes on the thread that
  *        serves its database connections. A call to Kratos blocks its thread, which would there keep every other
  *        request from being counted, and the rest of a request does not belong there either.
  * @param loop The loop of the request, or nullptr to stay where the store resumed.
  */
 template <typename Result>
-drogon::Task<Result> CountAndReturnTo(trantor::EventLoop* loop, drogon::Task<Result> count)
+drogon::Task<Result> AwaitAndReturnTo(trantor::EventLoop* loop, drogon::Task<Result> task)
 {
-    Result result = co_await std::move(count);
+    Result result = co_await std::move(task);
     if (loop != nullptr)
     {
         co_await drogon::switchThreadCoro(loop);
@@ -798,7 +798,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::SendForCaller(drogon::HttpRequest
     }
 
     // Only a valid send counts, and before the wait branch so that one in the background counts as well
-    const std::optional<MessageCount> count = co_await CountAndReturnTo(trantor::EventLoop::getEventLoopOfCurrentThread(), m_UsageStore->CountMessage(userId, caller.Credential, std::string{ RulesOf(Route::Send).Name }));
+    const std::optional<MessageCount> count = co_await AwaitAndReturnTo(trantor::EventLoop::getEventLoopOfCurrentThread(), m_UsageStore->CountMessage(userId, caller.Credential, std::string{ RulesOf(Route::Send).Name }));
     if (!count.has_value())
     {
         co_return CreateLimitsUncheckedResponse();
@@ -957,7 +957,8 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ReadCallerUsage(drogon::HttpReque
         co_return CreateErrorResponse(drogon::k400BadRequest, "granularity must be hour, day or month");
     }
 
-    const std::optional<UsageReport> report = co_await m_UsageStore->FindUsage(caller.Owner, *granularity);
+    // A long history takes a while to write out, which must not hold up the counting of other requests
+    const std::optional<UsageReport> report = co_await AwaitAndReturnTo(trantor::EventLoop::getEventLoopOfCurrentThread(), m_UsageStore->FindUsage(caller.Owner, *granularity));
     if (!report.has_value())
     {
         co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching usage for '{}'.", uuids::to_string(caller.Owner)));
@@ -1099,7 +1100,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Serve(drogon::HttpRequestPtr requ
 
     // Before every other check, so that whatever an authenticated caller is answered with counts
     const RouteRule& rules = RulesOf(route);
-    const std::optional<CallCount> count = co_await CountAndReturnTo(requestLoop, m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, rules.EnforcesMonthlyCalls));
+    const std::optional<CallCount> count = co_await AwaitAndReturnTo(requestLoop, m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, rules.EnforcesMonthlyCalls));
     if (!count.has_value())
     {
         co_return CreateLimitsUncheckedResponse();

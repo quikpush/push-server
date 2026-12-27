@@ -856,22 +856,26 @@ TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint answers 503 and 
     CHECK(m_Api.ActiveCount() == 0);
 }
 
-TEST_CASE_METHOD(HttpKeysFixture, "A request goes on in its own event loop after it was counted", "[http]")
+TEST_CASE_METHOD(HttpKeysFixture, "A request goes on in its own event loop after the usage store answered", "[http]")
 {
-    // Otherwise a slow call to Kratos would block the thread that counts everyone's requests
+    // Otherwise a slow call to Kratos, or writing out a long history, would block the thread that counts everyone's
+    // requests. Neither route does anything after its last call to the store that could change the thread again.
+    const bool isUsage = GENERATE(false, true);
+    CAPTURE(isUsage);
     trantor::EventLoopThreadPool loops(2, "TestLoops");
     loops.start();
     trantor::EventLoop* const requestLoop = loops.getNextLoop();
     trantor::EventLoop* const storeLoop = loops.getNextLoop();
     REQUIRE(requestLoop != storeLoop);
-    m_UsageStore->SetCountLoop(storeLoop);
+    m_UsageStore->SetResumeLoop(storeLoop);
     drogon::HttpResponsePtr response;
     std::promise<trantor::EventLoop*> resumed;
 
-    // Validate() does nothing after the count that could change the thread again
     requestLoop->queueInLoop([&] {
         drogon::async_run([&]() -> drogon::Task<void> {
-            response = co_await m_Api.Validate(CreateRequest("", ALICE_TOKEN));
+            const drogon::HttpRequestPtr request = CreateRequest("", ALICE_TOKEN);
+            request->setParameter("granularity", "hour");
+            response = co_await (isUsage ? m_Api.GetUsage(request) : m_Api.Validate(request));
             resumed.set_value(trantor::EventLoop::getEventLoopOfCurrentThread());
         });
     });
@@ -1167,7 +1171,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A send goes on in its own event loop after it
     trantor::EventLoop* const requestLoop = loops.getNextLoop();
     trantor::EventLoop* const storeLoop = loops.getNextLoop();
     REQUIRE(requestLoop != storeLoop);
-    m_UsageStore->SetCountLoop(storeLoop);
+    m_UsageStore->SetResumeLoop(storeLoop);
     drogon::HttpResponsePtr response;
     std::promise<trantor::EventLoop*> resumed;
 
