@@ -305,6 +305,9 @@ The `Dockerfile` copies `bin/pushserver` instead of compiling it. To build the i
 yourself, build the server on Ubuntu 24.04 first, then run
 `docker build -t pushserver .`.
 
+For per-IP limits in front of the server, see [docs/traefik.md](docs/traefik.md), a Compose
+example with Traefik.
+
 ## License
 
 Copyright (C) 2026 Michael Filion and contributors
