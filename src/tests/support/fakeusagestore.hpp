@@ -70,7 +70,8 @@ public:
     void SetPlan(uuids::uuid owner, Plan plan);
 
     /**
-     * @brief Makes every read fail from now on.
+     * @brief Makes everything that reads the plan fail from now on: FindPlan(), CountCall(), CountMessage() and
+     *        FindUsage().
      */
     void SetReadsFail(bool fails);
 
@@ -85,7 +86,7 @@ public:
     void SetCountMessageFails(bool fails);
 
     /**
-     * @brief Makes FindUsage() fail from now on. SetReadsFail() does too.
+     * @brief Makes FindUsage() fail from now on.
      */
     void SetFindUsageFails(bool fails);
 

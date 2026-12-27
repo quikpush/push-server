@@ -201,7 +201,8 @@ ctest --test-dir build -C Debug --output-on-failure
 The database tests are skipped unless `QUIKPUSH_TEST_PG_HOST` names a Postgres server.
 `QUIKPUSH_TEST_PG_PORT`, `QUIKPUSH_TEST_PG_USER`, `QUIKPUSH_TEST_PG_PASSWORD` and
 `QUIKPUSH_TEST_PG_DATABASE` default to `5432`, `postgres`, no password and `postgres`.
-Use a database made for testing, because the tests leave rows behind:
+Use a database made for testing, because the tests leave rows behind, and a user who may
+create databases, because one test makes its own:
 
 ```
 docker run --rm -d -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16

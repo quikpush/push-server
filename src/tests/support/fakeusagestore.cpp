@@ -38,7 +38,7 @@ drogon::Task<std::optional<Plan>> FakeUsageStore::FindPlan(uuids::uuid owner)
 drogon::Task<std::optional<CallCount>> FakeUsageStore::CountCall(uuids::uuid owner, std::string credential, std::string route, bool enforcesMonthlyCalls)
 {
     const std::scoped_lock lock(m_Lock);
-    if (m_CountCallFails)
+    if (m_ReadsFail || m_CountCallFails)
     {
         co_return std::nullopt;
     }
@@ -71,7 +71,7 @@ drogon::Task<std::optional<MessageCount>> FakeUsageStore::CountMessage(uuids::uu
 {
     const std::scoped_lock lock(m_Lock);
     const std::map<uuids::uuid, FakeUsageCounters>::iterator counters = m_Counters.find(owner);
-    if (m_CountMessageFails || counters == m_Counters.end())
+    if (m_ReadsFail || m_CountMessageFails || counters == m_Counters.end())
     {
         co_return std::nullopt;
     }

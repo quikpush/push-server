@@ -101,8 +101,11 @@ SELECT
 FROM usage_limits WHERE owner = $1::uuid
 )sql";
 
-// Makes cleanups of several server instances take turns, so that they cannot deadlock on the rows
+// Makes cleanups of several server instances take turns, so that they cannot deadlock on the rows. Deleting a user's usage
+// shares the lock: it may run beside another user's deletion, but not beside a cleanup, which reaches the same rows in
+// another order.
 constexpr const char* LOCK_CLEANUP_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('usage cleanup', 0))";
+constexpr const char* SHARE_CLEANUP_LOCK_SQL = "SELECT pg_advisory_xact_lock_shared(hashtextextended('usage cleanup', 0))";
 
 const char* GranularityName(UsageGranularity granularity)
 {
@@ -426,6 +429,7 @@ drogon::Task<bool> UsageRepository::DeleteUsage(uuids::uuid owner)
     {
         std::shared_ptr<drogon::orm::Transaction> transaction = co_await m_Client->newTransactionCoro();
         transaction->setTimeout(QUERY_TIMEOUT_SECONDS);
+        static_cast<void>(co_await transaction->execSqlCoro(SHARE_CLEANUP_LOCK_SQL));
         static_cast<void>(co_await transaction->execSqlCoro(deleteLimitsSql, identity));
         static_cast<void>(co_await transaction->execSqlCoro(deleteRecordsSql, identity));
         static_cast<void>(co_await transaction->execSqlCoro(deletePlanSql, identity));

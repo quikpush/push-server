@@ -180,6 +180,19 @@ protected:
     }
 
     /**
+     * @brief Writes the user's counters into the windows that are current now, unlike Seed(). A window can end while the
+     *        test runs, so the caller must start over when the minute changed.
+     */
+    void SeedCurrent(const uuids::uuid& owner, const Counters& counters)
+    {
+        Seed(owner, counters);
+        const std::string updateSql =
+            "UPDATE usage_limits SET minute_start = date_trunc('minute', now(), 'UTC'), day_start = date_trunc('day', now(), 'UTC'), "
+            "month_start = date_trunc('month', now(), 'UTC') WHERE owner = $1::uuid";
+        REQUIRE(m_Client->execSqlSync(updateSql, uuids::to_string(owner)).affectedRows() == 1);
+    }
+
+    /**
      * @brief Moves a window of the user's row to the one before the current one, so that it has ended.
      * @param unit "minute", "day" or "month".
      */
@@ -210,6 +223,19 @@ protected:
                          .DayMessages = rows[0]["day_messages"].as<int64_t>(),
                          .MonthCalls = rows[0]["month_calls"].as<int64_t>(),
                          .MonthMessages = rows[0]["month_messages"].as<int64_t>() };
+    }
+
+    /**
+     * @brief The starts of the user's minute, day and month windows, in seconds.
+     */
+    [[nodiscard]] std::vector<int64_t> WindowStarts(const uuids::uuid& owner)
+    {
+        const std::string selectSql =
+            "SELECT EXTRACT(EPOCH FROM minute_start)::bigint AS minute, EXTRACT(EPOCH FROM day_start)::bigint AS day, "
+            "EXTRACT(EPOCH FROM month_start)::bigint AS month FROM usage_limits WHERE owner = $1::uuid";
+        const drogon::orm::Result rows = m_Client->execSqlSync(selectSql, uuids::to_string(owner));
+        REQUIRE(rows.size() == 1);
+        return { rows[0]["minute"].as<int64_t>(), rows[0]["day"].as<int64_t>(), rows[0]["month"].as<int64_t>() };
     }
 
     /**
@@ -369,6 +395,105 @@ protected:
             "(SELECT count(*) FROM user_plans WHERE owner = $1::uuid) AS plans";
         const drogon::orm::Result rows = m_Client->execSqlSync(selectSql, uuids::to_string(owner));
         return { rows[0]["limits"].as<int64_t>(), rows[0]["records"].as<int64_t>(), rows[0]["plans"].as<int64_t>() };
+    }
+
+    /**
+     * @brief Counts up to the limits in the windows that are current, then past them. Starts over if a new minute began
+     *        in between, because days and months begin with one too.
+     */
+    void CheckLimitsInCurrentWindows()
+    {
+        uuids::uuid owner;
+        int64_t minute = 0;
+        std::vector<bool> refusals;
+        std::optional<LimitReached> call;
+        std::optional<LimitReached> message;
+        std::chrono::seconds dayEndsBefore{};
+        std::chrono::seconds dayEndsAfter{};
+        CurrentUsage current;
+        Counters counters;
+        do
+        {
+            owner = NewUserId();
+            minute = BucketStart("minute", 0);
+            SeedCurrent(owner, Counters{ .MinuteCalls = 58, .DayMessages = 4'998, .MonthCalls = 100, .MonthMessages = 10'000 });
+
+            refusals = { Call(owner).Refusal.has_value(), Call(owner).Refusal.has_value(), Message(owner).Refusal.has_value(), Message(owner).Refusal.has_value() };
+            call = Call(owner).Refusal;
+            dayEndsBefore = UntilEnd(owner, "day");
+            message = Message(owner).Refusal;
+            dayEndsAfter = UntilEnd(owner, "day");
+            current = Usage(owner, UsageGranularity::Day).Current;
+            counters = ReadCounters(owner);
+        } while (BucketStart("minute", 0) != minute);
+
+        CHECK(refusals == std::vector<bool>{ false, false, false, false });
+        REQUIRE(call.has_value());
+        CHECK(call->Limit == UsageLimit::CallsPerMinute);
+        CHECK(call->RetryAfter >= std::chrono::seconds(1));
+        CHECK(call->RetryAfter <= std::chrono::seconds(60));
+        REQUIRE(message.has_value());
+        CHECK(message->Limit == UsageLimit::MessagesPerDay);
+        CHECK(message->RetryAfter <= dayEndsBefore);
+        CHECK(message->RetryAfter >= dayEndsAfter);
+        CHECK(counters == Counters{ .MinuteCalls = 60, .DayMessages = 5'000, .MonthCalls = 102, .MonthMessages = 10'002 });
+        CHECK(current.CallsThisMonth == 102);
+        CHECK(current.MessagesToday == 5'000);
+        CHECK(current.MessagesThisMonth == 10'002);
+    }
+
+    /**
+     * @brief Checks that a first count and a count after the windows ended store the starts of the current UTC windows.
+     *        Starts over like CheckLimitsInCurrentWindows().
+     */
+    void CheckWindowStarts()
+    {
+        std::vector<int64_t> expected;
+        std::vector<int64_t> afterFirstCall;
+        std::vector<int64_t> afterLaterCall;
+        std::vector<int64_t> afterMessage;
+        do
+        {
+            const uuids::uuid owner = NewUserId();
+            expected = { BucketStart("minute", 0), BucketStart("day", 0), BucketStart("month", 0) };
+            CHECK_FALSE(Call(owner).Refusal.has_value());
+            afterFirstCall = WindowStarts(owner);
+
+            EndWindow(owner, "minute");
+            EndWindow(owner, "day");
+            EndWindow(owner, "month");
+            CHECK_FALSE(Call(owner).Refusal.has_value());
+            afterLaterCall = WindowStarts(owner);
+
+            EndWindow(owner, "day");
+            EndWindow(owner, "month");
+            CHECK_FALSE(Message(owner).Refusal.has_value());
+            afterMessage = WindowStarts(owner);
+        } while (BucketStart("minute", 0) != expected[0]);
+
+        CHECK(afterFirstCall == expected);
+        CHECK(afterLaterCall == expected);
+        CHECK(afterMessage == expected);
+    }
+
+    /**
+     * @brief Waits until a statement is waiting for a lock of the transaction, for at most 3 seconds.
+     * @param backend The pg_backend_pid() of the transaction.
+     */
+    [[nodiscard]] bool WaitUntilBlocking(const std::string& backend)
+    {
+        // Not through m_Client, whose only connection the transaction holds
+        const drogon::orm::DbClientPtr observer = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+        const std::string blockedSql = "SELECT count(*) FROM pg_stat_activity WHERE $1::integer = ANY(pg_blocking_pids(pid))";
+        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        bool isBlocking = false;
+        while (!isBlocking && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            isBlocking = observer->execSqlSync(blockedSql, backend)[0][0].as<int64_t>() > 0;
+        }
+        observer->closeAll();
+        return isBlocking;
     }
 
     /**
@@ -692,6 +817,29 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "A new day starts the messages per day 
     CHECK(ReadCounters(owner) == Counters{ .DayMessages = 1, .MonthMessages = 6'001 });
 }
 
+TEST_CASE_METHOD(UsageRepositoryFixture, "A call on a new day starts the messages per day again", "[database]")
+{
+    // A send counts its call first, so the call is what usually meets a new day
+    const uuids::uuid owner = NewUserId();
+    Seed(owner, Counters{ .DayMessages = 5'000, .MonthMessages = 6'000 });
+    EndWindow(owner, "day");
+
+    CHECK_FALSE(Call(owner).Refusal.has_value());
+    CHECK(ReadCounters(owner) == Counters{ .MinuteCalls = 1, .MonthCalls = 1, .MonthMessages = 6'000 });
+    CHECK_FALSE(Message(owner).Refusal.has_value());
+    CHECK(ReadCounters(owner) == Counters{ .MinuteCalls = 1, .DayMessages = 1, .MonthCalls = 1, .MonthMessages = 6'001 });
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "Counts add up in the current windows until a limit is reached", "[database]")
+{
+    CheckLimitsInCurrentWindows();
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "Counting starts windows at the UTC minute, day and month", "[database]")
+{
+    CheckWindowStarts();
+}
+
 TEST_CASE_METHOD(UsageRepositoryFixture, "A new month starts the monthly counts again", "[database]")
 {
     const uuids::uuid owner = NewUserId();
@@ -912,17 +1060,19 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "The report holds what was counted, for
     const std::string key = "key-hash";
     uuids::uuid owner;
     int64_t current = 0;
+    int64_t today = 0;
     UsageReport report;
     do
     {
         owner = NewUserId();
         current = BucketStart(retention.Unit, 0);
+        today = BucketStart("day", 0);
         CHECK_FALSE(Call(owner, false, SESSION, DEVICES).Refusal.has_value());
         CHECK_FALSE(Call(owner, false, SESSION, DEVICES).Refusal.has_value());
         CHECK_FALSE(Call(owner, true, key, SEND).Refusal.has_value());
         CHECK_FALSE(Message(owner, key, SEND).Refusal.has_value());
         report = Usage(owner, retention.Granularity);
-    } while (BucketStart(retention.Unit, 0) != current);
+    } while (BucketStart(retention.Unit, 0) != current || BucketStart("day", 0) != today);
 
     INFO(retention.Unit);
     CHECK(report.Current.CallsThisMonth == 3);
@@ -1016,7 +1166,7 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "Reading and cleanup keep exactly the b
     CheckRetention(GENERATE(HOURS, DAYS, MONTHS));
 }
 
-TEST_CASE_METHOD(UsageRepositoryFixture, "Retention does not depend on the time zone of the connection", "[database]")
+TEST_CASE_METHOD(UsageRepositoryFixture, "Windows and retention do not depend on the time zone of the connection", "[database]")
 {
     // Summer time, three hours ahead, began ten days ago, so days added in this zone across that change are off
     const drogon::orm::Result days = m_Client->execSqlSync(
@@ -1034,6 +1184,8 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "Retention does not depend on the time 
     {
         CheckRetention(retention);
     }
+    CheckLimitsInCurrentWindows();
+    CheckWindowStarts();
 
     m_Repository.reset();
     m_Client->closeAll();
@@ -1070,7 +1222,6 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "DeleteUsage locks the counters before 
 {
     const uuids::uuid owner = NewUserId();
     CHECK_FALSE(Call(owner).Refusal.has_value());
-    const drogon::orm::DbClientPtr observer = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
     bool isDeleted = false;
     std::jthread deletion;
 
@@ -1080,18 +1231,44 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "DeleteUsage locks the counters before 
         const std::string backend = counting->execSqlSync("SELECT pg_backend_pid()")[0][0].as<std::string>();
         static_cast<void>(counting->execSqlSync("SELECT 1 FROM usage_limits WHERE owner = $1::uuid FOR UPDATE", uuids::to_string(owner)));
         deletion = std::jthread([&] { isDeleted = Delete(owner); });
-        const std::string blockedSql = "SELECT count(*) FROM pg_stat_activity WHERE $1::integer = ANY(pg_blocking_pids(pid))";
-        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-        while (observer->execSqlSync(blockedSql, backend)[0][0].as<int64_t>() == 0 && std::chrono::steady_clock::now() < deadline)
-        {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        CHECK(WaitUntilBlocking(backend));
 
         CHECK_NOTHROW(counting->execSqlSync("UPDATE usage_records SET calls = calls + 1 WHERE owner = $1::uuid", uuids::to_string(owner)));
     }
     deletion.join();
 
     CHECK(isDeleted);
+    CHECK(RowCounts(owner) == std::vector<int64_t>{ 0, 0, 0 });
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "DeleteUsage waits for a cleanup but not for another deletion", "[database]")
+{
+    const uuids::uuid owner = NewUserId();
+    CHECK_FALSE(Call(owner).Refusal.has_value());
+
+    SECTION("a cleanup")
+    {
+        bool isDeleted = false;
+        std::jthread deletion;
+        {
+            const std::shared_ptr<drogon::orm::Transaction> cleanup = m_Client->newTransaction();
+            const std::string backend = cleanup->execSqlSync("SELECT pg_backend_pid()")[0][0].as<std::string>();
+            static_cast<void>(cleanup->execSqlSync("SELECT pg_advisory_xact_lock(hashtextextended('usage cleanup', 0))"));
+            deletion = std::jthread([&] { isDeleted = Delete(owner); });
+
+            CHECK(WaitUntilBlocking(backend));
+        }
+        deletion.join();
+        CHECK(isDeleted);
+    }
+    SECTION("another deletion")
+    {
+        const std::shared_ptr<drogon::orm::Transaction> other = m_Client->newTransaction();
+        static_cast<void>(other->execSqlSync("SELECT pg_advisory_xact_lock_shared(hashtextextended('usage cleanup', 0))"));
+
+        CHECK(Delete(owner));
+    }
+
     CHECK(RowCounts(owner) == std::vector<int64_t>{ 0, 0, 0 });
 }
 
