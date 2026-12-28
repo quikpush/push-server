@@ -6,6 +6,7 @@
 
 #include <pushserver/http/cors.hpp>
 #include <pushserver/http/requests.hpp>
+#include <pushserver/http/routes.hpp>
 #include <pushserver/kratos/kratosclient.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/operationlimiter.hpp>
@@ -14,10 +15,16 @@
 #include <drogon/HttpRequest.h>
 #include <drogon/HttpResponse.h>
 #include <drogon/utils/coroutine.h>
+#include <stduuid/uuid.h>
 
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace QuikPush
 {
@@ -25,6 +32,19 @@ namespace QuikPush
 class Logger;
 class IPushDeviceStore;
 class ITokenStore;
+
+/**
+ * @brief Who sent an authenticated request.
+ */
+struct Caller
+{
+    uuids::uuid Owner{};
+    std::string Credential{}; // "session", or the hash of the API key
+    uint16_t Permissions = 0; // TokenPermission bits
+    std::string IdentityId{}; // as Kratos gave it; for a key the owner's UUID
+    std::string SessionId{};  // empty for a key
+    std::string SessionToken{}; // empty for a key; never log it
+};
 
 /**
  * @brief The server's HTTP endpoints. Each checks the caller, parses the request and hands it to PushServer.
@@ -36,7 +56,7 @@ class HttpApi final
 public:
     /**
      * @param pushServer Does the work.
-     * @param apiKey The key that backends send pushes with.
+     * @param apiKey server.api_key, which is not used yet. It is not one of the API keys that users generate.
      * @param maxPendingSends How many sends may be in progress, in the background or waited for, before new ones are
      *                        refused. The same limit applies separately to device and token
      *                        requests together.
@@ -122,8 +142,27 @@ public:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
 
 private:
-    [[nodiscard]] drogon::Task<std::expected<uuids::uuid, drogon::HttpResponsePtr>> ExtractUuid(drogon::HttpRequestPtr request, std::string_view userIdText = "");
-    [[nodiscard]] drogon::Task<std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr>> ExtractUuidAndSession(drogon::HttpRequestPtr request, std::string_view userIdText = "");
+    /**
+     * @brief Finds out who sent the request: an API key or session token in the Authorization header, or else a session
+     *        token in the body. What the caller may do is checked separately.
+     * @param route Says whether keys are accepted and selects the error answers.
+     * @param bodyToken The session_token of the body, on the routes that take one there.
+     * @return The caller, or the response that refuses the request.
+     */
+    [[nodiscard]] drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> Authenticate(drogon::HttpRequestPtr request, Route route, std::optional<std::string> bodyToken = std::nullopt);
+
+    /**
+     * @brief Checks the key in the Authorization header of a route that accepts keys.
+     */
+    [[nodiscard]] drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> AuthenticateKey(std::string key);
+
+    /**
+     * @brief Authenticates a request of the device routes, checks its permission and parses its body. With a bearer
+     *        token in the header the body is parsed last; without one first, because it holds the session token.
+     * @param parse Parses the body of the route.
+     */
+    template <typename Body>
+    [[nodiscard]] drogon::Task<std::expected<std::pair<Caller, Body>, drogon::HttpResponsePtr>> AdmitDeviceRequest(drogon::HttpRequestPtr request, Route route, std::expected<Body, Error> (*parse)(std::string_view));
 
 private:
     /**

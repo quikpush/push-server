@@ -4,12 +4,14 @@
 
 #include <pushserver/http/httpapi.hpp>
 
+#include <pushserver/auth/permissions.hpp>
 #include <pushserver/auth/usertoken.hpp>
 #include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/data/itokenstore.hpp>
 #include <pushserver/data/token.hpp>
 #include <pushserver/http/openapidocuments.hpp>
 #include <pushserver/http/requests.hpp>
+#include <pushserver/http/routes.hpp>
 #include <pushserver/kratos/types.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
@@ -38,8 +40,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -52,6 +54,7 @@ namespace
 constexpr size_t MAX_BODY_BYTES = 65536;
 constexpr size_t MAX_BEARER_TOKEN_LENGTH = 8192;
 constexpr std::pair<std::string_view, std::string_view> AUTHENTICATION_HEADER{ "WWW-Authenticate", "Bearer" };
+constexpr std::string_view SESSION_CREDENTIAL = "session";
 
 [[nodiscard]] std::optional<drogon::HttpStatusCode> ToHttpStatusCode(int code)
 {
@@ -271,6 +274,59 @@ const std::string& SelectErrorMessage(const KratosError& error)
     return UNKNOWN_ERROR;
 }
 
+/**
+ * @brief The 401 message for a request without a usable token; the device routes word it their own way.
+ */
+std::string_view SelectMissingTokenMessage(Route route)
+{
+    switch (route)
+    {
+    case Route::ListDevices:
+    case Route::Subscribe:
+    case Route::Unsubscribe:
+        return "a session token or an API key is required";
+    case Route::Send:
+    case Route::GetTokens:
+    case Route::CreateToken:
+    case Route::DeleteToken:
+    case Route::DeleteAccount:
+        return "a valid session token or API key is required";
+    case Route::Logout:
+    case Route::Validate:
+        break;
+    }
+
+    return "a valid session token is required";
+}
+
+/**
+ * @brief The answer to a session whose identity id is not a UUID. PUT and DELETE devices have always answered 400.
+ */
+drogon::HttpResponsePtr CreateInvalidIdentityResponse(Route route)
+{
+    if (route == Route::Subscribe || route == Route::Unsubscribe)
+    {
+        return CreateErrorResponse(drogon::k400BadRequest, "the user id must be a UUID");
+    }
+
+    return CreateErrorResponse(drogon::k500InternalServerError, "An issue obtaining the user's ID");
+}
+
+/**
+ * @brief Checks that the caller has the permission that the route asks for. Sessions have every permission.
+ * @return True when access is allowed, or a 403 response when the caller is not authorized.
+ */
+std::expected<bool, drogon::HttpResponsePtr> ValidateCallerAccess(const Caller& caller, Route route)
+{
+    const std::optional<TokenPermission> required = RulesOf(route).Permission;
+    if (!required.has_value() || (caller.Permissions & std::to_underlying(*required)) != 0)
+    {
+        return true;
+    }
+
+    return std::unexpected(CreateErrorResponse(drogon::k403Forbidden, fmt::format("the API key lacks the {} permission", PermissionName(*required))));
+}
+
 } // namespace
 
 HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, std::shared_ptr<ITokenStore> tokenStore, Logger& logger, const Options& options)
@@ -356,24 +412,24 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ListDevices(drogon::HttpRequestPt
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
-    const std::optional<std::string> sessionToken = ChooseSessionToken(request, std::nullopt);
-    if (!sessionToken.has_value())
+    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::ListDevices);
+    if (!caller.has_value())
     {
-        co_return CreateUnauthorizedResponse("a session token is required");
+        co_return caller.error();
     }
 
-    std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr> userIdAndSession = co_await ExtractUuidAndSession(request);
-    if (!userIdAndSession.has_value())
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::ListDevices);
+    if (!accessResponse.has_value() || !accessResponse.value())
     {
-        co_return userIdAndSession.error();
+        co_return accessResponse.error();
     }
 
-    const auto& [userId, session] = userIdAndSession.value();
+    const uuids::uuid userId = caller->Owner;
 
     const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(userId);
     if (!devices)
     {
-        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'.", session->Identity.Id));
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'.", caller->IdentityId));
     }
 
     nlohmann::json result;
@@ -404,32 +460,15 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Subscribe(drogon::HttpRequestPtr 
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
-    const std::expected<SubscribeRequest, Error> body = ParseSubscribeRequest(request->getBody());
-    if (!body.has_value())
+    const std::expected<std::pair<Caller, SubscribeRequest>, drogon::HttpResponsePtr> admitted = co_await AdmitDeviceRequest<SubscribeRequest>(request, Route::Subscribe, &ParseSubscribeRequest);
+    if (!admitted.has_value())
     {
-        co_return CreateErrorResponse(drogon::k400BadRequest, body.error().Message);
+        co_return admitted.error();
     }
 
-    const std::optional<std::string> sessionToken = ChooseSessionToken(request, body->SessionToken);
-    if (!sessionToken.has_value())
-    {
-        co_return CreateUnauthorizedResponse("a session token is required");
-    }
+    const auto& [caller, body] = *admitted;
 
-    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
-    if (!session.Success())
-    {
-        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
-        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, SelectErrorMessage(session.Error));
-    }
-
-    const std::optional<uuids::uuid> identityId = uuids::uuid::from_string(session->Identity.Id);
-    if (!identityId.has_value())
-    {
-        co_return CreateErrorResponse(drogon::k400BadRequest, "the user id must be a UUID");
-    }
-
-    const SubscribeResult result = co_await m_PushServer->Subscribe(*identityId, body->DeviceToken, body->Platform, body->DeviceName);
+    const SubscribeResult result = co_await m_PushServer->Subscribe(caller.Owner, body.DeviceToken, body.Platform, body.DeviceName);
     switch (result)
     {
     case SubscribeResult::Subscribed:
@@ -451,32 +490,15 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Unsubscribe(drogon::HttpRequestPt
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
-    const std::expected<UnsubscribeRequest, Error> body = ParseUnsubscribeRequest(request->getBody());
-    if (!body.has_value())
+    const std::expected<std::pair<Caller, UnsubscribeRequest>, drogon::HttpResponsePtr> admitted = co_await AdmitDeviceRequest<UnsubscribeRequest>(request, Route::Unsubscribe, &ParseUnsubscribeRequest);
+    if (!admitted.has_value())
     {
-        co_return CreateErrorResponse(drogon::k400BadRequest, body.error().Message);
+        co_return admitted.error();
     }
 
-    const std::optional<std::string> sessionToken = ChooseSessionToken(request, body->SessionToken);
-    if (!sessionToken.has_value())
-    {
-        co_return CreateUnauthorizedResponse("a session token is required");
-    }
+    const auto& [caller, body] = *admitted;
 
-    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
-    if (!session.Success())
-    {
-        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
-        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, SelectErrorMessage(session.Error));
-    }
-
-    const std::optional<uuids::uuid> identityId = uuids::uuid::from_string(session->Identity.Id);
-    if (!identityId.has_value())
-    {
-        co_return CreateErrorResponse(drogon::k400BadRequest, "the user id must be a UUID");
-    }
-
-    const UnsubscribeResult result = co_await m_PushServer->Unsubscribe(*identityId, body->DeviceToken);
+    const UnsubscribeResult result = co_await m_PushServer->Unsubscribe(caller.Owner, body.DeviceToken);
     switch (result)
     {
     case UnsubscribeResult::Unsubscribed:
@@ -502,10 +524,23 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Send(drogon::HttpRequestPtr reque
 
     std::transform(userIdText.begin(), userIdText.end(), userIdText.begin(), ::tolower);
 
-    std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request, userIdText);
-    if (!userId.has_value())
+    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::Send);
+    if (!caller.has_value())
     {
-        co_return userId.error();
+        co_return caller.error();
+    }
+
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::Send);
+    if (!accessResponse.has_value() || !accessResponse.value())
+    {
+        co_return accessResponse.error();
+    }
+
+    const uuids::uuid userId = caller->Owner;
+    if (uuids::to_string(userId) != userIdText)
+    {
+        const bool isKey = caller->Credential != SESSION_CREDENTIAL;
+        co_return CreateUnauthorizedResponse(isKey ? "the API key does not belong to userId" : "Session token doesn't match userId");
     }
 
     std::expected<SendRequest, Error> body = ParseSendRequest(request->getBody());
@@ -516,11 +551,11 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Send(drogon::HttpRequestPtr reque
 
     if (!body->Wait)
     {
-        drogon::async_run([task = SendInBackground(*userId, std::move(*body), std::move(*slot))]() mutable { return std::move(task); });
+        drogon::async_run([task = SendInBackground(userId, std::move(*body), std::move(*slot))]() mutable { return std::move(task); });
         co_return CreateStatusResponse(drogon::k202Accepted, "accepted");
     }
 
-    const std::expected<SendSummary, Error> summary = co_await m_PushServer->SendToUser(*userId, std::move(body->Data), std::move(body->ExcludeDeviceToken));
+    const std::expected<SendSummary, Error> summary = co_await m_PushServer->SendToUser(userId, std::move(body->Data), std::move(body->ExcludeDeviceToken));
     if (!summary.has_value())
     {
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the push could not be sent; try again later");
@@ -566,20 +601,13 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Login(drogon::HttpRequestPtr requ
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::Logout(drogon::HttpRequestPtr request)
 {
-    const std::optional<std::string> sessionToken = ReadBearerToken(request->getHeader("authorization"));
-    if (!sessionToken.has_value() || !IsWellFormedToken(*sessionToken, MAX_BEARER_TOKEN_LENGTH))
+    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::Logout);
+    if (!caller.has_value())
     {
-        co_return CreateUnauthorizedResponse("a valid session token is required");
+        co_return caller.error();
     }
 
-    const KratosResult<KratosSession> session = m_Kratos.GetSession(*sessionToken);
-    if (!session.Success())
-    {
-        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
-        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, SelectErrorMessage(session.Error));
-    }
-
-    const KratosResult<bool> result = m_Kratos.RevokeSession(session->Id);
+    const KratosResult<bool> result = m_Kratos.RevokeSession(caller->SessionId);
     if (!result.Success())
     {
         const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(result.Error.Code);
@@ -587,7 +615,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Logout(drogon::HttpRequestPtr req
     }
 
     nlohmann::json resp;
-    resp["session_token"] = *sessionToken;
+    resp["session_token"] = caller->SessionToken;
     resp["success"] = *result;
     co_return CreateJsonResponse(drogon::k200OK, resp);
 }
@@ -620,21 +648,14 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::RegisterUser(drogon::HttpRequestP
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::Validate(drogon::HttpRequestPtr request)
 {
-    const std::optional<std::string> sessionToken = ReadBearerToken(request->getHeader("authorization"));
-    if (!sessionToken.has_value() || !IsWellFormedToken(*sessionToken, MAX_BEARER_TOKEN_LENGTH))
+    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::Validate);
+    if (!caller.has_value())
     {
-        co_return CreateUnauthorizedResponse("a valid session token is required");
-    }
-
-    const KratosResult<KratosSession> result = m_Kratos.ValidateSession(*sessionToken);
-    if (!result.Success())
-    {
-        const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(result.Error.Code);
-        co_return CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, SelectErrorMessage(result.Error));
+        co_return caller.error();
     }
 
     nlohmann::json resp;
-    resp["identity_id"] = result->Identity.Id;
+    resp["identity_id"] = caller->IdentityId;
     co_return CreateJsonResponse(drogon::k200OK, resp);
 }
 
@@ -646,16 +667,24 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr 
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
-    std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request);
-    if (!userId.has_value())
+    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::GetTokens);
+    if (!caller.has_value())
     {
-        co_return userId.error();
+        co_return caller.error();
     }
 
-    const std::optional<std::vector<UserToken>> tokens = co_await m_TokenStore->FindTokens(*userId);
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::GetTokens);
+    if (!accessResponse.has_value() || !accessResponse.value())
+    {
+        co_return accessResponse.error();
+    }
+
+    const uuids::uuid userId = caller->Owner;
+
+    const std::optional<std::vector<UserToken>> tokens = co_await m_TokenStore->FindTokens(userId);
     if (!tokens)
     {
-        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching tokens for '{}'.", uuids::to_string(*userId)));
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching tokens for '{}'.", uuids::to_string(userId)));
     }
 
     nlohmann::json result;
@@ -698,11 +727,19 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
-    std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request);
-    if (!userId.has_value())
+    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::CreateToken);
+    if (!caller.has_value())
     {
-        co_return userId.error();
+        co_return caller.error();
     }
+
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::CreateToken);
+    if (!accessResponse.has_value() || !accessResponse.value())
+    {
+        co_return accessResponse.error();
+    }
+
+    const uuids::uuid userId = caller->Owner;
 
     const std::expected<NewUserToken, Error> newTokenRequest = ParseNewUserTokenRequest(request->getBody());
     if (!newTokenRequest.has_value())
@@ -710,7 +747,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
         co_return CreateErrorResponse(drogon::k400BadRequest, newTokenRequest.error().Message);
     }
 
-    std::expected<std::string, TokenCreateError> token = co_await m_TokenStore->CreateToken(*userId, *newTokenRequest);
+    std::expected<std::string, TokenCreateError> token = co_await m_TokenStore->CreateToken(userId, *newTokenRequest);
     if (!token.has_value() && token.error() == TokenCreateError::OwnerDeleted)
     {
         co_return CreateErrorResponse(drogon::k409Conflict, "The account is being deleted, so no token can be created.");
@@ -727,7 +764,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
     const std::optional<std::string> tokenId = token.has_value() ? HashUserToken(*token) : std::nullopt;
     if (!tokenId.has_value())
     {
-        const std::string errorMessage = fmt::format("Could not create token for user '{}'", uuids::to_string(*userId));
+        const std::string errorMessage = fmt::format("Could not create token for user '{}'", uuids::to_string(userId));
         co_return CreateErrorResponse(drogon::k500InternalServerError, errorMessage);
     }
 
@@ -748,11 +785,19 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
-    std::expected<uuids::uuid, drogon::HttpResponsePtr> userId = co_await ExtractUuid(request);
-    if (!userId.has_value())
+    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::DeleteToken);
+    if (!caller.has_value())
     {
-        co_return userId.error();
+        co_return caller.error();
     }
+
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::DeleteToken);
+    if (!accessResponse.has_value() || !accessResponse.value())
+    {
+        co_return accessResponse.error();
+    }
+
+    const uuids::uuid userId = caller->Owner;
 
     static constexpr std::string_view ERROR_NOT_FOUND_MESSAGE = { "Token could not be found" };
     if (!IsUserTokenHash(tokenId))
@@ -760,7 +805,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
         co_return CreateErrorResponse(drogon::k404NotFound, ERROR_NOT_FOUND_MESSAGE);
     }
 
-    const TokenRemoveResult removeTokenResult = co_await m_TokenStore->RemoveToken(*userId, tokenId);
+    const TokenRemoveResult removeTokenResult = co_await m_TokenStore->RemoveToken(userId, tokenId);
     switch (removeTokenResult)
     {
     case TokenRemoveResult::Removed:
@@ -777,31 +822,31 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequestPtr request)
 {
-    const std::optional<std::string> sessionToken = ReadBearerToken(request->getHeader("authorization"));
-    if (!sessionToken.has_value() || !IsWellFormedToken(*sessionToken, MAX_BEARER_TOKEN_LENGTH))
-    {
-        co_return CreateUnauthorizedResponse("a valid session token is required");
-    }
-
-    std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr> userIdAndSession = co_await ExtractUuidAndSession(request);
-    if (!userIdAndSession.has_value())
-    {
-        co_return userIdAndSession.error();
-    }
-
-    const auto& [userId, session] = userIdAndSession.value();
-
-    const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(userId);
-    if (!devices)
-    {
-        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'. Account not deleted.", session->Identity.Id));
-    }
-
     // Held to the end, so that shutdown waits for the writes that follow the deletion of the identity
     const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
     if (!slot.has_value())
     {
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
+    const std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, Route::DeleteAccount);
+    if (!caller.has_value())
+    {
+        co_return caller.error();
+    }
+
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::DeleteAccount);
+    if (!accessResponse.has_value() || !accessResponse.value())
+    {
+        co_return accessResponse.error();
+    }
+
+    const uuids::uuid userId = caller->Owner;
+
+    const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(userId);
+    if (!devices)
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'. Account not deleted.", caller->IdentityId));
     }
 
     bool failedToRemoveDevice = false;
@@ -813,16 +858,16 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
 
     if (failedToRemoveDevice)
     {
-        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove one or more devices from '{}'. Account not deleted.", session->Identity.Id));
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove one or more devices from '{}'. Account not deleted.", caller->IdentityId));
     }
 
     // Before the identity, because nobody could remove the tokens afterwards and they would stay valid
     if (!co_await m_TokenStore->RemoveTokens(userId))
     {
-        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove the tokens of '{}'. Account not deleted.", session->Identity.Id));
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Failed to remove the tokens of '{}'. Account not deleted.", caller->IdentityId));
     }
 
-    const KratosResult<bool> result = m_Kratos.DeleteIdentity(session->Identity.Id);
+    const KratosResult<bool> result = m_Kratos.DeleteIdentity(caller->IdentityId);
 
     // RemoveTokens() stopped new tokens; that is lifted for an account that is kept. A 404 means that the identity is
     // already gone, so the account is not kept. A failed write does not change what happened to the account, so it does
@@ -846,58 +891,107 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
     }
 
     nlohmann::json resp;
-    resp["identity_id"] = session->Identity.Id;
+    resp["identity_id"] = caller->IdentityId;
     resp["success"] = *result;
     co_return CreateJsonResponse(*result ? drogon::k200OK : drogon::k400BadRequest, resp);
 }
 
-drogon::Task<std::expected<uuids::uuid, drogon::HttpResponsePtr>> HttpApi::ExtractUuid(drogon::HttpRequestPtr request, std::string_view userIdText)
+drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> HttpApi::Authenticate(drogon::HttpRequestPtr request, Route route, std::optional<std::string> bodyToken)
 {
-    std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr> uuidAndSession = co_await ExtractUuidAndSession(request, userIdText);
-    if (!uuidAndSession.has_value())
+    // A key belongs in the header only, and Kratos must never see one
+    const bool hasHeaderToken = ReadBearerToken(request->getHeader("authorization")).has_value();
+    if (!hasHeaderToken && bodyToken.has_value() && IsUserToken(*bodyToken))
     {
-        co_return std::unexpected(uuidAndSession.error());
+        co_return std::unexpected(CreateUnauthorizedResponse("an API key must be sent in the Authorization header, not as session_token"));
     }
 
-    co_return std::get<uuids::uuid>(*uuidAndSession);
-}
-
-drogon::Task<std::expected<std::tuple<uuids::uuid, KratosResult<KratosSession>>, drogon::HttpResponsePtr>> HttpApi::ExtractUuidAndSession(drogon::HttpRequestPtr request, std::string_view expectedUserIdText)
-{
-    const std::optional<std::string> sessionToken = ReadBearerToken(request->getHeader("authorization"));
-    if (!sessionToken.has_value() || !IsWellFormedToken(*sessionToken, MAX_BEARER_TOKEN_LENGTH))
+    const std::optional<std::string> token = ChooseSessionToken(request, bodyToken);
+    if (!token.has_value())
     {
-        co_return std::unexpected(CreateUnauthorizedResponse("a valid session token is required"));
+        co_return std::unexpected(CreateUnauthorizedResponse(SelectMissingTokenMessage(route)));
     }
 
-    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*sessionToken);
+    if (IsUserToken(*token))
+    {
+        // Refused before it is looked up, so the key does not count as used
+        if (!RulesOf(route).AcceptsKeys)
+        {
+            co_return std::unexpected(CreateUnauthorizedResponse("an API key cannot be used here; a session token is required"));
+        }
+
+        co_return co_await AuthenticateKey(*token);
+    }
+
+    const KratosResult<KratosSession> session = m_Kratos.ValidateSession(*token);
     if (!session.Success())
     {
         const std::optional<drogon::HttpStatusCode> statusCode = ToHttpStatusCode(session.Error.Code);
         co_return std::unexpected(CreateErrorResponse(statusCode ? *statusCode : drogon::k503ServiceUnavailable, SelectErrorMessage(session.Error)));
     }
 
-    if (!expectedUserIdText.empty())
+    const std::optional<uuids::uuid> owner = uuids::uuid::from_string(session->Identity.Id);
+    if (!owner.has_value())
     {
-        if (session->Identity.Id != expectedUserIdText)
+        co_return std::unexpected(CreateInvalidIdentityResponse(route));
+    }
+
+    co_return Caller{ .Owner = *owner, .Credential = std::string{ SESSION_CREDENTIAL }, .Permissions = DEFINED_TOKEN_PERMISSIONS, .IdentityId = session->Identity.Id, .SessionId = session->Id, .SessionToken = *token };
+}
+
+drogon::Task<std::expected<Caller, drogon::HttpResponsePtr>> HttpApi::AuthenticateKey(std::string key)
+{
+    const std::expected<UserToken, TokenValidationError> stored = co_await m_TokenStore->ValidateToken(std::move(key));
+    if (!stored.has_value())
+    {
+        if (stored.error() == TokenValidationError::Invalid)
         {
-            co_return std::unexpected(CreateUnauthorizedResponse("Session token doesn't match userId"));
+            co_return std::unexpected(CreateUnauthorizedResponse("the API key is not valid"));
         }
 
-        const std::optional<uuids::uuid> expectedUserId = uuids::uuid::from_string(expectedUserIdText);
-        if (!expectedUserId.has_value())
+        co_return std::unexpected(CreateErrorResponse(drogon::k503ServiceUnavailable, "the API key could not be checked; try again later"));
+    }
+
+    co_return Caller{ .Owner = stored->Owner, .Credential = stored->TokenHash, .Permissions = stored->Permissions, .IdentityId = uuids::to_string(stored->Owner) };
+}
+
+template <typename Body>
+drogon::Task<std::expected<std::pair<Caller, Body>, drogon::HttpResponsePtr>> HttpApi::AdmitDeviceRequest(drogon::HttpRequestPtr request, Route route, std::expected<Body, Error> (*parse)(std::string_view))
+{
+    const bool hasHeaderToken = ReadBearerToken(request->getHeader("authorization")).has_value();
+    std::optional<std::expected<Body, Error>> body;
+    std::optional<std::string> bodyToken;
+    if (!hasHeaderToken)
+    {
+        body = parse(request->getBody());
+        if (!body->has_value())
         {
-            co_return std::unexpected(CreateErrorResponse(drogon::k400BadRequest, "the user id must be a UUID"));
+            co_return std::unexpected(CreateErrorResponse(drogon::k400BadRequest, body->error().Message));
+        }
+        bodyToken = (*body)->SessionToken;
+    }
+
+    std::expected<Caller, drogon::HttpResponsePtr> caller = co_await Authenticate(request, route, std::move(bodyToken));
+    if (!caller.has_value())
+    {
+        co_return std::unexpected(caller.error());
+    }
+
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, route);
+    if (!accessResponse.has_value() || !accessResponse.value())
+    {
+        co_return std::unexpected(accessResponse.error());
+    }
+
+    if (!body.has_value())
+    {
+        body = parse(request->getBody());
+        if (!body->has_value())
+        {
+            co_return std::unexpected(CreateErrorResponse(drogon::k400BadRequest, body->error().Message));
         }
     }
 
-    const std::optional<uuids::uuid> sessionIdentityId = uuids::uuid::from_string(session->Identity.Id);
-    if (!sessionIdentityId.has_value())
-    {
-        co_return std::unexpected(CreateErrorResponse(drogon::k500InternalServerError, "An issue obtaining the user's ID"));
-    }
-
-    co_return std::tuple<uuids::uuid, KratosResult<KratosSession>>{ *sessionIdentityId, session };
+    co_return std::pair<Caller, Body>{ std::move(*caller), std::move(**body) };
 }
 
 drogon::Task<void> HttpApi::SendInBackground(uuids::uuid userId, SendRequest request, [[maybe_unused]] OperationLimiter::Slot slot)

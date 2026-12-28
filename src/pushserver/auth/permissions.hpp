@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 #include <utility>
 
 namespace QuikPush
@@ -24,5 +25,23 @@ enum class TokenPermission : uint16_t
  * @brief Every bit that TokenPermission defines.
  */
 constexpr uint16_t DEFINED_TOKEN_PERMISSIONS = static_cast<uint16_t>(std::to_underlying(TokenPermission::ReadAccount) | std::to_underlying(TokenPermission::WriteAccount) | std::to_underlying(TokenPermission::SendMessages));
+
+/**
+ * @brief The name of a permission, as error messages and the documentation spell it.
+ */
+[[nodiscard]] constexpr std::string_view PermissionName(TokenPermission permission)
+{
+    switch (permission)
+    {
+    case TokenPermission::ReadAccount:
+        return "ReadAccount";
+    case TokenPermission::WriteAccount:
+        return "WriteAccount";
+    case TokenPermission::SendMessages:
+        return "SendMessages";
+    }
+
+    return "unknown";
+}
 
 } // namespace QuikPush

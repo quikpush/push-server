@@ -9,8 +9,8 @@ port = 8080
 # Threads that handle requests; 0 means one per CPU core.
 threads = 0
 
-# Required but not used yet: pushes are sent with the session token of a user. At least 32 characters, for example
-# from "openssl rand -hex 32".
+# Required but not used yet: pushes are sent with a session token or an API key that a user generated.
+# At least 32 characters, for example from "openssl rand -hex 32".
 api_key = "replace-this-with-a-long-random-key"
 
 # Sends in progress beyond this number are refused with 503. The same limit applies separately to device and
