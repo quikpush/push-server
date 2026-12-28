@@ -17,6 +17,7 @@
 #include <pushserver/utils/secret.hpp>
 
 #include <drogon/utils/coroutine.h>
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 #include <stduuid/uuid.h>
@@ -25,7 +26,6 @@
 #include <algorithm>
 #include <chrono>
 #include <expected>
-#include <format>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -247,7 +247,7 @@ drogon::Task<std::expected<void, Error>> PushServer::Login()
 
     if (!IsSuccess(response))
     {
-        co_return std::unexpected(Error{ std::format("the OAuth token request was answered with HTTP {}: {}", response.Status, response.Body) });
+        co_return std::unexpected(Error{ fmt::format("the OAuth token request was answered with HTTP {}: {}", response.Status, response.Body) });
     }
 
     std::expected<nlohmann::json, Error> responseJson = ParseJsonObject(response.Body);

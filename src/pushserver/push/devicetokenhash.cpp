@@ -4,11 +4,11 @@
 
 #include <pushserver/push/devicetokenhash.hpp>
 
+#include <fmt/format.h>
 #include <openssl/evp.h>
 
 #include <array>
 #include <cstddef>
-#include <format>
 #include <string>
 
 namespace QuikPush
@@ -33,7 +33,7 @@ std::string HashDeviceToken(const std::string& deviceToken)
     std::string hash;
     for (size_t i = 0; i < HASH_PREFIX_BYTES; ++i)
     {
-        hash += std::format("{:02x}", digest.at(i));
+        hash += fmt::format("{:02x}", digest.at(i));
     }
 
     return hash;

@@ -21,6 +21,7 @@
 #include <drogon/orm/Result.h>
 #include <drogon/orm/Row.h>
 #include <drogon/utils/coroutine.h>
+#include <fmt/format.h>
 #include <stduuid/uuid.h>
 #include <tests/support/testdatabase.hpp>
 
@@ -29,7 +30,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <latch>
 #include <memory>
 #include <optional>
@@ -89,7 +89,7 @@ std::vector<std::string> Lines(const std::vector<UsageRow>& rows)
     lines.reserve(rows.size());
     for (const UsageRow& row : rows)
     {
-        lines.push_back(std::format("{} | {} | {} | {}", row.Credential, row.Route, row.Calls, row.Messages));
+        lines.push_back(fmt::format("{} | {} | {} | {}", row.Credential, row.Route, row.Calls, row.Messages));
     }
     return lines;
 }
@@ -104,15 +104,15 @@ public:
         : m_Admin(std::move(admin))
         , m_Name("quikpush_test_" + uuids::to_string(NewUserId()).substr(0, 8))
     {
-        static_cast<void>(m_Admin->execSqlSync(std::format("CREATE DATABASE {}", m_Name)));
-        static_cast<void>(m_Admin->execSqlSync(std::format("ALTER DATABASE {} SET timezone TO '{}'", m_Name, timeZone)));
+        static_cast<void>(m_Admin->execSqlSync(fmt::format("CREATE DATABASE {}", m_Name)));
+        static_cast<void>(m_Admin->execSqlSync(fmt::format("ALTER DATABASE {} SET timezone TO '{}'", m_Name, timeZone)));
     }
 
     ~TemporaryDatabase()
     {
         try
         {
-            static_cast<void>(m_Admin->execSqlSync(std::format("DROP DATABASE {} WITH (FORCE)", m_Name)));
+            static_cast<void>(m_Admin->execSqlSync(fmt::format("DROP DATABASE {} WITH (FORCE)", m_Name)));
         }
         catch (const drogon::orm::DrogonDbException& e)
         {
@@ -198,7 +198,7 @@ protected:
      */
     void EndWindow(const uuids::uuid& owner, const std::string& unit)
     {
-        const std::string updateSql = std::format("UPDATE usage_limits SET {0}_start = (date_trunc('{0}', now() AT TIME ZONE 'UTC') - INTERVAL '1 {0}') AT TIME ZONE 'UTC' WHERE owner = $1::uuid", unit);
+        const std::string updateSql = fmt::format("UPDATE usage_limits SET {0}_start = (date_trunc('{0}', now() AT TIME ZONE 'UTC') - INTERVAL '1 {0}') AT TIME ZONE 'UTC' WHERE owner = $1::uuid", unit);
         REQUIRE(m_Client->execSqlSync(updateSql, uuids::to_string(owner)).affectedRows() == 1);
     }
 
@@ -208,7 +208,7 @@ protected:
      */
     [[nodiscard]] std::chrono::seconds UntilEnd(const uuids::uuid& owner, const std::string& unit)
     {
-        const std::string selectSql = std::format("SELECT CEIL(EXTRACT(EPOCH FROM (((({0}_start AT TIME ZONE 'UTC') + INTERVAL '1 {0}') AT TIME ZONE 'UTC') - now())))::bigint AS ends_in FROM usage_limits WHERE owner = $1::uuid", unit);
+        const std::string selectSql = fmt::format("SELECT CEIL(EXTRACT(EPOCH FROM (((({0}_start AT TIME ZONE 'UTC') + INTERVAL '1 {0}') AT TIME ZONE 'UTC') - now())))::bigint AS ends_in FROM usage_limits WHERE owner = $1::uuid", unit);
         const drogon::orm::Result rows = m_Client->execSqlSync(selectSql, uuids::to_string(owner));
         REQUIRE(rows.size() == 1);
         return std::chrono::seconds(rows[0]["ends_in"].as<int64_t>());
@@ -332,7 +332,7 @@ protected:
         CHECK(refused == threadCount - freePlaces);
         CHECK(ReadCounters(owner) == expected);
         const std::string totals = isMessage ? " | 0 | 5" : " | 5 | 0";
-        const std::string key = std::format(" | {} | {}{}", SESSION, SEND, totals);
+        const std::string key = fmt::format(" | {} | {}{}", SESSION, SEND, totals);
         CHECK(History(owner) == std::vector<std::string>{ "day" + key, "hour" + key, "month" + key });
     }
 
@@ -358,7 +358,7 @@ protected:
      */
     [[nodiscard]] int64_t BucketStart(const std::string& unit, int bucketsAgo)
     {
-        const std::string selectSql = std::format("SELECT EXTRACT(EPOCH FROM ((date_trunc('{0}', now() AT TIME ZONE 'UTC') - $1::integer * INTERVAL '1 {0}') AT TIME ZONE 'UTC'))::bigint AS start_seconds", unit);
+        const std::string selectSql = fmt::format("SELECT EXTRACT(EPOCH FROM ((date_trunc('{0}', now() AT TIME ZONE 'UTC') - $1::integer * INTERVAL '1 {0}') AT TIME ZONE 'UTC'))::bigint AS start_seconds", unit);
         return m_Client->execSqlSync(selectSql, std::to_string(bucketsAgo))[0]["start_seconds"].as<int64_t>();
     }
 
@@ -969,10 +969,10 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "The history holds what the counters co
     std::vector<std::string> expected;
     for (const std::string& granularity : { std::string("day"), std::string("hour"), std::string("month") })
     {
-        expected.push_back(std::format("{} | {} | {} | 1 | 0", granularity, key, DEVICES));
-        expected.push_back(std::format("{} | {} | {} | 3 | 2", granularity, key, SEND));
-        expected.push_back(std::format("{} | {} | {} | 2 | 0", granularity, SESSION, DEVICES));
-        expected.push_back(std::format("{} | {} | {} | 1 | 1", granularity, SESSION, SEND));
+        expected.push_back(fmt::format("{} | {} | {} | 1 | 0", granularity, key, DEVICES));
+        expected.push_back(fmt::format("{} | {} | {} | 3 | 2", granularity, key, SEND));
+        expected.push_back(fmt::format("{} | {} | {} | 2 | 0", granularity, SESSION, DEVICES));
+        expected.push_back(fmt::format("{} | {} | {} | 1 | 1", granularity, SESSION, SEND));
     }
     CHECK(History(owner) == expected);
 
@@ -1078,7 +1078,7 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "The report holds what was counted, for
     CHECK(report.Current.CallsThisMonth == 3);
     CHECK(report.Current.MessagesToday == 1);
     CHECK(report.Current.MessagesThisMonth == 1);
-    CHECK(Lines(report.History) == std::vector<std::string>{ std::format("{} | {} | 1 | 1", key, SEND), std::format("{} | {} | 2 | 0", SESSION, DEVICES) });
+    CHECK(Lines(report.History) == std::vector<std::string>{ fmt::format("{} | {} | 1 | 1", key, SEND), fmt::format("{} | {} | 2 | 0", SESSION, DEVICES) });
     for (const UsageRow& row : report.History)
     {
         CHECK(Seconds(row.Start) == current);
@@ -1172,7 +1172,7 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "Windows and retention do not depend on
     const drogon::orm::Result days = m_Client->execSqlSync(
         "SELECT LEAST(EXTRACT(DOY FROM (now() AT TIME ZONE 'UTC') - INTERVAL '10 days'), 365)::integer AS first, "
         "LEAST(EXTRACT(DOY FROM (now() AT TIME ZONE 'UTC') + INTERVAL '100 days'), 365)::integer AS last");
-    const std::string timeZone = std::format("STD0DST-3,J{},J{}", days[0]["first"].as<int>(), days[0]["last"].as<int>());
+    const std::string timeZone = fmt::format("STD0DST-3,J{},J{}", days[0]["first"].as<int>(), days[0]["last"].as<int>());
     const TemporaryDatabase database(m_Client, timeZone);
     m_Options.Name = database.Name();
     m_Repository = std::make_unique<UsageRepository>(m_Options, m_Logger);

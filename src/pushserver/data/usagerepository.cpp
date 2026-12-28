@@ -17,13 +17,13 @@
 #include <drogon/orm/Result.h>
 #include <drogon/orm/Row.h>
 #include <drogon/utils/coroutine.h>
+#include <fmt/format.h>
 #include <stduuid/uuid.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -260,7 +260,7 @@ std::expected<void, Error> UsageRepository::CreateTable()
     }
     catch (const drogon::orm::DrogonDbException& e)
     {
-        return std::unexpected(Error{ std::format("could not create the usage tables: {}", e.base().what()) });
+        return std::unexpected(Error{ fmt::format("could not create the usage tables: {}", e.base().what()) });
     }
 }
 
@@ -382,7 +382,7 @@ drogon::Task<std::optional<UsageReport>> UsageRepository::FindUsage(uuids::uuid 
 
     const std::string identity = uuids::to_string(owner);
     // "C" keeps the order the same whatever the locale of the database is
-    const std::string selectSql = std::format(
+    const std::string selectSql = fmt::format(
         "SELECT EXTRACT(EPOCH FROM bucket_start)::bigint AS start_seconds, credential, route, calls, messages "
         "FROM usage_records WHERE owner = $1::uuid AND granularity = $2 AND bucket_start >= {} "
         "ORDER BY bucket_start, credential COLLATE \"C\", route COLLATE \"C\"",
@@ -452,7 +452,7 @@ drogon::Task<bool> UsageRepository::DeleteUsage(uuids::uuid owner)
 drogon::Task<bool> UsageRepository::DeleteExpiredUsage()
 {
     // One condition per granularity, each of which the usage_records_expiry index serves
-    const std::string deleteSql = std::format(
+    const std::string deleteSql = fmt::format(
         "DELETE FROM usage_records WHERE (granularity = 'hour' AND bucket_start < {}) "
         "OR (granularity = 'day' AND bucket_start < {}) OR (granularity = 'month' AND bucket_start < {})",
         OldestKeptSql(UsageGranularity::Hour), OldestKeptSql(UsageGranularity::Day), OldestKeptSql(UsageGranularity::Month));
