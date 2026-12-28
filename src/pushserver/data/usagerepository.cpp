@@ -107,7 +107,7 @@ FROM usage_limits WHERE owner = $1::uuid
 constexpr const char* LOCK_CLEANUP_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('usage cleanup', 0))";
 constexpr const char* SHARE_CLEANUP_LOCK_SQL = "SELECT pg_advisory_xact_lock_shared(hashtextextended('usage cleanup', 0))";
 
-const char* GranularityName(UsageGranularity granularity)
+std::string GranularityName(UsageGranularity granularity)
 {
     switch (granularity)
     {
@@ -400,7 +400,7 @@ drogon::Task<std::optional<UsageReport>> UsageRepository::FindUsage(uuids::uuid 
                                            .MessagesThisMonth = counters[0]["month_messages"].as<int64_t>() };
         }
 
-        const drogon::orm::Result records = co_await m_Client->execSqlCoro(selectSql, identity, std::string(GranularityName(granularity)));
+        const drogon::orm::Result records = co_await m_Client->execSqlCoro(selectSql, identity, GranularityName(granularity));
         report.History.reserve(records.size());
         for (const drogon::orm::Row& row : records)
         {
