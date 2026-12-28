@@ -52,7 +52,8 @@ struct RouteRules
 /**
  * @brief Every authenticated route, in the order of Route. The other routes are not listed.
  */
-constexpr std::array<RouteRules, ROUTE_COUNT> ROUTE_TABLE{ {
+constexpr std::array<RouteRules, ROUTE_COUNT> ROUTE_TABLE
+{ {
     { .Id = Route::ListDevices, .Name = "GET /v1/devices", .Permission = TokenPermission::ReadAccount, .AcceptsKeys = true },
     { .Id = Route::Subscribe, .Name = "PUT /v1/devices", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true },
     { .Id = Route::Unsubscribe, .Name = "DELETE /v1/devices", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true },
