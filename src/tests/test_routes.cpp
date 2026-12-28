@@ -49,7 +49,7 @@ TEST_CASE("The route table holds the rules of every authenticated route", "[rout
 
     for (const ExpectedRoute& expected : EXPECTED_ROUTES)
     {
-        const QuikPush::RouteRules& rules = QuikPush::RulesOf(expected.Id);
+        const QuikPush::RouteRule& rules = QuikPush::RulesOf(expected.Id);
         CAPTURE(expected.Name);
         CHECK(rules.Id == expected.Id);
         CHECK(rules.Name == expected.Name);
@@ -62,7 +62,7 @@ TEST_CASE("The route table holds the rules of every authenticated route", "[rout
 TEST_CASE("The route names are unique", "[routes]")
 {
     std::set<std::string_view> names;
-    for (const QuikPush::RouteRules& rules : QuikPush::ROUTE_TABLE)
+    for (const QuikPush::RouteRule& rules : QuikPush::ROUTE_TABLE)
     {
         CHECK(names.insert(rules.Name).second);
     }

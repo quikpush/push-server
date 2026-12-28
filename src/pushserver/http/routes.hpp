@@ -40,7 +40,7 @@ constexpr size_t ROUTE_COUNT = std::to_underlying(Route::Validate) + 1;
 /**
  * @brief What an authenticated route asks of its caller.
  */
-struct RouteRules
+struct RouteRule
 {
     Route Id = Route::ListDevices;
     std::string_view Name;                     // a fixed template, never the path of a request
@@ -49,10 +49,11 @@ struct RouteRules
     bool EnforcesMonthlyCalls = false; // whether the monthly call quota refuses the route
 };
 
+// clang-format off: it would join the opening braces of the table to the line above.
 /**
  * @brief Every authenticated route, in the order of Route. The other routes are not listed.
  */
-constexpr std::array<RouteRules, ROUTE_COUNT> ROUTE_TABLE
+constexpr std::array<RouteRule, ROUTE_COUNT> ROUTE_TABLE
 { {
     { .Id = Route::ListDevices, .Name = "GET /v1/devices", .Permission = TokenPermission::ReadAccount, .AcceptsKeys = true },
     { .Id = Route::Subscribe, .Name = "PUT /v1/devices", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true },
@@ -65,6 +66,7 @@ constexpr std::array<RouteRules, ROUTE_COUNT> ROUTE_TABLE
     { .Id = Route::Logout, .Name = "POST /v1/auth/logout" },
     { .Id = Route::Validate, .Name = "POST /v1/auth/validate" },
 } };
+// clang-format on
 
 /**
  * @brief Whether every entry sits at the index of its route, has a name of its own and takes keys only with a permission.
@@ -73,15 +75,15 @@ constexpr std::array<RouteRules, ROUTE_COUNT> ROUTE_TABLE
 {
     for (size_t i = 0; i < ROUTE_TABLE.size(); ++i)
     {
-        const RouteRules& rules = ROUTE_TABLE.at(i);
-        if (std::to_underlying(rules.Id) != i || rules.Name.empty() || rules.AcceptsKeys != rules.Permission.has_value())
+        const RouteRule& rule = ROUTE_TABLE.at(i);
+        if (std::to_underlying(rule.Id) != i || rule.Name.empty() || rule.AcceptsKeys != rule.Permission.has_value())
         {
             return false;
         }
 
         for (size_t j = 0; j < i; ++j)
         {
-            if (ROUTE_TABLE.at(j).Name == rules.Name)
+            if (ROUTE_TABLE.at(j).Name == rule.Name)
             {
                 return false;
             }
@@ -93,7 +95,7 @@ constexpr std::array<RouteRules, ROUTE_COUNT> ROUTE_TABLE
 
 static_assert(IsRouteTableValid(), "ROUTE_TABLE has a missing or wrong entry");
 
-[[nodiscard]] constexpr const RouteRules& RulesOf(Route route)
+[[nodiscard]] constexpr const RouteRule& RulesOf(Route route)
 {
     return ROUTE_TABLE.at(std::to_underlying(route));
 }
