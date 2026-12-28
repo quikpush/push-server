@@ -314,17 +314,17 @@ drogon::HttpResponsePtr CreateInvalidIdentityResponse(Route route)
 
 /**
  * @brief Checks that the caller has the permission that the route asks for. Sessions have every permission.
- * @return The 403 response, or nullptr when the caller may go on.
+ * @return True when access is allowed, or a 403 response when the caller is not authorized.
  */
-drogon::HttpResponsePtr CreateForbiddenResponse(const Caller& caller, Route route)
+std::expected<bool, drogon::HttpResponsePtr> ValidateCallerAccess(const Caller& caller, Route route)
 {
     const std::optional<TokenPermission> required = RulesOf(route).Permission;
     if (!required.has_value() || (caller.Permissions & std::to_underlying(*required)) != 0)
     {
-        return nullptr;
+        return true;
     }
 
-    return CreateErrorResponse(drogon::k403Forbidden, fmt::format("the API key lacks the {} permission", PermissionName(*required)));
+    return std::unexpected(CreateErrorResponse(drogon::k403Forbidden, fmt::format("the API key lacks the {} permission", PermissionName(*required))));
 }
 
 } // namespace
@@ -418,10 +418,10 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ListDevices(drogon::HttpRequestPt
         co_return caller.error();
     }
 
-    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::ListDevices);
-    if (forbidden != nullptr)
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::ListDevices);
+    if (!accessResponse.has_value() || !accessResponse.value())
     {
-        co_return forbidden;
+        co_return accessResponse.error();
     }
 
     const uuids::uuid userId = caller->Owner;
@@ -530,10 +530,10 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Send(drogon::HttpRequestPtr reque
         co_return caller.error();
     }
 
-    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::Send);
-    if (forbidden != nullptr)
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::Send);
+    if (!accessResponse.has_value() || !accessResponse.value())
     {
-        co_return forbidden;
+        co_return accessResponse.error();
     }
 
     const uuids::uuid userId = caller->Owner;
@@ -673,10 +673,10 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::GetTokens(drogon::HttpRequestPtr 
         co_return caller.error();
     }
 
-    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::GetTokens);
-    if (forbidden != nullptr)
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::GetTokens);
+    if (!accessResponse.has_value() || !accessResponse.value())
     {
-        co_return forbidden;
+        co_return accessResponse.error();
     }
 
     const uuids::uuid userId = caller->Owner;
@@ -733,10 +733,10 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateToken(drogon::HttpRequestPt
         co_return caller.error();
     }
 
-    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::CreateToken);
-    if (forbidden != nullptr)
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::CreateToken);
+    if (!accessResponse.has_value() || !accessResponse.value())
     {
-        co_return forbidden;
+        co_return accessResponse.error();
     }
 
     const uuids::uuid userId = caller->Owner;
@@ -791,10 +791,10 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
         co_return caller.error();
     }
 
-    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::DeleteToken);
-    if (forbidden != nullptr)
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::DeleteToken);
+    if (!accessResponse.has_value() || !accessResponse.value())
     {
-        co_return forbidden;
+        co_return accessResponse.error();
     }
 
     const uuids::uuid userId = caller->Owner;
@@ -835,10 +835,10 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
         co_return caller.error();
     }
 
-    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, Route::DeleteAccount);
-    if (forbidden != nullptr)
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, Route::DeleteAccount);
+    if (!accessResponse.has_value() || !accessResponse.value())
     {
-        co_return forbidden;
+        co_return accessResponse.error();
     }
 
     const uuids::uuid userId = caller->Owner;
@@ -976,10 +976,10 @@ drogon::Task<std::expected<std::pair<Caller, Body>, drogon::HttpResponsePtr>> Ht
         co_return std::unexpected(caller.error());
     }
 
-    const drogon::HttpResponsePtr forbidden = CreateForbiddenResponse(*caller, route);
-    if (forbidden != nullptr)
+    const std::expected<bool, drogon::HttpResponsePtr> accessResponse = ValidateCallerAccess(*caller, route);
+    if (!accessResponse.has_value() || !accessResponse.value())
     {
-        co_return std::unexpected(forbidden);
+        co_return std::unexpected(accessResponse.error());
     }
 
     if (!body.has_value())
