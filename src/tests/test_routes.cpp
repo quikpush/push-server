@@ -28,7 +28,7 @@ struct ExpectedRoute final
     bool EnforcesMonthlyCalls;
 };
 
-constexpr std::array<ExpectedRoute, 10> EXPECTED_ROUTES{ {
+constexpr std::array<ExpectedRoute, 11> EXPECTED_ROUTES{ {
     { .Id = Route::ListDevices, .Name = "GET /v1/devices", .Permission = TokenPermission::ReadAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::Subscribe, .Name = "PUT /v1/devices", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::Unsubscribe, .Name = "DELETE /v1/devices", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
@@ -36,6 +36,7 @@ constexpr std::array<ExpectedRoute, 10> EXPECTED_ROUTES{ {
     { .Id = Route::GetTokens, .Name = "GET /v1/auth/tokens", .Permission = TokenPermission::ReadAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::CreateToken, .Name = "POST /v1/auth/tokens", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::DeleteToken, .Name = "DELETE /v1/auth/tokens/{token-id}", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
+    { .Id = Route::GetUsage, .Name = "GET /v1/users/me/usage", .Permission = TokenPermission::ReadAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::DeleteAccount, .Name = "DELETE /v1/users/me", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::Logout, .Name = "POST /v1/auth/logout", .Permission = std::nullopt, .AcceptsKeys = false, .EnforcesMonthlyCalls = false },
     { .Id = Route::Validate, .Name = "POST /v1/auth/validate", .Permission = std::nullopt, .AcceptsKeys = false, .EnforcesMonthlyCalls = false },

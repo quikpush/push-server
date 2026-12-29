@@ -20,6 +20,7 @@ should not need a user's password or session. A user must be able to limit what 
   | `PUT /v1/devices`, `DELETE /v1/devices` | WriteAccount |
   | `POST /v1/users/{user-id}/messages` | SendMessages |
   | `GET /v1/auth/tokens` | ReadAccount |
+  | `GET /v1/users/me/usage` | ReadAccount |
   | `POST /v1/auth/tokens`, `DELETE /v1/auth/tokens/{token-id}` | WriteAccount |
   | `DELETE /v1/users/me` | WriteAccount |
 

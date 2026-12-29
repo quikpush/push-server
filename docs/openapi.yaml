@@ -436,6 +436,78 @@ paths:
         default:
           $ref: "#/components/responses/CountedError"
 
+  /v1/users/me/usage:
+    get:
+      tags: [account]
+      operationId: getUsage
+      summary: Read the plan and the usage of the user
+      description: |
+        Returns the plan of the user, its limits, what counts against them now, and the history of calls and
+        messages per credential and route. This call is counted like any other, so it is part of the answer. An
+        API key needs the ReadAccount permission. The history is kept for the current hour and the 72 before it,
+        the current day and the 33 before it, or the current month and the 12 before it, in UTC.
+      parameters:
+        - name: granularity
+          in: query
+          required: true
+          description: The size of the buckets. Spelled exactly as listed. When repeated, the last value counts.
+          schema:
+            $ref: "#/components/schemas/UsageGranularity"
+      responses:
+        "200":
+          description: The plan and the usage of the user.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Usage"
+        "400":
+          description: The `granularity` parameter is missing, empty or unknown.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: granularity must be hour, day or month
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenReadAccount"
+        "429":
+          $ref: "#/components/responses/TooManyCalls"
+        "500":
+          description: |
+            The database failed, so the usage could not be read, or the id of the session's user is not a UUID.
+            Only the first has the `X-RateLimit` headers.
+          headers:
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/RateLimitLimit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/RateLimitRemaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/RateLimitReset"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/CountedError"
+
   /v1/devices:
     get:
       tags: [devices]
@@ -1180,6 +1252,113 @@ components:
         success:
           type: boolean
           const: true
+
+    UsageGranularity:
+      type: string
+      enum: [hour, day, month]
+      description: The size of the buckets of the history, which start on the hour, at midnight or on the 1st, in UTC.
+
+    UsageLimits:
+      type: object
+      required: [calls_per_minute, calls_per_month, messages_per_day, messages_per_month]
+      properties:
+        calls_per_minute:
+          type: integer
+          format: int64
+        calls_per_month:
+          type: integer
+          format: int64
+        messages_per_day:
+          type: [integer, "null"]
+          format: int64
+          description: "`null` when the plan has no daily cap."
+        messages_per_month:
+          type: integer
+          format: int64
+
+    CurrentUsage:
+      type: object
+      required: [calls_this_month, messages_today, messages_this_month]
+      properties:
+        calls_this_month:
+          type: integer
+          format: int64
+          minimum: 0
+        messages_today:
+          type: integer
+          format: int64
+          minimum: 0
+        messages_this_month:
+          type: integer
+          format: int64
+          minimum: 0
+
+    UsageRow:
+      type: object
+      required: [start, credential, route, calls, messages]
+      properties:
+        start:
+          type: integer
+          format: int64
+          description: When the bucket started, in whole seconds since 1970-01-01 UTC.
+        credential:
+          type: string
+          pattern: "^(session|[0-9a-f]{64})$"
+          description: |
+            `session` for calls with a session token, or the `id` of the API key, as `GET /v1/auth/tokens` lists it.
+            The usage of a deleted key stays.
+        route:
+          type: string
+          description: The method and path template of the operation, such as `GET /v1/devices`.
+        calls:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The counted calls in the bucket.
+        messages:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The accepted messages in the bucket.
+
+    Usage:
+      type: object
+      required: [plan, limits, current, granularity, usage]
+      properties:
+        plan:
+          type: string
+          enum: [free, plus, pro]
+          description: The plan that is in force now.
+        limits:
+          $ref: "#/components/schemas/UsageLimits"
+        current:
+          $ref: "#/components/schemas/CurrentUsage"
+          description: What counts against the limits now. A window that has ended shows 0.
+        granularity:
+          $ref: "#/components/schemas/UsageGranularity"
+        usage:
+          type: array
+          description: Ordered by `start`, `credential` and `route`. Buckets without usage are left out.
+          items:
+            $ref: "#/components/schemas/UsageRow"
+      examples:
+        - plan: free
+          limits:
+            calls_per_minute: 60
+            calls_per_month: 100000
+            messages_per_day: 5000
+            messages_per_month: 25000
+          current:
+            calls_this_month: 1200
+            messages_today: 40
+            messages_this_month: 310
+          granularity: hour
+          usage:
+            - start: 1798300800
+              credential: session
+              route: GET /v1/devices
+              calls: 3
+              messages: 0
 
     RegisterDeviceRequest:
       type: object

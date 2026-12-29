@@ -14,6 +14,7 @@
 #include <pushserver/http/requests.hpp>
 #include <pushserver/http/routes.hpp>
 #include <pushserver/kratos/types.hpp>
+#include <pushserver/limits/planlimits.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/error.hpp>
@@ -291,6 +292,7 @@ std::string_view SelectMissingTokenMessage(Route route)
     case Route::GetTokens:
     case Route::CreateToken:
     case Route::DeleteToken:
+    case Route::GetUsage:
     case Route::DeleteAccount:
         return "a valid session token or API key is required";
     case Route::Logout:
@@ -363,15 +365,15 @@ drogon::HttpResponsePtr CreateLimitsUncheckedResponse()
 }
 
 /**
- * @brief Awaits a count of the usage store and goes on in the given event loop. The store resumes on the thread that
+ * @brief Awaits a task of the usage store and goes on in the given event loop. The store resumes on the thread that
  *        serves its database connections. A call to Kratos blocks its thread, which would there keep every other
  *        request from being counted, and the rest of a request does not belong there either.
  * @param loop The loop of the request, or nullptr to stay where the store resumed.
  */
 template <typename Result>
-drogon::Task<Result> CountAndReturnTo(trantor::EventLoop* loop, drogon::Task<Result> count)
+drogon::Task<Result> AwaitAndReturnTo(trantor::EventLoop* loop, drogon::Task<Result> task)
 {
-    Result result = co_await std::move(count);
+    Result result = co_await std::move(task);
     if (loop != nullptr)
     {
         co_await drogon::switchThreadCoro(loop);
@@ -413,6 +415,40 @@ std::expected<bool, drogon::HttpResponsePtr> ValidateCallerAccess(const Caller& 
     return std::unexpected(CreateErrorResponse(drogon::k403Forbidden, fmt::format("the API key lacks the {} permission", PermissionName(*required))));
 }
 
+/**
+ * @brief The body of GET /v1/users/me/usage.
+ */
+nlohmann::json CreateUsageBody(const UsageReport& report, UsageGranularity granularity)
+{
+    const PlanLimits& limits = LimitsOf(report.UserPlan);
+    nlohmann::json body;
+    body["plan"] = PlanName(report.UserPlan);
+    body["limits"] = { { "calls_per_minute", limits.CallsPerMinute },
+                       { "calls_per_month", limits.CallsPerMonth },
+                       { "messages_per_day", nullptr },
+                       { "messages_per_month", limits.MessagesPerMonth } };
+    if (limits.MessagesPerDay.has_value())
+    {
+        body["limits"]["messages_per_day"] = *limits.MessagesPerDay;
+    }
+    body["current"] = { { "calls_this_month", report.Current.CallsThisMonth },
+                        { "messages_today", report.Current.MessagesToday },
+                        { "messages_this_month", report.Current.MessagesThisMonth } };
+    body["granularity"] = GranularityName(granularity);
+
+    nlohmann::json rows = nlohmann::json::array();
+    for (const UsageRow& row : report.History)
+    {
+        rows.push_back({ { "start", std::chrono::duration_cast<std::chrono::seconds>(row.Start.time_since_epoch()).count() },
+                         { "credential", row.Credential },
+                         { "route", row.Route },
+                         { "calls", row.Calls },
+                         { "messages", row.Messages } });
+    }
+    body["usage"] = std::move(rows);
+    return body;
+}
+
 } // namespace
 
 HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, size_t maxPendingSends, std::shared_ptr<IPushDeviceStore> deviceStore, std::shared_ptr<ITokenStore> tokenStore, std::shared_ptr<IUsageStore> usageStore, Logger& logger, const Options& options)
@@ -425,6 +461,7 @@ HttpApi::HttpApi(std::shared_ptr<PushServer> pushServer, std::string apiKey, siz
     , m_UsageStore(std::move(usageStore))
     , m_Logger(logger)
     , m_Options(options)
+    , m_Cleanup(m_TokenStore, m_UsageStore, logger)
     , m_Kratos(options.Kratos.AdminUrl, options.Kratos.PublicUrl)
     , m_Cors(options.Server.AllowedOrigins)
 {
@@ -456,6 +493,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto getTokens = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return GetTokens(std::move(request)); };
     auto createToken = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return CreateToken(std::move(request)); };
     auto deleteToken = [this](drogon::HttpRequestPtr request, std::string tokenId) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteToken(std::move(request), std::move(tokenId)); };
+    auto getUsage = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return GetUsage(std::move(request)); };
     auto deleteAccount = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteAccount(std::move(request)); };
     auto health = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateStatusResponse(drogon::k200OK, "ok")); };
     auto openApiEnglish = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiEnglish())); };
@@ -474,6 +512,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerHandler("/v1/auth/tokens", std::move(createToken), { drogon::Post });
     app.registerHandler("/v1/auth/tokens/{token-id}", std::move(deleteToken), { drogon::Delete });
 
+    app.registerHandler("/v1/users/me/usage", std::move(getUsage), { drogon::Get });
     app.registerHandler("/v1/users/me", std::move(deleteAccount), { drogon::Delete });
     app.registerHandler("/health", std::move(health), { drogon::Get });
     app.registerHandler("/openapi.yaml", std::move(openApiEnglish), { drogon::Get });
@@ -484,11 +523,17 @@ void HttpApi::Close()
 {
     m_Sends.Close();
     m_DeviceRequests.Close();
+    m_Cleanup.Close();
 }
 
 size_t HttpApi::ActiveCount() const
 {
-    return m_Sends.ActiveCount() + m_DeviceRequests.ActiveCount();
+    return m_Sends.ActiveCount() + m_DeviceRequests.ActiveCount() + m_Cleanup.ActiveCount();
+}
+
+drogon::Task<void> HttpApi::CleanUp()
+{
+    return m_Cleanup.Run();
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::ListDevices(drogon::HttpRequestPtr request)
@@ -652,6 +697,17 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteToken(drogon::HttpRequestPt
     co_return co_await Serve(request, Route::DeleteToken, [this, &tokenId](const Caller& caller) { return DeleteCallerToken(caller, std::move(tokenId)); });
 }
 
+drogon::Task<drogon::HttpResponsePtr> HttpApi::GetUsage(drogon::HttpRequestPtr request)
+{
+    const std::optional<OperationLimiter::Slot> slot = m_DeviceRequests.TryStart();
+    if (!slot.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
+    }
+
+    co_return co_await Serve(request, Route::GetUsage, [this, &request](const Caller& caller) { return ReadCallerUsage(request, caller); });
+}
+
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequestPtr request)
 {
     // Held to the end, so that shutdown waits for the writes that follow the deletion of the identity
@@ -742,7 +798,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::SendForCaller(drogon::HttpRequest
     }
 
     // Only a valid send counts, and before the wait branch so that one in the background counts as well
-    const std::optional<MessageCount> count = co_await CountAndReturnTo(trantor::EventLoop::getEventLoopOfCurrentThread(), m_UsageStore->CountMessage(userId, caller.Credential, std::string{ RulesOf(Route::Send).Name }));
+    const std::optional<MessageCount> count = co_await AwaitAndReturnTo(trantor::EventLoop::getEventLoopOfCurrentThread(), m_UsageStore->CountMessage(userId, caller.Credential, std::string{ RulesOf(Route::Send).Name }));
     if (!count.has_value())
     {
         co_return CreateLimitsUncheckedResponse();
@@ -892,6 +948,25 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteCallerToken(Caller caller, 
     }
 }
 
+drogon::Task<drogon::HttpResponsePtr> HttpApi::ReadCallerUsage(drogon::HttpRequestPtr request, Caller caller)
+{
+    // Of a repeated parameter Drogon keeps the last value
+    const std::optional<UsageGranularity> granularity = ParseGranularity(request->getParameter("granularity"));
+    if (!granularity.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k400BadRequest, "granularity must be hour, day or month");
+    }
+
+    // A long history takes a while to write out, which must not hold up the counting of other requests
+    const std::optional<UsageReport> report = co_await AwaitAndReturnTo(trantor::EventLoop::getEventLoopOfCurrentThread(), m_UsageStore->FindUsage(caller.Owner, *granularity));
+    if (!report.has_value())
+    {
+        co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching usage for '{}'.", uuids::to_string(caller.Owner)));
+    }
+
+    co_return CreateJsonResponse(drogon::k200OK, CreateUsageBody(*report, *granularity));
+}
+
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteCallerAccount(Caller caller)
 {
     const uuids::uuid userId = caller.Owner;
@@ -1025,7 +1100,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Serve(drogon::HttpRequestPtr requ
 
     // Before every other check, so that whatever an authenticated caller is answered with counts
     const RouteRule& rules = RulesOf(route);
-    const std::optional<CallCount> count = co_await CountAndReturnTo(requestLoop, m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, rules.EnforcesMonthlyCalls));
+    const std::optional<CallCount> count = co_await AwaitAndReturnTo(requestLoop, m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, rules.EnforcesMonthlyCalls));
     if (!count.has_value())
     {
         co_return CreateLimitsUncheckedResponse();

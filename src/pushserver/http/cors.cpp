@@ -28,7 +28,7 @@ struct CorsRoute final
 };
 
 // Only what a website needs. Devices (except GET) are left out on purpose.
-constexpr std::array<CorsRoute, 8> CORS_ROUTES{ {
+constexpr std::array<CorsRoute, 9> CORS_ROUTES{ {
     { .Path = "/v1/devices", .Method = "GET" },
     { .Path = "/v1/auth/login", .Method = "POST" },
     { .Path = "/v1/auth/logout", .Method = "POST" },
@@ -37,6 +37,7 @@ constexpr std::array<CorsRoute, 8> CORS_ROUTES{ {
     { .Path = "/v1/auth/tokens", .Method = "GET" },
     { .Path = "/v1/auth/tokens", .Method = "POST" },
     { .Path = "/v1/users/me", .Method = "DELETE" },
+    { .Path = "/v1/users/me/usage", .Method = "GET" },
 } };
 
 // Its path holds a user id, so it cannot be looked up in the list above

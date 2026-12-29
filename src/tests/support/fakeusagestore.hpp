@@ -12,7 +12,9 @@
 #include <trantor/net/EventLoop.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -63,7 +65,7 @@ public:
     [[nodiscard]] drogon::Task<std::optional<MessageCount>> CountMessage(uuids::uuid owner, std::string credential, std::string route) override;
     [[nodiscard]] drogon::Task<std::optional<UsageReport>> FindUsage(uuids::uuid owner, UsageGranularity granularity) override;
     [[nodiscard]] drogon::Task<bool> DeleteUsage(uuids::uuid owner) override;
-    [[nodiscard]] drogon::Task<bool> DeleteExpiredUsage() override;
+    [[nodiscard]] drogon::Task<std::optional<ExpiredUsageBatch>> DeleteExpiredUsage() override;
 
     /**
      * @brief Gives a user a plan. A user without one has Free.
@@ -82,9 +84,10 @@ public:
     void SetCountCallFails(bool fails);
 
     /**
-     * @brief Makes CountCall() and CountMessage() resume their caller on the given loop, as a database client does. It must outlive the calls.
+     * @brief Makes CountCall(), CountMessage() and FindUsage() resume their caller on the given loop, as a database
+     *        client does. It must outlive the calls.
      */
-    void SetCountLoop(trantor::EventLoop* loop);
+    void SetResumeLoop(trantor::EventLoop* loop);
 
     /**
      * @brief Makes CountMessage() fail from now on.
@@ -105,6 +108,31 @@ public:
      * @brief Makes DeleteExpiredUsage() fail from now on.
      */
     void SetDeleteExpiredUsageFails(bool fails);
+
+    /**
+     * @brief Makes DeleteUsage() fail for this user from now on.
+     */
+    void SetDeleteUsageFailsFor(uuids::uuid owner);
+
+    /**
+     * @brief Calls this at the start of every DeleteUsage().
+     */
+    void SetOnDeleteUsage(std::function<void(uuids::uuid)> onDelete);
+
+    /**
+     * @brief Makes the next DeleteExpiredUsage() calls report a full batch of 1 record, this many times.
+     */
+    void SetExpiredBatches(size_t batches);
+
+    /**
+     * @brief Calls this at the start of every DeleteExpiredUsage().
+     */
+    void SetOnDeleteExpiredUsage(std::function<void()> onDelete);
+
+    /**
+     * @brief How often DeleteExpiredUsage() was called.
+     */
+    [[nodiscard]] size_t DeleteExpiredCallCount() const;
 
     /**
      * @brief Replaces the history that FindUsage() returns for a user, in the given order.
@@ -133,13 +161,18 @@ private:
     [[nodiscard]] const PlanLimits& LimitsFor(const uuids::uuid& owner) const;
 
     mutable std::mutex m_Lock; // guards everything below
-    trantor::EventLoop* m_CountLoop = nullptr;
+    trantor::EventLoop* m_ResumeLoop = nullptr;
     bool m_ReadsFail = false;
     bool m_CountCallFails = false;
     bool m_CountMessageFails = false;
     bool m_FindUsageFails = false;
     bool m_DeleteUsageFails = false;
     bool m_DeleteExpiredUsageFails = false;
+    size_t m_ExpiredBatches = 0;
+    size_t m_DeleteExpiredCallCount = 0;
+    std::function<void()> m_OnDeleteExpiredUsage;
+    std::function<void(uuids::uuid)> m_OnDeleteUsage;
+    std::set<uuids::uuid> m_DeleteUsageFailures;
     std::map<uuids::uuid, Plan> m_Plans;
     std::map<uuids::uuid, FakeUsageCounters> m_Counters;
     std::map<std::tuple<uuids::uuid, std::string, std::string>, FakeUsageRecord> m_Records; // by owner, credential and route

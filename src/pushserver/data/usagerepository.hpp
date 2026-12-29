@@ -10,6 +10,7 @@
 
 #include <drogon/orm/DbClient.h>
 
+#include <cstddef>
 #include <expected>
 #include <optional>
 #include <string>
@@ -18,6 +19,11 @@ namespace QuikPush
 {
 
 class Logger;
+
+/**
+ * @brief How many records one call of UsageRepository::DeleteExpiredUsage() deletes at most.
+ */
+constexpr size_t EXPIRED_USAGE_BATCH_SIZE = 10'000;
 
 /**
  * @brief IUsageStore backed by the user_plans, usage_limits and usage_records tables in Postgres.
@@ -31,8 +37,9 @@ public:
      * @brief Starts connecting in the background; call CreateTable() before any other method.
      * @param options The database settings.
      * @param logger Must outlive the repository.
+     * @param expiredBatchSize How many records DeleteExpiredUsage() deletes at most, at least 1.
      */
-    UsageRepository(const Options::DatabaseConfig& options, Logger& logger);
+    UsageRepository(const Options::DatabaseConfig& options, Logger& logger, size_t expiredBatchSize = EXPIRED_USAGE_BATCH_SIZE);
     ~UsageRepository() override;
 
     UsageRepository(const UsageRepository&) = delete;
@@ -52,11 +59,12 @@ public:
     [[nodiscard]] drogon::Task<std::optional<MessageCount>> CountMessage(uuids::uuid owner, std::string credential, std::string route) override;
     [[nodiscard]] drogon::Task<std::optional<UsageReport>> FindUsage(uuids::uuid owner, UsageGranularity granularity) override;
     [[nodiscard]] drogon::Task<bool> DeleteUsage(uuids::uuid owner) override;
-    [[nodiscard]] drogon::Task<bool> DeleteExpiredUsage() override;
+    [[nodiscard]] drogon::Task<std::optional<ExpiredUsageBatch>> DeleteExpiredUsage() override;
 
 private:
     drogon::orm::DbClientPtr m_Client;
     Logger& m_Logger;
+    size_t m_ExpiredBatchSize;
 };
 
 } // namespace QuikPush

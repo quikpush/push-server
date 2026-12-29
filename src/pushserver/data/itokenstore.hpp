@@ -26,6 +26,12 @@ namespace QuikPush
 constexpr size_t MAX_TOKENS_PER_USER = 100;
 
 /**
+ * @brief How long the mark of ITokenStore::RemoveTokens() stays before the cleanup may remove it. Long enough that
+ *        requests which were in progress when the account was deleted have finished.
+ */
+constexpr std::chrono::hours DELETION_MARK_LIFETIME{ 1 };
+
+/**
  * @brief One stored token. The token itself is not kept, only its hash.
  */
 struct UserToken
@@ -131,6 +137,28 @@ public:
      * @return Whether it worked. On false nothing was changed.
      */
     [[nodiscard]] virtual drogon::Task<bool> CompleteOwnerDeletion(uuids::uuid owner) = 0;
+
+    /**
+     * @brief Finds users whose deletion was completed more than DELETION_MARK_LIFETIME ago, by the store's clock. One
+     *        call gives only so many, ordered by id.
+     * @param after Only ids after this one are given; pass the last one of the previous call to get the next ones.
+     * @return The ids, empty when there are no more, or std::nullopt when the store could not be read.
+     */
+    [[nodiscard]] virtual drogon::Task<std::optional<std::vector<uuids::uuid>>> FindCompletedDeletions(std::optional<uuids::uuid> after) = 0;
+
+    /**
+     * @brief Removes the mark of a user whose deletion was completed more than DELETION_MARK_LIFETIME ago. The age is
+     *        checked again while removing, because a new deletion may have refreshed the mark.
+     * @return How many marks were removed, 0 or 1, or std::nullopt when the store failed.
+     */
+    [[nodiscard]] virtual drogon::Task<std::optional<size_t>> RemoveCompletedDeletion(uuids::uuid owner) = 0;
+
+    /**
+     * @brief Removes the marks of all deletions that started more than DELETION_MARK_LIFETIME ago and were never
+     *        completed or cancelled, so that those users can create tokens again.
+     * @return How many marks were removed, or std::nullopt when the store failed.
+     */
+    [[nodiscard]] virtual drogon::Task<std::optional<size_t>> RemoveUnfinishedDeletions() = 0;
 };
 
 } // namespace QuikPush

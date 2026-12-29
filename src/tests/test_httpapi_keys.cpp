@@ -102,6 +102,7 @@ constexpr Endpoint SEND{ .Id = Route::Send, .Name = "POST messages", .Permission
 constexpr Endpoint GET_TOKENS{ .Id = Route::GetTokens, .Name = "GET tokens", .Permission = TokenPermission::ReadAccount };
 constexpr Endpoint CREATE_TOKEN{ .Id = Route::CreateToken, .Name = "POST tokens", .Permission = TokenPermission::WriteAccount, .Success = drogon::k201Created };
 constexpr Endpoint DELETE_TOKEN{ .Id = Route::DeleteToken, .Name = "DELETE token", .Permission = TokenPermission::WriteAccount, .Success = drogon::k204NoContent };
+constexpr Endpoint GET_USAGE{ .Id = Route::GetUsage, .Name = "GET usage", .Permission = TokenPermission::ReadAccount };
 constexpr Endpoint DELETE_ACCOUNT{ .Id = Route::DeleteAccount, .Name = "DELETE account", .Permission = TokenPermission::WriteAccount };
 constexpr Endpoint LOGOUT{ .Id = Route::Logout, .Name = "POST logout" };
 constexpr Endpoint VALIDATE{ .Id = Route::Validate, .Name = "POST validate" };
@@ -211,6 +212,8 @@ protected:
             return drogon::sync_wait(m_Api.CreateToken(CreateRequest(body.value_or(CREATE_TOKEN_BODY), bearerToken)));
         case Route::DeleteToken:
             return drogon::sync_wait(m_Api.DeleteToken(CreateRequest(body.value_or(""), bearerToken), TargetTokenId()));
+        case Route::GetUsage:
+            return CallUsage(bearerToken, "hour");
         case Route::DeleteAccount:
             return drogon::sync_wait(m_Api.DeleteAccount(CreateRequest(body.value_or(""), bearerToken)));
         case Route::Logout:
@@ -220,6 +223,16 @@ protected:
         }
 
         return nullptr;
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr CallUsage(const std::string& bearerToken, const std::optional<std::string>& granularity)
+    {
+        const drogon::HttpRequestPtr request = CreateRequest("", bearerToken);
+        if (granularity.has_value())
+        {
+            request->setParameter("granularity", *granularity);
+        }
+        return drogon::sync_wait(m_Api.GetUsage(request));
     }
 
     [[nodiscard]] static std::string Header(const drogon::HttpResponsePtr& response, const std::string& name)
@@ -392,7 +405,7 @@ std::string_view ExpectedUnauthorizedText(const Endpoint& endpoint, Credential c
 
 TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint takes exactly the credentials that may use it", "[http]")
 {
-    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     const Credential credential = GENERATE(Credential::None, Credential::Session, Credential::ReadKey, Credential::WriteKey, Credential::SendKey, Credential::KeyWithoutBits, Credential::ExpiredKey, Credential::UnknownKey);
     CAPTURE(endpoint.Name, static_cast<int>(credential));
     const std::string bearerToken = CreateCredential(credential);
@@ -426,7 +439,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint takes exactly th
 
 TEST_CASE_METHOD(HttpKeysFixture, "A key gets 503 and nothing changes when the token store fails", "[http]")
 {
-    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT);
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT);
     CAPTURE(endpoint.Name);
     const std::string key = CreateKey(m_AliceId, "caller", DEFINED_TOKEN_PERMISSIONS);
     const State before = ReadState();
@@ -576,7 +589,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A WriteAccount key deletes its user's account
 
 TEST_CASE_METHOD(HttpKeysFixture, "A session whose identity id is not a UUID gets 500 where no 400 is documented", "[http]")
 {
-    const Endpoint endpoint = GENERATE(SEND, LOGOUT, VALIDATE);
+    const Endpoint endpoint = GENERATE(SEND, GET_USAGE, LOGOUT, VALIDATE);
     CAPTURE(endpoint.Name);
     m_Kratos.AddSession(LEGACY_TOKEN, "not-a-uuid");
 
@@ -618,6 +631,8 @@ std::string ExpectedTemplate(Route route)
         return "POST /v1/auth/tokens";
     case Route::DeleteToken:
         return "DELETE /v1/auth/tokens/{token-id}";
+    case Route::GetUsage:
+        return "GET /v1/users/me/usage";
     case Route::DeleteAccount:
         return "DELETE /v1/users/me";
     case Route::Logout:
@@ -641,7 +656,7 @@ bool TakesCredential(const Endpoint& endpoint, bool isKey)
 
 TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint answers 429 at the per-minute limit and does nothing", "[http]")
 {
-    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     const bool isKey = GENERATE(false, true);
     if (!TakesCredential(endpoint, isKey))
     {
@@ -666,7 +681,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint answers 429 at t
 
 TEST_CASE_METHOD(HttpKeysFixture, "The monthly call quota refuses only the send, and the other calls are still counted", "[http]")
 {
-    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     CAPTURE(endpoint.Name);
     // Deleting the account would otherwise take the count with it
     m_UsageStore->SetDeleteUsageFails(true);
@@ -694,7 +709,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "The monthly call quota refuses only the send,
 
 TEST_CASE_METHOD(HttpKeysFixture, "A call is counted under its route template and its credential", "[http]")
 {
-    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     const bool isKey = GENERATE(false, true);
     if (!TakesCredential(endpoint, isKey))
     {
@@ -763,6 +778,19 @@ TEST_CASE_METHOD(HttpKeysFixture, "A call that is refused after authentication i
         m_Store->SetFindFails(true);
         response = Call(route, ALICE_TOKEN);
     }
+    SECTION("an unknown granularity")
+    {
+        status = drogon::k400BadRequest;
+        route = Route::GetUsage;
+        response = CallUsage(ALICE_TOKEN, "week");
+    }
+    SECTION("a failed usage read")
+    {
+        status = drogon::k500InternalServerError;
+        route = Route::GetUsage;
+        m_UsageStore->SetFindUsageFails(true);
+        response = Call(route, ALICE_TOKEN);
+    }
 
     CHECK(response->getStatusCode() == status);
     CHECK(Header(response, "X-RateLimit-Limit") == "60");
@@ -782,7 +810,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A send in the background has the headers", "[
 
 TEST_CASE_METHOD(HttpKeysFixture, "A request that fails authentication is not counted and has no headers", "[http]")
 {
-    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     const Credential credential = GENERATE(Credential::None, Credential::ExpiredKey, Credential::UnknownKey);
     CAPTURE(endpoint.Name, static_cast<int>(credential));
 
@@ -795,7 +823,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A request that fails authentication is not co
 
 TEST_CASE_METHOD(HttpKeysFixture, "A request that cannot be authenticated has no headers", "[http]")
 {
-    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     CAPTURE(endpoint.Name);
     m_Kratos.SetUnavailable(true);
 
@@ -808,7 +836,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A request that cannot be authenticated has no
 
 TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint answers 503 and does nothing when the call cannot be counted", "[http]")
 {
-    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     const bool isKey = GENERATE(false, true);
     if (!TakesCredential(endpoint, isKey))
     {
@@ -828,22 +856,26 @@ TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint answers 503 and 
     CHECK(m_Api.ActiveCount() == 0);
 }
 
-TEST_CASE_METHOD(HttpKeysFixture, "A request goes on in its own event loop after it was counted", "[http]")
+TEST_CASE_METHOD(HttpKeysFixture, "A request goes on in its own event loop after the usage store answered", "[http]")
 {
-    // Otherwise a slow call to Kratos would block the thread that counts everyone's requests
+    // Otherwise a slow call to Kratos, or writing out a long history, would block the thread that counts everyone's
+    // requests. Neither route does anything after its last call to the store that could change the thread again.
+    const bool isUsage = GENERATE(false, true);
+    CAPTURE(isUsage);
     trantor::EventLoopThreadPool loops(2, "TestLoops");
     loops.start();
     trantor::EventLoop* const requestLoop = loops.getNextLoop();
     trantor::EventLoop* const storeLoop = loops.getNextLoop();
     REQUIRE(requestLoop != storeLoop);
-    m_UsageStore->SetCountLoop(storeLoop);
+    m_UsageStore->SetResumeLoop(storeLoop);
     drogon::HttpResponsePtr response;
     std::promise<trantor::EventLoop*> resumed;
 
-    // Validate() does nothing after the count that could change the thread again
     requestLoop->queueInLoop([&] {
         drogon::async_run([&]() -> drogon::Task<void> {
-            response = co_await m_Api.Validate(CreateRequest("", ALICE_TOKEN));
+            const drogon::HttpRequestPtr request = CreateRequest("", ALICE_TOKEN);
+            request->setParameter("granularity", "hour");
+            response = co_await (isUsage ? m_Api.GetUsage(request) : m_Api.Validate(request));
             resumed.set_value(trantor::EventLoop::getEventLoopOfCurrentThread());
         });
     });
@@ -939,7 +971,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "Plus and Pro have no daily message cap", "[ht
 
 TEST_CASE_METHOD(HttpKeysFixture, "The message limits do not block the other endpoints", "[http]")
 {
-    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     CAPTURE(endpoint.Name);
     m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .DayMessages = FREE_LIMITS.MessagesPerDay.value(), .MonthMessages = FREE_LIMITS.MessagesPerMonth });
 
@@ -1139,7 +1171,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A send goes on in its own event loop after it
     trantor::EventLoop* const requestLoop = loops.getNextLoop();
     trantor::EventLoop* const storeLoop = loops.getNextLoop();
     REQUIRE(requestLoop != storeLoop);
-    m_UsageStore->SetCountLoop(storeLoop);
+    m_UsageStore->SetResumeLoop(storeLoop);
     drogon::HttpResponsePtr response;
     std::promise<trantor::EventLoop*> resumed;
 
@@ -1152,6 +1184,121 @@ TEST_CASE_METHOD(HttpKeysFixture, "A send goes on in its own event loop after it
 
     CHECK(resumed.get_future().get() == requestLoop);
     CHECK(response->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
+}
+
+namespace
+{
+
+// 2026-12-27 00:00:00 UTC
+constexpr int64_t USAGE_START = 1798329600;
+
+UsageRow Row(int64_t start, const std::string& credential, const std::string& route, int64_t calls, int64_t messages)
+{
+    return UsageRow{ .Start = std::chrono::system_clock::time_point(std::chrono::seconds(start)), .Credential = credential, .Route = route, .Calls = calls, .Messages = messages };
+}
+
+} // namespace
+
+TEST_CASE_METHOD(HttpKeysFixture, "The usage shows the plan, its limits, the current counts and the history", "[http]")
+{
+    const std::string granularity = GENERATE(as<std::string>{}, "hour", "day", "month");
+    const Plan plan = GENERATE(Plan::Free, Plan::Plus, Plan::Pro);
+    CAPTURE(granularity, static_cast<int>(plan));
+    const std::string keyHash(64, 'a');
+    // Not in the order of start, credential or route, so that sorting again would show
+    const std::vector<UsageRow> rows{ Row(USAGE_START + 3600, "session", "GET /v1/devices", 3, 0),
+                                      Row(USAGE_START, keyHash, SEND_TEMPLATE, 2, 1),
+                                      Row(USAGE_START, "session", "PUT /v1/devices", 1, 0) };
+    m_UsageStore->SetPlan(m_AliceId, plan);
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .DayMessages = 40, .MonthCalls = 1200, .MonthMessages = 310 });
+    m_UsageStore->SetHistory(m_AliceId, ParseGranularity(granularity).value(), rows);
+
+    const drogon::HttpResponsePtr response = CallUsage(ALICE_TOKEN, granularity);
+
+    nlohmann::json limits;
+    std::string planName;
+    switch (plan)
+    {
+    case Plan::Free:
+        planName = "free";
+        limits = { { "calls_per_minute", 60 }, { "calls_per_month", 100000 }, { "messages_per_day", 5000 }, { "messages_per_month", 25000 } };
+        break;
+    case Plan::Plus:
+        planName = "plus";
+        limits = { { "calls_per_minute", 300 }, { "calls_per_month", 1000000 }, { "messages_per_day", nullptr }, { "messages_per_month", 250000 } };
+        break;
+    case Plan::Pro:
+        planName = "pro";
+        limits = { { "calls_per_minute", 1200 }, { "calls_per_month", 10000000 }, { "messages_per_day", nullptr }, { "messages_per_month", 2000000 } };
+        break;
+    }
+    // This call is counted before the usage is read
+    const nlohmann::json expected = {
+        { "plan", planName },
+        { "limits", limits },
+        { "current", { { "calls_this_month", 1201 }, { "messages_today", 40 }, { "messages_this_month", 310 } } },
+        { "granularity", granularity },
+        { "usage", { { { "start", USAGE_START + 3600 }, { "credential", "session" }, { "route", "GET /v1/devices" }, { "calls", 3 }, { "messages", 0 } }, { { "start", USAGE_START }, { "credential", keyHash }, { "route", SEND_TEMPLATE }, { "calls", 2 }, { "messages", 1 } }, { { "start", USAGE_START }, { "credential", "session" }, { "route", "PUT /v1/devices" }, { "calls", 1 }, { "messages", 0 } } } }
+    };
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(nlohmann::json::parse(response->getBody()) == expected);
+    CHECK(Header(response, "Cache-Control").empty());
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A user without usage gets an empty history", "[http]")
+{
+    const drogon::HttpResponsePtr response = CallUsage(ALICE_TOKEN, "day");
+
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(nlohmann::json::parse(response->getBody()).at("usage") == nlohmann::json::array());
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A missing or unknown granularity is refused", "[http]")
+{
+    const std::optional<std::string> granularity = GENERATE(as<std::optional<std::string>>{}, std::nullopt, "", "week", "HOUR", "Day", "months", " hour", "hour ", "hour,day");
+    CAPTURE(granularity.value_or("(missing)"));
+
+    const drogon::HttpResponsePtr response = CallUsage(ALICE_TOKEN, granularity);
+
+    CHECK(response->getStatusCode() == drogon::k400BadRequest);
+    CHECK(ErrorText(response) == "granularity must be hour, day or month");
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The granularity is checked after authentication, counting and permission", "[http]")
+{
+    CHECK(CallUsage("", std::nullopt)->getStatusCode() == drogon::k401Unauthorized);
+    CHECK(CallUsage(CreateKey(m_AliceId, "lacking", 0), std::nullopt)->getStatusCode() == drogon::k403Forbidden);
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MinuteCalls = FREE_LIMITS.CallsPerMinute });
+    CHECK(CallUsage(ALICE_TOKEN, std::nullopt)->getStatusCode() == drogon::k429TooManyRequests);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "A failed usage read answers 500", "[http]")
+{
+    m_UsageStore->SetFindUsageFails(true);
+
+    const drogon::HttpResponsePtr response = CallUsage(ALICE_TOKEN, "hour");
+
+    CHECK(response->getStatusCode() == drogon::k500InternalServerError);
+    CHECK(ErrorText(response) == std::string("Error fetching usage for '") + ALICE + "'.");
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The usage is only that of the caller's user", "[http]")
+{
+    m_UsageStore->SetHistory(m_AliceId, UsageGranularity::Hour, { Row(USAGE_START, "session", "GET /v1/devices", 3, 0) });
+    m_UsageStore->SetHistory(m_BobId, UsageGranularity::Hour, { Row(USAGE_START, "session", "PUT /v1/devices", 7, 0) });
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MonthCalls = 100 });
+    const std::string key = CreateKey(m_BobId, "caller", std::to_underlying(TokenPermission::ReadAccount));
+    const drogon::HttpRequestPtr request = CreateRequest("", key);
+    request->setParameter("granularity", "hour");
+    request->setParameter("user_id", ALICE);
+
+    const drogon::HttpResponsePtr response = drogon::sync_wait(m_Api.GetUsage(request));
+
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    const nlohmann::json body = nlohmann::json::parse(response->getBody());
+    REQUIRE(body.at("usage").size() == 1);
+    CHECK(body.at("usage").at(0).at("route") == "PUT /v1/devices");
+    CHECK(body.at("current").at("calls_this_month") == 1);
 }
 
 } // namespace QuikPush::Tests

@@ -96,7 +96,7 @@ TEST_CASE("The French OpenAPI description has the same structure as the English 
     CheckSameStructure(english, french, "", tags);
 }
 
-TEST_CASE("The OpenAPI descriptions describe the token endpoints", "[openapi]")
+TEST_CASE("The OpenAPI descriptions describe the token and usage endpoints", "[openapi]")
 {
     for (const std::string_view document : { OpenApiEnglish(), OpenApiFrench() })
     {
@@ -105,6 +105,7 @@ TEST_CASE("The OpenAPI descriptions describe the token endpoints", "[openapi]")
         CHECK(paths["/v1/auth/tokens"]["get"].IsDefined());
         CHECK(paths["/v1/auth/tokens"]["post"].IsDefined());
         CHECK(paths["/v1/auth/tokens/{token-id}"]["delete"].IsDefined());
+        CHECK(paths["/v1/users/me/usage"]["get"].IsDefined());
     }
 }
 

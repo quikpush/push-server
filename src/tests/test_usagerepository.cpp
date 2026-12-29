@@ -25,6 +25,7 @@
 #include <stduuid/uuid.h>
 #include <tests/support/testdatabase.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -131,6 +132,20 @@ private:
     drogon::orm::DbClientPtr m_Admin;
     std::string m_Name;
 };
+
+/**
+ * @brief Runs the cleanup batch by batch until nothing is left, as StorageCleanup does.
+ */
+[[nodiscard]] bool RemoveAllExpired(UsageRepository& repository)
+{
+    std::optional<ExpiredUsageBatch> batch;
+    do
+    {
+        batch = drogon::sync_wait(repository.DeleteExpiredUsage());
+    } while (batch.has_value() && batch->MayHaveMore);
+
+    return batch.has_value();
+}
 
 class UsageRepositoryFixture
 {
@@ -351,7 +366,7 @@ protected:
 
     [[nodiscard]] bool Cleanup()
     {
-        return drogon::sync_wait(m_Repository->DeleteExpiredUsage());
+        return RemoveAllExpired(*m_Repository);
     }
 
     /**
@@ -1313,7 +1328,7 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "Several instances can clean up at once
         {
             threads.emplace_back([&start, &succeeded, repository = instance.get()] {
                 start.arrive_and_wait();
-                succeeded += drogon::sync_wait(repository->DeleteExpiredUsage()) ? 1 : 0;
+                succeeded += RemoveAllExpired(*repository) ? 1 : 0;
             });
         }
     }
@@ -1372,6 +1387,63 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "Cleanup fails while the history is blo
     CHECK(Cleanup());
 }
 
+TEST_CASE_METHOD(UsageRepositoryFixture, "One cleanup call deletes at most one batch and says whether more may be left", "[database]")
+{
+    constexpr size_t batchSize = 10;
+    const size_t expired = GENERATE(size_t{ 0 }, size_t{ 9 }, size_t{ 10 }, size_t{ 11 }, size_t{ 25 });
+    CAPTURE(expired);
+
+    // A database of its own, because a call deletes the old rows of every user, which would spoil the counts
+    const TemporaryDatabase database(m_Client, "UTC");
+    m_Options.Name = database.Name();
+    UsageRepository repository(m_Options, m_Logger, batchSize);
+    REQUIRE(repository.CreateTable().has_value());
+    const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+    const uuids::uuid owner = NewUserId();
+    // Old rows of all three granularities, and one of each that is kept
+    static_cast<void>(client->execSqlSync(
+        "INSERT INTO usage_records SELECT $1::uuid, (ARRAY['hour', 'day', 'month'])[1 + i % 3], now() - INTERVAL '3 years' - i * INTERVAL '1 hour', 'session', 'r', 1, 0 "
+        "FROM generate_series(1, $2::integer) AS i",
+        uuids::to_string(owner), std::to_string(expired)));
+    static_cast<void>(client->execSqlSync(
+        "INSERT INTO usage_records SELECT $1::uuid, g, date_trunc(g, now(), 'UTC'), 'session', 'r', 1, 0 FROM unnest(ARRAY['hour', 'day', 'month']) AS g",
+        uuids::to_string(owner)));
+    const auto countRows = [&] { return client->execSqlSync("SELECT count(*) FROM usage_records")[0][0].as<size_t>(); };
+
+    size_t left = expired;
+    std::optional<ExpiredUsageBatch> batch;
+    do
+    {
+        batch = drogon::sync_wait(repository.DeleteExpiredUsage());
+        REQUIRE(batch.has_value());
+        const size_t expected = std::min(left, batchSize);
+        CHECK(batch->Deleted == expected);
+        CHECK(batch->MayHaveMore == (expected == batchSize));
+        left -= expected;
+        CHECK(countRows() == left + 3);
+    } while (batch->MayHaveMore);
+
+    CHECK(left == 0);
+    client->closeAll();
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "Every cleanup batch takes turns with deletions", "[database]")
+{
+    std::optional<ExpiredUsageBatch> batch;
+    std::jthread cleanup;
+    {
+        const std::shared_ptr<drogon::orm::Transaction> deletion = m_Client->newTransaction();
+        const std::string backend = deletion->execSqlSync("SELECT pg_backend_pid()")[0][0].as<std::string>();
+        static_cast<void>(deletion->execSqlSync("SELECT pg_advisory_xact_lock_shared(hashtextextended('usage cleanup', 0))"));
+        cleanup = std::jthread([&] { batch = drogon::sync_wait(m_Repository->DeleteExpiredUsage()); });
+
+        CHECK(WaitUntilBlocking(backend));
+    }
+    cleanup.join();
+
+    CHECK(batch.has_value());
+}
+
 TEST_CASE("Reading, deleting and cleaning up fail when the database cannot be reached", "[database]")
 {
     Logger logger(LogLevel::Fatal);
@@ -1379,7 +1451,7 @@ TEST_CASE("Reading, deleting and cleaning up fail when the database cannot be re
 
     CHECK_FALSE(drogon::sync_wait(repository.FindUsage(NewUserId(), UsageGranularity::Hour)).has_value());
     CHECK_FALSE(drogon::sync_wait(repository.DeleteUsage(NewUserId())));
-    CHECK_FALSE(drogon::sync_wait(repository.DeleteExpiredUsage()));
+    CHECK_FALSE(drogon::sync_wait(repository.DeleteExpiredUsage()).has_value());
 }
 
 } // namespace QuikPush::Tests

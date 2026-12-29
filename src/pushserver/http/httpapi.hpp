@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <pushserver/data/storagecleanup.hpp>
 #include <pushserver/http/cors.hpp>
 #include <pushserver/http/requests.hpp>
 #include <pushserver/http/routes.hpp>
@@ -77,14 +78,20 @@ public:
     void Register(drogon::HttpAppFramework& app);
 
     /**
-     * @brief Refuses new work with 503 from now on; the work in progress goes on.
+     * @brief Refuses new work with 503 from now on; the work in progress goes on, except that a cleanup stops after the
+     *        step it is in.
      */
     void Close();
 
     /**
-     * @brief How many authenticated requests and sends are in progress.
+     * @brief How many authenticated requests, sends and cleanups are in progress.
      */
     [[nodiscard]] size_t ActiveCount() const;
+
+    /**
+     * @brief Removes what is stored longer than needed; see StorageCleanup::Run().
+     */
+    [[nodiscard]] drogon::Task<void> CleanUp();
 
     /**
      * @brief GET /v1/devices
@@ -142,6 +149,11 @@ public:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteToken(drogon::HttpRequestPtr request, std::string tokenId);
 
     /**
+     * @brief GET /v1/users/me/usage?granularity=hour|day|month. Its times are in seconds since the epoch.
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> GetUsage(drogon::HttpRequestPtr request);
+
+    /**
      * @brief DELETE /v1/users/me
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
@@ -190,6 +202,7 @@ private:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ListCallerTokens(Caller caller);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> CreateCallerToken(drogon::HttpRequestPtr request, Caller caller);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteCallerToken(Caller caller, std::string tokenId);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ReadCallerUsage(drogon::HttpRequestPtr request, Caller caller);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteCallerAccount(Caller caller);
 
     /**
@@ -206,6 +219,7 @@ private:
     std::shared_ptr<IUsageStore> m_UsageStore;
     Logger& m_Logger;
     const Options& m_Options;
+    StorageCleanup m_Cleanup;
 
     KratosClient m_Kratos;
     CorsPolicy m_Cors;

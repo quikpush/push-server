@@ -14,11 +14,12 @@ threads = 0
 api_key = "replace-this-with-a-long-random-key"
 
 # Sends in progress beyond this number are refused with 503. The same limit applies separately to all other
-# authenticated requests together: devices, tokens, account deletion, logout and validate.
+# authenticated requests together: devices, tokens, usage, account deletion, logout
+# and validate.
 max_pending_sends = 1000
 
-# Websites whose pages may call the account endpoints (/v1/auth/... and /v1/users/me), list devices and send messages
-# from a browser.
+# Websites whose pages may call the account endpoints (/v1/auth/... and /v1/users/me), read the usage, list devices and
+# send messages from a browser.
 # Each is an exact origin: scheme, host and optional port, without a path. Empty allows none.
 allowed_origins = []
 # allowed_origins = ["https://quikpu.sh"]

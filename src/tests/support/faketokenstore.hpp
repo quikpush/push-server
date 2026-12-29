@@ -6,6 +6,7 @@
 
 #include <pushserver/data/itokenstore.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <map>
@@ -14,6 +15,9 @@
 
 namespace QuikPush::Tests
 {
+
+// How many users one FindCompletedDeletions() of the fake gives, so that few users make several pages
+constexpr size_t FAKE_DELETION_PAGE_SIZE = 2;
 
 /**
  * @brief In-memory ITokenStore that behaves like the tokens and deleted_owners tables. Thread-safe.
@@ -28,6 +32,24 @@ public:
     [[nodiscard]] drogon::Task<bool> RemoveTokens(uuids::uuid owner) override;
     [[nodiscard]] drogon::Task<bool> CancelOwnerDeletion(uuids::uuid owner) override;
     [[nodiscard]] drogon::Task<bool> CompleteOwnerDeletion(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<std::optional<std::vector<uuids::uuid>>> FindCompletedDeletions(std::optional<uuids::uuid> after) override;
+    [[nodiscard]] drogon::Task<std::optional<size_t>> RemoveCompletedDeletion(uuids::uuid owner) override;
+    [[nodiscard]] drogon::Task<std::optional<size_t>> RemoveUnfinishedDeletions() override;
+
+    /**
+     * @brief Makes the user's mark older by moving the time it was written back. The user must be marked.
+     */
+    void AgeDeletion(uuids::uuid owner, std::chrono::seconds age);
+
+    /**
+     * @brief Makes FindCompletedDeletions() fail from now on.
+     */
+    void SetFindDeletionsFails(bool fails);
+
+    /**
+     * @brief Makes RemoveCompletedDeletion() and RemoveUnfinishedDeletions() fail from now on.
+     */
+    void SetRemoveDeletionFails(bool fails);
 
     /**
      * @brief Makes ValidateToken() fail from now on.
@@ -75,15 +97,25 @@ public:
     [[nodiscard]] size_t RemoveCallCount() const;
 
 private:
+    struct Deletion
+    {
+        bool IsCompleted = false;
+        std::chrono::system_clock::time_point Since{}; // when it was started, or else completed
+    };
+
+    [[nodiscard]] static bool IsOld(const Deletion& deletion);
+
     mutable std::mutex m_Lock; // guards everything below
     bool m_ValidateFails = false;
     bool m_RemoveAllFails = false;
     bool m_RemoveFails = false;
     bool m_CancelDeletionFails = false;
     bool m_CompleteDeletionFails = false;
+    bool m_FindDeletionsFails = false;
+    bool m_RemoveDeletionFails = false;
     size_t m_RemoveCallCount = 0;
     std::function<void()> m_OnDeletionWrite;
-    std::map<uuids::uuid, bool> m_DeletedOwners; // the value says whether the deletion completed
+    std::map<uuids::uuid, Deletion> m_DeletedOwners;
     std::vector<UserToken> m_Tokens;
 };
 

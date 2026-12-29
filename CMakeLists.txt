@@ -58,6 +58,8 @@ set(PUSHSERVER_FILES
     src/pushserver/data/iusagestore.hpp
     src/pushserver/data/pushdevicerepository.cpp
     src/pushserver/data/pushdevicerepository.hpp
+    src/pushserver/data/storagecleanup.cpp
+    src/pushserver/data/storagecleanup.hpp
     src/pushserver/data/token.hpp
     src/pushserver/data/tokenrepository.cpp
     src/pushserver/data/tokenrepository.hpp
@@ -140,6 +142,7 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_requests.cpp
     src/tests/test_routes.cpp
     src/tests/test_sessionidentity.cpp
+    src/tests/test_storagecleanup.cpp
     src/tests/test_tokenrepository.cpp
     src/tests/test_usagerepository.cpp
     src/tests/test_usertoken.cpp

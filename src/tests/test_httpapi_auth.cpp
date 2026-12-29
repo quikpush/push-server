@@ -1364,6 +1364,24 @@ protected:
 
 } // namespace
 
+TEST_CASE_METHOD(HttpAccountUsageFixture, "The API counts a cleanup as an operation and Close stops it", "[http]")
+{
+    size_t activeDuringCleanup = 0;
+    m_UsageStore->SetExpiredBatches(100);
+    m_UsageStore->SetOnDeleteExpiredUsage([&] {
+        activeDuringCleanup = m_Api.ActiveCount();
+        m_Api.Close();
+    });
+
+    drogon::sync_wait(m_Api.CleanUp());
+
+    CHECK(activeDuringCleanup == 1);
+    CHECK(m_Api.ActiveCount() == 0);
+    CHECK(m_UsageStore->DeleteExpiredCallCount() == 1);
+    drogon::sync_wait(m_Api.CleanUp());
+    CHECK(m_UsageStore->DeleteExpiredCallCount() == 1);
+}
+
 TEST_CASE_METHOD(HttpAccountUsageFixture, "DeleteAccount deletes the usage and plan of a user whose identity is gone", "[http]")
 {
     const bool isKey = GENERATE(false, true);

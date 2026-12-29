@@ -27,6 +27,7 @@ enum class Route : size_t
     GetTokens,
     CreateToken,
     DeleteToken,
+    GetUsage,
     DeleteAccount,
     Logout,
     Validate
@@ -62,6 +63,7 @@ constexpr std::array<RouteRule, ROUTE_COUNT> ROUTE_TABLE
     { .Id = Route::GetTokens, .Name = "GET /v1/auth/tokens", .Permission = TokenPermission::ReadAccount, .AcceptsKeys = true },
     { .Id = Route::CreateToken, .Name = "POST /v1/auth/tokens", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true },
     { .Id = Route::DeleteToken, .Name = "DELETE /v1/auth/tokens/{token-id}", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true },
+    { .Id = Route::GetUsage, .Name = "GET /v1/users/me/usage", .Permission = TokenPermission::ReadAccount, .AcceptsKeys = true },
     { .Id = Route::DeleteAccount, .Name = "DELETE /v1/users/me", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true },
     { .Id = Route::Logout, .Name = "POST /v1/auth/logout" },
     { .Id = Route::Validate, .Name = "POST /v1/auth/validate" },

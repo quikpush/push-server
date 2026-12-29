@@ -10,9 +10,11 @@
 #include <stduuid/uuid.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace QuikPush
@@ -76,6 +78,40 @@ enum class UsageGranularity : uint8_t
 };
 
 /**
+ * @brief The name of a granularity, as the usage_records table and the API spell it.
+ */
+[[nodiscard]] constexpr std::string_view GranularityName(UsageGranularity granularity)
+{
+    switch (granularity)
+    {
+    case UsageGranularity::Day:
+        return "day";
+    case UsageGranularity::Month:
+        return "month";
+    case UsageGranularity::Hour:
+        break;
+    }
+
+    return "hour";
+}
+
+/**
+ * @brief The granularity with exactly the given name, or std::nullopt when there is none.
+ */
+[[nodiscard]] constexpr std::optional<UsageGranularity> ParseGranularity(std::string_view name)
+{
+    for (const UsageGranularity granularity : { UsageGranularity::Hour, UsageGranularity::Day, UsageGranularity::Month })
+    {
+        if (GranularityName(granularity) == name)
+        {
+            return granularity;
+        }
+    }
+
+    return std::nullopt;
+}
+
+/**
  * @brief What counts against the limits now. A window that has ended counts 0.
  */
 struct CurrentUsage
@@ -105,6 +141,15 @@ struct UsageReport
     Plan UserPlan = Plan::Free;
     CurrentUsage Current{};
     std::vector<UsageRow> History{}; // ordered by start, credential and route, the text compared byte by byte
+};
+
+/**
+ * @brief What one call of IUsageStore::DeleteExpiredUsage() did.
+ */
+struct ExpiredUsageBatch
+{
+    size_t Deleted = 0;
+    bool MayHaveMore = false; // the batch was full, so another call may delete more
 };
 
 /**
@@ -160,11 +205,12 @@ public:
     [[nodiscard]] virtual drogon::Task<bool> DeleteUsage(uuids::uuid owner) = 0;
 
     /**
-     * @brief Deletes the history of all users that is no longer kept, as described at FindUsage(). Counters and plans
-     *        stay. Several server instances may call it at once.
-     * @return Whether it worked.
+     * @brief Deletes one batch of the history of all users that is no longer kept, as described at FindUsage().
+     *        Counters and plans stay. One call deletes only so much that a large backlog cannot make it run into the
+     *        query timeout every time. Several server instances may call it at once.
+     * @return What was deleted, or std::nullopt when the store failed and nothing was.
      */
-    [[nodiscard]] virtual drogon::Task<bool> DeleteExpiredUsage() = 0;
+    [[nodiscard]] virtual drogon::Task<std::optional<ExpiredUsageBatch>> DeleteExpiredUsage() = 0;
 };
 
 } // namespace QuikPush
