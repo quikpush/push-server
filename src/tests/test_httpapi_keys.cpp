@@ -253,7 +253,7 @@ protected:
         return drogon::sync_wait(m_UsageStore->FindUsage(m_AliceId, UsageGranularity::Hour)).value().Current.MessagesThisMonth;
     }
 
-    [[nodiscard]] drogon::HttpResponsePtr SendMessage(const std::string& bearerToken, bool wait)
+    [[nodiscard]] drogon::HttpResponsePtr SendPush(const std::string& bearerToken, bool wait)
     {
         return Call(Route::Send, bearerToken, wait ? SEND_BODY : BACKGROUND_SEND_BODY);
     }
@@ -907,7 +907,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A send at a message limit answers 429 and sen
     m_UsageStore->SetCounters(m_AliceId, isDaily ? FakeUsageCounters{ .DayMessages = FREE_LIMITS.MessagesPerDay.value() } : FakeUsageCounters{ .MonthMessages = FREE_LIMITS.MessagesPerMonth });
     const int64_t messagesBefore = CountedMessages();
 
-    const drogon::HttpResponsePtr response = SendMessage(bearerToken, wait);
+    const drogon::HttpResponsePtr response = SendPush(bearerToken, wait);
 
     REQUIRE(response->getStatusCode() == drogon::k429TooManyRequests);
     const nlohmann::json expected = isDaily ? nlohmann::json{ { "error", "the daily message cap is reached" }, { "limit", "messages_per_day" } }
@@ -932,7 +932,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "Plus and Pro have no daily message cap", "[ht
     m_UsageStore->SetPlan(m_AliceId, plan);
     m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .DayMessages = FREE_LIMITS.MessagesPerDay.value() });
 
-    CHECK(SendMessage(ALICE_TOKEN, wait)->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
+    CHECK(SendPush(ALICE_TOKEN, wait)->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
     CHECK(m_Api.ActiveCount() == 0);
     CHECK(m_Transport->GetSends().size() == 1);
 }
@@ -952,7 +952,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A send answers 503 and sends nothing when the
     CAPTURE(wait);
     m_UsageStore->SetCountMessageFails(true);
 
-    const drogon::HttpResponsePtr response = SendMessage(ALICE_TOKEN, wait);
+    const drogon::HttpResponsePtr response = SendPush(ALICE_TOKEN, wait);
 
     CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
     CHECK(ErrorText(response) == "the limits could not be checked; try again later");
@@ -972,7 +972,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "An accepted send counts one call and one mess
     const std::string bearerToken = isKey ? CreateKey(TokenPermission::SendMessages) : std::string(ALICE_TOKEN);
     const std::string credential = isKey ? HashUserToken(bearerToken).value() : std::string("session");
 
-    CHECK(SendMessage(bearerToken, wait)->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
+    CHECK(SendPush(bearerToken, wait)->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
 
     const FakeUsageRecord record = m_UsageStore->Recorded(m_AliceId, credential, SEND_TEMPLATE);
     CHECK(record.Calls == 1);
@@ -1001,7 +1001,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A message counts once, however many devices i
         m_Transport->QueueSendResponse(PHONE, HttpResult{ .Status = 400, .Body = R"({"error":{"code":400,"status":"INVALID_ARGUMENT"}})" });
     }
 
-    CHECK(SendMessage(ALICE_TOKEN, wait)->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
+    CHECK(SendPush(ALICE_TOKEN, wait)->getStatusCode() == (wait ? drogon::k200OK : drogon::k202Accepted));
 
     CHECK(m_Api.ActiveCount() == 0);
     CHECK(m_Transport->GetSends().size() == sends);
@@ -1012,7 +1012,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A message stays counted when its waited send 
 {
     m_Store->SetFindFails(true);
 
-    const drogon::HttpResponsePtr response = SendMessage(ALICE_TOKEN, true);
+    const drogon::HttpResponsePtr response = SendPush(ALICE_TOKEN, true);
 
     CHECK(response->getStatusCode() == drogon::k503ServiceUnavailable);
     CHECK(ErrorText(response) == "the push could not be sent; try again later");
@@ -1117,13 +1117,13 @@ TEST_CASE_METHOD(HttpKeysFixture, "The session and the keys of a user share the 
     const drogon::HttpStatusCode accepted = wait ? drogon::k200OK : drogon::k202Accepted;
     m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .DayMessages = FREE_LIMITS.MessagesPerDay.value() - 3 });
 
-    CHECK(SendMessage(ALICE_TOKEN, wait)->getStatusCode() == accepted);
-    CHECK(SendMessage(first, wait)->getStatusCode() == accepted);
-    CHECK(SendMessage(second, wait)->getStatusCode() == accepted);
+    CHECK(SendPush(ALICE_TOKEN, wait)->getStatusCode() == accepted);
+    CHECK(SendPush(first, wait)->getStatusCode() == accepted);
+    CHECK(SendPush(second, wait)->getStatusCode() == accepted);
 
     for (const std::string& bearerToken : { std::string(ALICE_TOKEN), first, second })
     {
-        CHECK(SendMessage(bearerToken, wait)->getStatusCode() == drogon::k429TooManyRequests);
+        CHECK(SendPush(bearerToken, wait)->getStatusCode() == drogon::k429TooManyRequests);
     }
     CHECK(m_Api.ActiveCount() == 0);
     CHECK(m_Transport->GetSends().size() == 3);
