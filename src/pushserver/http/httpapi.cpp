@@ -666,9 +666,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::ListCallerDevices(Caller caller)
 {
-    const uuids::uuid userId = caller.Owner;
-
-    const std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(userId);
+    std::optional<std::vector<PushDevice>> devices = co_await m_DeviceStore->FindDevices(caller.Owner);
     if (!devices)
     {
         co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching registered devices for '{}'.", caller.IdentityId));
@@ -678,17 +676,17 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ListCallerDevices(Caller caller)
     {
         result["num_devices"] = devices->size();
         nlohmann::json devicesArray = nlohmann::json::array();
-        for (const PushDevice& device : *devices)
+        for (PushDevice& device : *devices)
         {
             nlohmann::json deviceJson;
-            deviceJson["name"] = device.DeviceName;
-            deviceJson["token"] = device.DeviceToken;
+            deviceJson["name"] = std::move(device.DeviceName);
+            deviceJson["token"] = std::move(device.DeviceToken);
             deviceJson["last_seen"] = std::chrono::duration_cast<std::chrono::milliseconds>(device.LastSeen.time_since_epoch()).count();
-            deviceJson["platform"] = device.Platform;
-            devicesArray.push_back(deviceJson);
+            deviceJson["platform"] = std::move(device.Platform);
+            devicesArray.push_back(std::move(deviceJson));
         }
 
-        result["devices"] = devicesArray;
+        result["devices"] = std::move(devicesArray);
     }
 
     co_return CreateJsonResponse(drogon::k200OK, result);
