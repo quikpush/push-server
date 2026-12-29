@@ -340,7 +340,8 @@ protected:
     {
         std::optional<UsageReport> report = drogon::sync_wait(m_Repository->FindUsage(owner, granularity));
         REQUIRE(report.has_value());
-        return std::move(*report);
+        // Never falls back after the REQUIRE, which the static analyzer cannot see
+        return std::move(report).value_or(UsageReport{});
     }
 
     [[nodiscard]] bool Delete(const uuids::uuid& owner)
