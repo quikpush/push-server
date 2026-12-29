@@ -5,6 +5,7 @@
 #include <pushserver/data/tokenrepository.hpp>
 
 #include <pushserver/auth/usertoken.hpp>
+#include <pushserver/data/commitawaiter.hpp>
 #include <pushserver/data/itokenstore.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
 #include <pushserver/data/token.hpp>
@@ -18,13 +19,12 @@
 #include <drogon/orm/Result.h>
 #include <drogon/orm/Row.h>
 #include <drogon/utils/coroutine.h>
+#include <fmt/format.h>
 #include <stduuid/uuid.h>
 
 #include <chrono>
-#include <coroutine>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -76,36 +76,6 @@ UserToken ReadToken(const drogon::orm::Row& row, const uuids::uuid& owner)
     return token;
 }
 
-/**
- * @brief Commits a transaction and waits for the outcome: true when it was committed.
- *
- * Drogon commits when the last reference is dropped, so the caller must move its only one in here, and no statement of
- * the transaction may have failed.
- */
-class CommitAwaiter final : public drogon::CallbackAwaiter<bool>
-{
-public:
-    explicit CommitAwaiter(std::shared_ptr<drogon::orm::Transaction> transaction)
-        : m_Transaction(std::move(transaction))
-    {
-    }
-
-    // NOLINTNEXTLINE(readability-identifier-naming): the language prescribes this name
-    void await_suspend(std::coroutine_handle<> handle)
-    {
-        // Local, because the callback may resume the coroutine and destroy this object before reset() returns
-        std::shared_ptr<drogon::orm::Transaction> transaction = std::move(m_Transaction);
-        transaction->setCommitCallback([this, handle](bool isCommitted) {
-            setValue(isCommitted);
-            handle.resume();
-        });
-        transaction.reset();
-    }
-
-private:
-    std::shared_ptr<drogon::orm::Transaction> m_Transaction;
-};
-
 } // namespace
 
 TokenRepository::TokenRepository(const Options::DatabaseConfig& options, Logger& logger)
@@ -153,7 +123,7 @@ std::expected<void, Error> TokenRepository::CreateTable()
     }
     catch (const drogon::orm::DrogonDbException& e)
     {
-        return std::unexpected(Error{ std::format("could not create the token tables: {}", e.base().what()) });
+        return std::unexpected(Error{ fmt::format("could not create the token tables: {}", e.base().what()) });
     }
 }
 
@@ -178,7 +148,7 @@ drogon::Task<std::expected<std::string, TokenCreateError>> TokenRepository::Crea
     // The lock keeps simultaneous calls from all counting the same tokens and exceeding the limit, and keeps a token
     // from being stored after RemoveTokens() has deleted the others
     const std::string findDeletionSql = "SELECT 1 FROM deleted_owners WHERE owner = $1::uuid";
-    const std::string insertSql = std::format(
+    const std::string insertSql = fmt::format(
         "INSERT INTO tokens (token_hash, owner, name, description, expires_at, permissions) "
         "SELECT $1::text, $2::uuid, $3::text, $4::text, 'epoch'::timestamptz + $5::bigint * INTERVAL '1 microsecond', $6::integer "
         "WHERE (SELECT count(*) FROM tokens WHERE owner = $2::uuid) < {} "
@@ -222,7 +192,7 @@ drogon::Task<std::expected<std::string, TokenCreateError>> TokenRepository::Crea
 drogon::Task<std::optional<std::vector<UserToken>>> TokenRepository::FindTokens(uuids::uuid owner)
 {
     const std::string identity = uuids::to_string(owner);
-    const std::string selectSql = std::format("SELECT {} FROM tokens WHERE owner = $1::uuid ORDER BY name, token_hash", TOKEN_COLUMNS);
+    const std::string selectSql = fmt::format("SELECT {} FROM tokens WHERE owner = $1::uuid ORDER BY name, token_hash", TOKEN_COLUMNS);
 
     try
     {
@@ -259,7 +229,7 @@ drogon::Task<std::expected<UserToken, TokenValidationError>> TokenRepository::Va
     }
 
     // One statement checks the token and records its use, so it cannot expire or disappear in between
-    const std::string validateSql = std::format("UPDATE tokens SET last_used = now() WHERE token_hash = $1 AND (expires_at IS NULL OR expires_at > now()) RETURNING owner, {}", TOKEN_COLUMNS);
+    const std::string validateSql = fmt::format("UPDATE tokens SET last_used = now() WHERE token_hash = $1 AND (expires_at IS NULL OR expires_at > now()) RETURNING owner, {}", TOKEN_COLUMNS);
 
     try
     {

@@ -4,6 +4,7 @@
 
 #include <pushserver/auth/usertoken.hpp>
 
+#include <fmt/format.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 
@@ -11,7 +12,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -84,7 +84,7 @@ std::optional<std::string> HashUserToken(std::string_view token)
     hash.reserve(SHA256_BYTES * 2);
     for (size_t i = 0; i < SHA256_BYTES; ++i)
     {
-        hash += std::format("{:02x}", digest.at(i));
+        hash += fmt::format("{:02x}", digest.at(i));
     }
 
     return hash;

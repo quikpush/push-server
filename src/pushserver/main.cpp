@@ -5,6 +5,7 @@
 #include <pushserver/auth/httpsessionvalidator.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
 #include <pushserver/data/tokenrepository.hpp>
+#include <pushserver/data/usagerepository.hpp>
 #include <pushserver/http/httpapi.hpp>
 #include <pushserver/kratos/kratosclient.hpp>
 #include <pushserver/net/url.hpp>
@@ -169,6 +170,16 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
         if (!tableCreated.has_value())
         {
             logger.Fatal("[Token Repository] The database is not usable: {}", tableCreated.error().Message);
+            return EXIT_FAILURE;
+        }
+    }
+
+    const std::shared_ptr<QuikPush::UsageRepository> usageRepository = std::make_shared<QuikPush::UsageRepository>(options->Database, logger);
+    {
+        const std::expected<void, QuikPush::Error> tableCreated = usageRepository->CreateTable();
+        if (!tableCreated.has_value())
+        {
+            logger.Fatal("[Usage Repository] The database is not usable: {}", tableCreated.error().Message);
             return EXIT_FAILURE;
         }
     }

@@ -13,12 +13,12 @@
 #include <drogon/orm/Exception.h>
 #include <drogon/orm/Result.h>
 #include <drogon/utils/coroutine.h>
+#include <fmt/format.h>
 #include <stduuid/uuid.h>
 
 #include <chrono>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -54,9 +54,9 @@ std::string QuoteConnectionValue(std::string_view value)
 
 std::string BuildConnectionString(const Options::DatabaseConfig& options)
 {
-    const std::string address = std::format("host={} port={}", QuoteConnectionValue(options.Host), options.Port);
-    const std::string login = std::format("user={} password={} dbname={}", QuoteConnectionValue(options.Username), QuoteConnectionValue(options.Password), QuoteConnectionValue(options.Name));
-    return std::format("{} {} connect_timeout=5 options='-c statement_timeout={} -c client_min_messages=warning'", address, login, STATEMENT_TIMEOUT_MILLISECONDS);
+    const std::string address = fmt::format("host={} port={}", QuoteConnectionValue(options.Host), options.Port);
+    const std::string login = fmt::format("user={} password={} dbname={}", QuoteConnectionValue(options.Username), QuoteConnectionValue(options.Password), QuoteConnectionValue(options.Name));
+    return fmt::format("{} {} connect_timeout=5 options='-c statement_timeout={} -c client_min_messages=warning'", address, login, STATEMENT_TIMEOUT_MILLISECONDS);
 }
 
 PushDeviceRepository::PushDeviceRepository(const Options::DatabaseConfig& options, Logger& logger)
@@ -92,7 +92,7 @@ std::expected<void, Error> PushDeviceRepository::CreateTable()
     }
     catch (const drogon::orm::DrogonDbException& e)
     {
-        return std::unexpected(Error{ std::format("could not create the push_devices table: {}", e.base().what()) });
+        return std::unexpected(Error{ fmt::format("could not create the push_devices table: {}", e.base().what()) });
     }
 }
 
