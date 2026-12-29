@@ -328,6 +328,8 @@ LimitText DescribeLimit(UsageLimit limit)
     switch (limit)
     {
     case UsageLimit::CallsPerMinute:
+    default:
+        return { .Name = "calls_per_minute", .Reason = "too many API calls this minute" };
         break;
     case UsageLimit::CallsPerMonth:
         return { .Name = "calls_per_month", .Reason = "the monthly quota of API calls is used up" };
@@ -336,8 +338,6 @@ LimitText DescribeLimit(UsageLimit limit)
     case UsageLimit::MessagesPerMonth:
         return { .Name = "messages_per_month", .Reason = "the monthly message quota is used up" };
     }
-
-    return { .Name = "calls_per_minute", .Reason = "too many API calls this minute" };
 }
 
 /**
