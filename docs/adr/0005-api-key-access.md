@@ -31,8 +31,8 @@ should not need a user's password or session. A user must be able to limit what 
 - One table in the code holds the rules of every authenticated route. The handlers have none of their own.
 - A request is checked in this order: a free operation slot (`503`), authentication (`401`, `503`),
   permission (`403`), for a send the owner in the path (`401`), and only then the body (`400`). A
-  refused caller therefore learns nothing from errors about the body. Logout and validate take no slot
-  and no body.
+  refused caller therefore learns nothing from errors about the body. Logout and validate take no body.
+  ADR 0006 adds a step after authentication, which counts the call against the limits.
 - `PUT` and `DELETE /v1/devices` without a bearer token in the header parse the body first, because it
   holds the session token.
 

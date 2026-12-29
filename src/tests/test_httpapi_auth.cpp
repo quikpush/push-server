@@ -2,10 +2,14 @@
 // This code is licensed under the GNU Affero General Public License v3.0, with additional terms in NOTICE.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+#include <pushserver/auth/permissions.hpp>
+#include <pushserver/auth/usertoken.hpp>
 #include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/data/itokenstore.hpp>
+#include <pushserver/data/iusagestore.hpp>
 #include <pushserver/data/token.hpp>
 #include <pushserver/http/httpapi.hpp>
+#include <pushserver/limits/planlimits.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/logger.hpp>
 
@@ -18,17 +22,20 @@
 #include <drogon/utils/coroutine.h>
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
+#include <stduuid/uuid.h>
 #include <tests/support/fakefcmtransport.hpp>
 #include <tests/support/fakekratos.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/fakesessionvalidator.hpp>
 #include <tests/support/faketokenstore.hpp>
+#include <tests/support/fakeusagestore.hpp>
 #include <tests/support/signingkey.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -100,9 +107,10 @@ protected:
         , m_Transport(std::make_shared<FakeFcmTransport>())
         , m_Store(std::make_shared<FakePushDeviceStore>())
         , m_TokenStore(std::make_shared<FakeTokenStore>())
+        , m_UsageStore(std::make_shared<FakeUsageStore>())
         , m_Logger(LogLevel::Fatal)
         , m_Options(CreateOptions(m_Kratos.Url()))
-        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_TokenStore, m_Logger, m_Options)
+        , m_Api(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, m_TokenStore, m_UsageStore, m_Logger, m_Options)
     {
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
         m_Kratos.AddSession(BOB_TOKEN, BOB);
@@ -186,7 +194,7 @@ protected:
     {
         m_UnreachableOptions = CreateOptions(UNREACHABLE_URL);
         m_UnreachableOptions.Server.RegistrationAllowed = true;
-        return std::make_unique<HttpApi>(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_UnreachableOptions);
+        return std::make_unique<HttpApi>(CreatePushServer(), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), std::make_shared<FakeUsageStore>(), m_Logger, m_UnreachableOptions);
     }
 
     void SeedDevices(const uuids::uuid& userId, const std::vector<std::string>& deviceTokens)
@@ -209,6 +217,7 @@ protected:
     FakeKratos m_Kratos;
     std::shared_ptr<FakePushDeviceStore> m_Store;
     std::shared_ptr<FakeTokenStore> m_TokenStore;
+    std::shared_ptr<FakeUsageStore> m_UsageStore;
     Logger m_Logger;
     Options m_Options;
     HttpApi m_Api;
@@ -1303,6 +1312,150 @@ TEST_CASE_METHOD(HttpTokensFixture, "DeleteAccount logs a failed cancellation an
     CHECK(errors.Text().contains("[ERROR]"));
     CHECK(errors.Text().contains(ALICE));
     CHECK_FALSE(errors.Text().contains(ALICE_TOKEN));
+}
+
+namespace
+{
+
+constexpr const char* DELETE_ACCOUNT_TEMPLATE = "DELETE /v1/users/me";
+
+/**
+ * @brief Gives Alice and Bob a plan and usage, and deletes Alice's account with her session or a key of hers.
+ */
+class HttpAccountUsageFixture : public HttpAuthFixture
+{
+protected:
+    HttpAccountUsageFixture()
+    {
+        for (const uuids::uuid& userId : { m_AliceId, m_BobId })
+        {
+            m_UsageStore->SetPlan(userId, Plan::Plus);
+            m_UsageStore->SetCounters(userId, FakeUsageCounters{ .MonthCalls = 5, .MonthMessages = 3 });
+        }
+    }
+
+    [[nodiscard]] std::string CreateCredential(bool isKey)
+    {
+        if (!isKey)
+        {
+            return ALICE_TOKEN;
+        }
+
+        const std::expected<std::string, TokenCreateError> key = drogon::sync_wait(m_TokenStore->CreateToken(m_AliceId, NewUserToken{ .Name = "deleter", .Permissions = std::to_underlying(TokenPermission::WriteAccount) }));
+        REQUIRE(key.has_value());
+        return *key;
+    }
+
+    [[nodiscard]] UsageReport Usage(const uuids::uuid& userId)
+    {
+        return drogon::sync_wait(m_UsageStore->FindUsage(userId, UsageGranularity::Hour)).value();
+    }
+
+    [[nodiscard]] static bool IsUntouched(const UsageReport& report, int64_t monthCalls)
+    {
+        return report.UserPlan == Plan::Plus && report.Current.CallsThisMonth == monthCalls && report.Current.MessagesThisMonth == 3;
+    }
+
+    [[nodiscard]] static bool IsGone(const UsageReport& report)
+    {
+        return report.UserPlan == Plan::Free && report.Current.CallsThisMonth == 0 && report.Current.MessagesThisMonth == 0;
+    }
+};
+
+} // namespace
+
+TEST_CASE_METHOD(HttpAccountUsageFixture, "DeleteAccount deletes the usage and plan of a user whose identity is gone", "[http]")
+{
+    const bool isKey = GENERATE(false, true);
+    const bool identityWasGone = GENERATE(false, true);
+    CAPTURE(isKey, identityWasGone);
+    if (identityWasGone)
+    {
+        m_Kratos.FailRequests("DELETE", "/admin/identities", 404, "identity not found");
+    }
+    const std::string bearerToken = CreateCredential(isKey);
+    bool deletedBeforeTheMark = false;
+    m_TokenStore->SetOnDeletionWrite([&] { deletedBeforeTheMark = m_UsageStore->WasDeleted(m_AliceId); });
+
+    const drogon::HttpResponsePtr response = DeleteAccount(CreateBearerRequest(bearerToken));
+
+    CHECK(response->statusCode() == (identityWasGone ? drogon::k404NotFound : drogon::k200OK));
+    CHECK(response->getHeader("X-RateLimit-Limit") == "300");
+    CHECK(response->getHeader("X-RateLimit-Remaining") == "299");
+    CHECK_FALSE(response->getHeader("X-RateLimit-Reset").empty());
+    CHECK_FALSE(deletedBeforeTheMark);
+    CHECK(IsGone(Usage(m_AliceId)));
+    CHECK(IsUntouched(Usage(m_BobId), 5));
+}
+
+TEST_CASE_METHOD(HttpAccountUsageFixture, "DeleteAccount keeps the usage and plan of an account that is kept", "[http]")
+{
+    const bool isKey = GENERATE(false, true);
+    CAPTURE(isKey);
+    const std::string bearerToken = CreateCredential(isKey);
+    const std::string credential = isKey ? HashUserToken(bearerToken).value() : std::string("session");
+    drogon::HttpStatusCode status = drogon::k500InternalServerError;
+    SECTION("the devices cannot be read")
+    {
+        m_Store->SetFindFails(true);
+    }
+    SECTION("a device cannot be removed")
+    {
+        SeedDevices(m_AliceId, { "alice-phone" });
+        m_Store->SetRemoveFails(true);
+    }
+    SECTION("the tokens cannot be removed")
+    {
+        m_TokenStore->SetRemoveAllFails(true);
+    }
+    SECTION("Kratos fails the deletion")
+    {
+        m_Kratos.FailRequests("DELETE", "/admin/identities", 503, "deletion unavailable");
+        status = drogon::k503ServiceUnavailable;
+    }
+    SECTION("Kratos gives no usable response")
+    {
+        m_Kratos.FailRequests("DELETE", "/admin/identities", 0, "");
+        status = drogon::k400BadRequest;
+    }
+
+    CHECK(DeleteAccount(CreateBearerRequest(bearerToken))->statusCode() == status);
+
+    CHECK_FALSE(m_UsageStore->WasDeleted(m_AliceId));
+    CHECK(IsUntouched(Usage(m_AliceId), 6));
+    CHECK(m_UsageStore->Recorded(m_AliceId, credential, DELETE_ACCOUNT_TEMPLATE).Calls == 1);
+}
+
+TEST_CASE_METHOD(HttpAccountUsageFixture, "DeleteAccount logs a failed deletion of the usage and keeps its answer", "[http]")
+{
+    const bool identityWasGone = GENERATE(false, true);
+    CAPTURE(identityWasGone);
+    if (identityWasGone)
+    {
+        m_Kratos.FailRequests("DELETE", "/admin/identities", 404, "identity not found");
+    }
+    m_UsageStore->SetDeleteUsageFails(true);
+    m_Logger.SetLevel(LogLevel::Error);
+    const CapturedErrors errors;
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == (identityWasGone ? drogon::k404NotFound : drogon::k200OK));
+    CHECK(m_TokenStore->IsDeletionCompleted(m_AliceId));
+    CHECK(errors.Text().contains("[ERROR]"));
+    CHECK(errors.Text().contains(ALICE));
+    CHECK_FALSE(errors.Text().contains(ALICE_TOKEN));
+}
+
+TEST_CASE_METHOD(HttpAccountUsageFixture, "DeleteAccount deletes the usage even when the completion cannot be recorded", "[http]")
+{
+    m_TokenStore->SetCompleteDeletionFails(true);
+
+    const drogon::HttpResponsePtr response = DeleteAccountAsAlice();
+
+    CHECK(response->statusCode() == drogon::k200OK);
+    CHECK(ParseBody(response)["success"] == true);
+    CHECK(m_UsageStore->WasDeleted(m_AliceId));
 }
 
 TEST_CASE_METHOD(HttpTokensFixture, "CreateToken gives 409 over the limit of tokens until one is deleted", "[http]")

@@ -49,7 +49,7 @@ Bodies are JSON, up to 64 KB. Errors are answered with `{"error": "<reason>"}`, 
 | `POST /v1/auth/login` | `{"username": "...", "password": "..."}` | `200` with `username`, `session_token` and `identity_id`. |
 | `POST /v1/auth/validate` | None | `200` with `identity_id` when the session is valid. |
 | `POST /v1/auth/logout` | None | `200` with `session_token` and `success`. The token stops working. |
-| `DELETE /v1/users/me` | None | `200` with `identity_id` and `success`. Deletes the account, its devices and its tokens. |
+| `DELETE /v1/users/me` | None | `200` with `identity_id` and `success`. Deletes the account, its devices, its tokens, its usage and its plan. |
 
 The last three need `Authorization: Bearer <session token>`. `DELETE /v1/users/me` also takes
 an API key with WriteAccount (see "Tokens"). The `identity_id` is the user's UUID.
@@ -149,6 +149,50 @@ Authorization: Bearer <session token or API key>
 A failed device keeps its registration. A removed one had expired or is no longer known
 to FCM. A skipped one is an iOS device.
 
+### Plans and limits
+
+Every user has a plan, and all keys and sessions of the user share its limits:
+
+| | Free | Plus | Pro |
+|---|---|---|---|
+| API calls per minute | 60 | 300 | 1,200 |
+| API calls per month | 100,000 | 1,000,000 | 10,000,000 |
+| Messages per day | 5,000 | No cap | No cap |
+| Messages per month | 25,000 | 250,000 | 2,000,000 |
+
+Minutes, days and months are calendar ones in UTC. A call is every request that authenticated,
+whatever it is answered with afterwards, except one that a call limit refused. A message is a
+valid send that was accepted; it counts once, however many devices it reaches and whether or
+not FCM delivers it. Login, register, `/health` and the OpenAPI files are not counted.
+
+The per-minute limit blocks every authenticated endpoint. The other limits block only sending,
+so the other endpoints still work, and their calls are still counted. A blocked request is
+answered with `429`, a `Retry-After` header with the seconds until the window of the limit
+ends, and the limit that was reached:
+
+```
+{"error": "too many API calls this minute", "limit": "calls_per_minute"}
+```
+
+`limit` is `calls_per_minute`, `calls_per_month`, `messages_per_day` or `messages_per_month`.
+
+The answers to counted requests, and to those that a limit refused, have three headers about the
+per-minute limit: `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`, the
+seconds until the minute ends. When the limits cannot be checked because of a database error,
+the answer is `503` and nothing is done.
+
+A user without a paid plan has Free. To give a user Plus or Pro, or to extend it, add the row
+in the database; the server creates the table at startup:
+
+```sql
+INSERT INTO user_plans (owner, plan, paid_until)
+VALUES ('<user uuid>', 'plus', '2027-02-01 00:00:00+00')
+ON CONFLICT (owner) DO UPDATE SET plan = EXCLUDED.plan, paid_until = EXCLUDED.paid_until;
+```
+
+The plan is `plus` or `pro`. It applies from the next request, and Free applies again as soon
+as `paid_until` has passed or the row is deleted.
+
 ### Status codes
 
 | Code | Meaning |
@@ -157,8 +201,9 @@ to FCM. A skipped one is an iOS device.
 | `401` | The session token or API key is missing or invalid, or belongs to another user. Also a key on logout or validate, or in `session_token`. |
 | `403` | The API key lacks the permission that the endpoint needs. |
 | `413` | The body is too large. |
+| `429` | A limit of the user's plan is reached (see "Plans and limits"). |
 | `500` | An unexpected error, a database error in a token request, or the devices or tokens of an account could not be removed. |
-| `503` | The database or Kratos is not available, an API key could not be checked, too many requests are in progress, or the server is shutting down. Try again later. |
+| `503` | The database or Kratos is not available, an API key or the limits could not be checked, too many requests are in progress, or the server is shutting down. Try again later. |
 
 The caller and its permission are checked before the body, so a refused caller gets no errors
 about the body. The exception is `PUT` and `DELETE /v1/devices` without a bearer token in the
@@ -175,7 +220,8 @@ Browsers only let a website call the API when its origin is allowed. List the or
 `allowed_origins` in the `[server]` section, for example `["https://quikpu.sh"]`; it is
 empty by default. This covers sending messages, listing devices with `GET /v1/devices` and
 the requests under "Accounts and sessions" and "Tokens", but not registering or removing
-devices. The two OpenAPI files can be read from any website.
+devices. Allowed websites can read `Retry-After` and the `X-RateLimit` headers. The two
+OpenAPI files can be read from any website.
 
 ## Build
 

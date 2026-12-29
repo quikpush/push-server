@@ -9,6 +9,7 @@
 #include <pushserver/auth/isessionvalidator.hpp>
 #include <pushserver/http/httpapi.hpp>
 #include <pushserver/http/openapidocuments.hpp>
+#include <pushserver/limits/planlimits.hpp>
 #include <pushserver/net/httpclientpool.hpp>
 #include <pushserver/net/url.hpp>
 #include <pushserver/push/httpfcmtransport.hpp>
@@ -29,6 +30,7 @@
 #include <tests/support/fakekratos.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/faketokenstore.hpp>
+#include <tests/support/fakeusagestore.hpp>
 #include <tests/support/signingkey.hpp>
 #include <trantor/net/EventLoop.h>
 #include <trantor/net/EventLoopThreadPool.h>
@@ -57,6 +59,9 @@ namespace
 constexpr const char* API_KEY = "0123456789abcdef0123456789abcdef";
 constexpr const char* ALICE = "3d10043a-7658-4eac-aed6-f72fd0067f4b";
 constexpr const char* ALICE_TOKEN = "alice-session";
+constexpr const char* LIMITED_USER = "7c2e9a4b-3d5f-4e6a-8b7c-9d0e1f2a3b02"; // has used up the calls of this minute
+constexpr const char* LIMITED_TOKEN = "limited-session";
+constexpr const char* EXPOSED_HEADERS = "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After";
 constexpr const char* WEBSITE = "https://website.example.com";
 constexpr const char* ACCESS_TOKEN = "mock-access-token";
 
@@ -150,12 +155,14 @@ public:
     [[nodiscard]] trantor::EventLoopThreadPool& Loops() { return m_Loops; }
     [[nodiscard]] Logger& TestLogger() { return m_Logger; }
     [[nodiscard]] FakePushDeviceStore& Store() { return *m_Store; }
+    [[nodiscard]] FakeUsageStore& UsageStore() { return *m_UsageStore; }
 
 private:
     TestServer()
         : m_Loops(2, "TestOutbound")
         , m_Logger(LogLevel::Fatal)
         , m_Store(std::make_shared<FakePushDeviceStore>())
+        , m_UsageStore(std::make_shared<FakeUsageStore>())
     {
         trantor::Logger::setLogLevel(trantor::Logger::kFatal);
         m_Loops.start();
@@ -163,6 +170,7 @@ private:
         m_Origin = "http://127.0.0.1:" + std::to_string(port);
 
         m_Kratos.AddSession(ALICE_TOKEN, ALICE);
+        m_Kratos.AddSession(LIMITED_TOKEN, LIMITED_USER);
         m_Options.Kratos.PublicUrl = m_Kratos.Url();
         m_Options.Server.AllowedOrigins = { WEBSITE };
         m_Options.Server.RegistrationAllowed = true;
@@ -173,7 +181,7 @@ private:
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
         const std::shared_ptr<HttpFcmTransport> transport = std::make_shared<HttpFcmTransport>(m_Origin, m_Origin, m_Loops);
         const std::shared_ptr<HttpSessionValidator> sessions = std::make_shared<HttpSessionValidator>(Url{ .Origin = m_Origin, .Path = "/mock/session" }, m_Loops, m_Logger);
-        m_Api = std::make_unique<HttpApi>(std::make_shared<PushServer>(options, transport, sessions, m_Store, m_Logger), API_KEY, 100, m_Store, std::make_shared<FakeTokenStore>(), m_Logger, m_Options);
+        m_Api = std::make_unique<HttpApi>(std::make_shared<PushServer>(options, transport, sessions, m_Store, m_Logger), API_KEY, 100, m_Store, std::make_shared<FakeTokenStore>(), m_UsageStore, m_Logger, m_Options);
 
         drogon::HttpAppFramework& app = drogon::app();
         m_Api->Register(app);
@@ -211,6 +219,7 @@ private:
     Options m_Options;
     std::string m_Origin;
     std::shared_ptr<FakePushDeviceStore> m_Store;
+    std::shared_ptr<FakeUsageStore> m_UsageStore;
     std::unique_ptr<HttpApi> m_Api;
     std::vector<ResponseCallback> m_UnansweredRequests; // used only on the server's one I/O thread
     std::thread m_Thread;
@@ -233,13 +242,20 @@ HttpResult SendRequestTo(const std::string& path, drogon::HttpMethod method, con
 /**
  * @brief Sends a request the way a browser does for a page of the given origin, and returns the whole response.
  */
-drogon::HttpResponsePtr SendFromWebsite(const std::string& path, drogon::HttpMethod method, const std::string& origin)
+drogon::HttpResponsePtr SendFromWebsite(const std::string& path, drogon::HttpMethod method, const std::string& origin, const std::string& bearerToken = std::string())
 {
     const drogon::HttpClientPtr client = drogon::HttpClient::newHttpClient(TestServer::Instance().Origin(), TestServer::Instance().Loops().getNextLoop());
     const drogon::HttpRequestPtr request = drogon::HttpRequest::newHttpRequest();
     request->setMethod(method);
     request->setPath(path);
-    request->addHeader("Origin", origin);
+    if (!origin.empty())
+    {
+        request->addHeader("Origin", origin);
+    }
+    if (!bearerToken.empty())
+    {
+        request->addHeader("Authorization", "Bearer " + bearerToken);
+    }
     if (method == drogon::Options)
     {
         request->addHeader("Access-Control-Request-Method", "POST");
@@ -479,6 +495,7 @@ TEST_CASE("An allowed website can call the account and messages endpoints and li
         CHECK(preflight->getHeader("access-control-allow-methods") == method);
         CHECK(preflight->getHeader("access-control-allow-headers") == "Authorization, Content-Type");
         CHECK(preflight->getHeader("access-control-allow-credentials").empty());
+        CHECK(preflight->getHeader("access-control-expose-headers").empty());
     }
 
     // The website must be able to read errors too
@@ -509,6 +526,38 @@ TEST_CASE("Other websites and other endpoints get no CORS headers", "[server]")
     }
 
     CHECK(SendFromWebsite("/v1/auth/validate", drogon::Post, "https://other.example.com")->getHeader("access-control-allow-origin").empty());
+}
+
+TEST_CASE("Only an allowed website is told that it may read the rate limit headers", "[server]")
+{
+    const drogon::HttpResponsePtr allowed = SendFromWebsite("/v1/auth/validate", drogon::Post, WEBSITE, ALICE_TOKEN);
+    CHECK(allowed->statusCode() == drogon::k200OK);
+    CHECK(allowed->getHeader("access-control-expose-headers") == EXPOSED_HEADERS);
+    CHECK_FALSE(allowed->getHeader("x-ratelimit-limit").empty());
+
+    for (const std::string& origin : { std::string("https://other.example.com"), std::string() })
+    {
+        INFO("from " << origin);
+        const drogon::HttpResponsePtr refused = SendFromWebsite("/v1/auth/validate", drogon::Post, origin, ALICE_TOKEN);
+        CHECK(refused->statusCode() == drogon::k200OK);
+        CHECK(refused->getHeader("access-control-expose-headers").empty());
+        CHECK_FALSE(refused->getHeader("x-ratelimit-limit").empty());
+    }
+}
+
+TEST_CASE("A website can read the headers of a 429", "[server]")
+{
+    TestServer::Instance().UsageStore().SetCounters(uuids::uuid::from_string(LIMITED_USER).value(), FakeUsageCounters{ .MinuteCalls = FREE_LIMITS.CallsPerMinute });
+
+    const drogon::HttpResponsePtr response = SendFromWebsite("/v1/auth/validate", drogon::Post, WEBSITE, LIMITED_TOKEN);
+
+    CHECK(response->statusCode() == drogon::k429TooManyRequests);
+    CHECK(response->getHeader("access-control-allow-origin") == WEBSITE);
+    CHECK(response->getHeader("access-control-expose-headers") == EXPOSED_HEADERS);
+    CHECK(response->getHeader("x-ratelimit-limit") == "60");
+    CHECK(response->getHeader("x-ratelimit-remaining") == "0");
+    CHECK_FALSE(response->getHeader("x-ratelimit-reset").empty());
+    CHECK_FALSE(response->getHeader("retry-after").empty());
 }
 
 TEST_CASE("A body of exactly 64 KB is not refused as too large", "[server]")

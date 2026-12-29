@@ -195,7 +195,7 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
         logger.Error("FCM login failed, pushes fail until a send logs in: {}", login.error().Message);
     }
 
-    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, deviceStore, tokenRepository, logger, options.value());
+    QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, deviceStore, tokenRepository, usageRepository, logger, options.value());
     if (!RunUntilStopped(options->Server, api, logger))
     {
         // The unfinished work still uses the objects in this function, so they must not be destroyed
