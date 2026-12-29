@@ -782,7 +782,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::RevokeCallerSession(Caller caller
     }
 
     nlohmann::json resp;
-    resp["session_token"] = caller.SessionToken;
+    resp["session_token"] = std::move(caller.SessionToken);
     resp["success"] = *result;
     co_return CreateJsonResponse(drogon::k200OK, resp);
 }
@@ -791,7 +791,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ListCallerTokens(Caller caller)
 {
     const uuids::uuid userId = caller.Owner;
 
-    const std::optional<std::vector<UserToken>> tokens = co_await m_TokenStore->FindTokens(userId);
+    std::optional<std::vector<UserToken>> tokens = co_await m_TokenStore->FindTokens(userId);
     if (!tokens)
     {
         co_return CreateErrorResponse(drogon::k500InternalServerError, fmt::format("Error fetching tokens for '{}'.", uuids::to_string(userId)));
@@ -801,14 +801,14 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ListCallerTokens(Caller caller)
     {
         result["num_tokens"] = tokens->size();
         nlohmann::json tokensArray = nlohmann::json::array();
-        for (const UserToken& token : *tokens)
+        for (UserToken& token : *tokens)
         {
             nlohmann::json tokenJson;
-            tokenJson["id"] = token.TokenHash;
-            tokenJson["name"] = token.Name;
+            tokenJson["id"] = std::move(token.TokenHash);
+            tokenJson["name"] = std::move(token.Name);
             if (token.Description.has_value())
             {
-                tokenJson["description"] = token.Description;
+                tokenJson["description"] = std::move(*token.Description);
             }
             tokenJson["created_at"] = std::chrono::duration_cast<std::chrono::seconds>(token.CreatedAt.time_since_epoch()).count();
             if (token.ExpiresAt.has_value())
@@ -821,9 +821,9 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ListCallerTokens(Caller caller)
             }
             tokenJson["permissions"] = token.Permissions;
 
-            tokensArray.push_back(tokenJson);
+            tokensArray.push_back(std::move(tokenJson));
         }
-        result["tokens"] = tokensArray;
+        result["tokens"] = std::move(tokensArray);
     }
 
     co_return CreateJsonResponse(drogon::k200OK, result);
@@ -853,7 +853,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateCallerToken(drogon::HttpReq
         co_return CreateErrorResponse(drogon::k409Conflict, fmt::format("A user can have at most {} tokens. Delete one first.", MAX_TOKENS_PER_USER));
     }
 
-    const std::optional<std::string> tokenId = token.has_value() ? HashUserToken(*token) : std::nullopt;
+    std::optional<std::string> tokenId = token.has_value() ? HashUserToken(*token) : std::nullopt;
     if (!tokenId.has_value())
     {
         const std::string errorMessage = fmt::format("Could not create token for user '{}'", uuids::to_string(userId));
@@ -861,7 +861,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateCallerToken(drogon::HttpReq
     }
 
     nlohmann::json resp;
-    resp["id"] = *tokenId;
+    resp["id"] = std::move(*tokenId);
     resp["token"] = std::move(*token);
     drogon::HttpResponsePtr response = CreateJsonResponse(drogon::k201Created, resp);
     // The body holds the token secret, so nothing may cache it.
@@ -871,15 +871,13 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::CreateCallerToken(drogon::HttpReq
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteCallerToken(Caller caller, std::string tokenId)
 {
-    const uuids::uuid userId = caller.Owner;
-
     static constexpr std::string_view ERROR_NOT_FOUND_MESSAGE = { "Token could not be found" };
     if (!IsUserTokenHash(tokenId))
     {
         co_return CreateErrorResponse(drogon::k404NotFound, ERROR_NOT_FOUND_MESSAGE);
     }
 
-    const TokenRemoveResult removeTokenResult = co_await m_TokenStore->RemoveToken(userId, tokenId);
+    const TokenRemoveResult removeTokenResult = co_await m_TokenStore->RemoveToken(caller.Owner, tokenId);
     switch (removeTokenResult)
     {
     case TokenRemoveResult::Removed:
@@ -952,7 +950,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteCallerAccount(Caller caller
     }
 
     nlohmann::json resp;
-    resp["identity_id"] = caller.IdentityId;
+    resp["identity_id"] = std::move(caller.IdentityId);
     resp["success"] = *result;
     co_return CreateJsonResponse(*result ? drogon::k200OK : drogon::k400BadRequest, resp);
 }
