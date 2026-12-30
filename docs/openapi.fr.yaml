@@ -668,24 +668,18 @@ paths:
         default:
           $ref: "#/components/responses/CountedError"
 
-  /v1/users/{user-id}/messages:
+  /v1/messages:
     post:
       tags: [messages]
       operationId: sendMessage
-      summary: Envoyer une notification push à tous les appareils d'un utilisateur
+      summary: Envoyer une notification push à tous vos appareils
       description: |
-        La session ou la clé d'API doit appartenir à l'utilisateur indiqué dans le chemin; les utilisateurs
-        ne peuvent donc envoyer qu'à leurs propres appareils. Une clé d'API a besoin du droit d'accès
-        SendMessages. L'envoi se fait seulement aux appareils Android; les appareils iOS sont ignorés.
-      parameters:
-        - name: user-id
-          in: path
-          required: true
-          description: Le `identity_id` de l'utilisateur. Les majuscules et les minuscules sont équivalentes.
-          schema:
-            type: string
-            format: uuid
-          example: 3d10043a-7658-4eac-aed6-f72fd0067f4b
+        Envoie à tous les appareils de l'appelant, c'est-à-dire l'utilisateur à qui appartient la session ou la
+        clé d'API. Une clé d'API a besoin du droit d'accès SendMessages. L'envoi se fait seulement aux
+        appareils Android; les appareils iOS sont ignorés.
+
+        Le champ `to` est réservé à l'envoi à d'autres utilisateurs, qui n'est pas encore possible. Un corps
+        qui le contient est refusé avec `400`, quelle que soit sa valeur.
       requestBody:
         required: true
         content:
@@ -724,7 +718,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AcceptedStatus"
         "400":
-          description: Le corps n'est pas valide.
+          description: Le corps n'est pas valide, ou il contient le champ réservé `to`. Aucune notification n'est envoyée.
           headers:
             X-RateLimit-Limit:
               $ref: "#/components/headers/RateLimitLimit"
@@ -736,20 +730,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-              example:
-                error: data values must be strings
+              examples:
+                invalidData:
+                  value:
+                    error: data values must be strings
+                reservedTo:
+                  value:
+                    error: to is reserved and not supported; a message goes only to the devices of the caller
         "401":
-          description: |
-            Le jeton de session ou la clé d'API est absent, mal formé ou non valide, ou il appartient à un
-            autre utilisateur que celui indiqué dans le chemin. Seul ce dernier cas a les en-têtes
-            `X-RateLimit`.
+          description: Le jeton de session ou la clé d'API est absent, mal formé ou non valide.
           headers:
-            X-RateLimit-Limit:
-              $ref: "#/components/headers/RateLimitLimit"
-            X-RateLimit-Remaining:
-              $ref: "#/components/headers/RateLimitRemaining"
-            X-RateLimit-Reset:
-              $ref: "#/components/headers/RateLimitReset"
             WWW-Authenticate:
               $ref: "#/components/headers/BearerChallenge"
           content:
@@ -763,12 +753,6 @@ paths:
                 invalidKey:
                   value:
                     error: the API key is not valid
-                otherUserSession:
-                  value:
-                    error: "Session token doesn't match userId"
-                otherUserKey:
-                  value:
-                    error: the API key does not belong to userId
         "403":
           $ref: "#/components/responses/ForbiddenSendMessages"
         "413":

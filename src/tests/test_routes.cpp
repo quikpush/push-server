@@ -32,7 +32,7 @@ constexpr std::array<ExpectedRoute, 11> EXPECTED_ROUTES{ {
     { .Id = Route::ListDevices, .Name = "GET /v1/devices", .Permission = TokenPermission::ReadAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::Subscribe, .Name = "PUT /v1/devices", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::Unsubscribe, .Name = "DELETE /v1/devices", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
-    { .Id = Route::Send, .Name = "POST /v1/users/{user-id}/messages", .Permission = TokenPermission::SendMessages, .AcceptsKeys = true, .EnforcesMonthlyCalls = true },
+    { .Id = Route::Send, .Name = "POST /v1/messages", .Permission = TokenPermission::SendMessages, .AcceptsKeys = true, .EnforcesMonthlyCalls = true },
     { .Id = Route::GetTokens, .Name = "GET /v1/auth/tokens", .Permission = TokenPermission::ReadAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::CreateToken, .Name = "POST /v1/auth/tokens", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },
     { .Id = Route::DeleteToken, .Name = "DELETE /v1/auth/tokens/{token-id}", .Permission = TokenPermission::WriteAccount, .AcceptsKeys = true, .EnforcesMonthlyCalls = false },

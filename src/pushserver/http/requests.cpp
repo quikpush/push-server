@@ -230,6 +230,12 @@ std::expected<SendRequest, Error> ParseSendRequest(std::string_view body)
         return std::unexpected(json.error());
     }
 
+    // Reserved for sending to other users
+    if (json->contains("to"))
+    {
+        return std::unexpected(Error{ "to is reserved and not supported; a message goes only to the devices of the caller" });
+    }
+
     const std::expected<PushData, Error> data = ReadData(*json);
     if (!data.has_value())
     {

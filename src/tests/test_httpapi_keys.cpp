@@ -59,6 +59,8 @@ constexpr const char* API_KEY = "0123456789abcdef0123456789abcdef";
 constexpr const char* ALICE = "3d10043a-7658-4eac-aed6-f72fd0067f4b";
 constexpr const char* ALICE_TOKEN = "alice-session";
 constexpr const char* BOB = "7c2e9a4b-3d5f-4e6a-8b7c-9d0e1f2a3b02";
+constexpr const char* BOB_PHONE = "fcm-token-bob-phone";
+constexpr const char* BOB_TOKEN = "bob-session";
 constexpr const char* LEGACY_TOKEN = "legacy-session";
 constexpr const char* PHONE = "fcm-token-phone";
 constexpr const char* TARGET_TOKEN_NAME = "target"; // the token that DELETE /v1/auth/tokens/{token-id} removes
@@ -67,7 +69,9 @@ constexpr const char* UNSUBSCRIBE_BODY = R"({"device_token":"fcm-token-phone"})"
 constexpr const char* SEND_BODY = R"({"data":{"type":"ping"},"wait":true})";
 constexpr const char* BACKGROUND_SEND_BODY = R"({"data":{"type":"ping"},"wait":false})";
 constexpr const char* TABLET = "fcm-token-tablet";
-constexpr const char* SEND_TEMPLATE = "POST /v1/users/{user-id}/messages";
+constexpr const char* SEND_TEMPLATE = "POST /v1/messages";
+constexpr const char* SEND_TO_BODY = R"({"data":{"type":"ping"},"wait":true,"to":"bob"})";
+constexpr const char* BACKGROUND_SEND_TO_BODY = R"({"data":{"type":"ping"},"wait":false,"to":"bob"})";
 constexpr const char* CREATE_TOKEN_BODY = R"({"name":"created","permissions":0})";
 
 constexpr size_t MAX_PENDING_SENDS = 2;
@@ -194,7 +198,7 @@ protected:
         return request;
     }
 
-    [[nodiscard]] drogon::HttpResponsePtr Call(Route route, const std::string& bearerToken, const std::optional<std::string>& body = std::nullopt, const std::string& userId = ALICE)
+    [[nodiscard]] drogon::HttpResponsePtr Call(Route route, const std::string& bearerToken, const std::optional<std::string>& body = std::nullopt)
     {
         switch (route)
         {
@@ -205,7 +209,7 @@ protected:
         case Route::Unsubscribe:
             return drogon::sync_wait(m_Api.Unsubscribe(CreateRequest(body.value_or(UNSUBSCRIBE_BODY), bearerToken)));
         case Route::Send:
-            return drogon::sync_wait(m_Api.Send(CreateRequest(body.value_or(SEND_BODY), bearerToken), userId));
+            return drogon::sync_wait(m_Api.Send(CreateRequest(body.value_or(SEND_BODY), bearerToken)));
         case Route::GetTokens:
             return drogon::sync_wait(m_Api.GetTokens(CreateRequest(body.value_or(""), bearerToken)));
         case Route::CreateToken:
@@ -453,31 +457,21 @@ TEST_CASE_METHOD(HttpKeysFixture, "A key gets 503 and nothing changes when the t
     CHECK_FALSE(HasSessionCheck());
 }
 
-TEST_CASE_METHOD(HttpKeysFixture, "A key cannot send to another user", "[http]")
+TEST_CASE_METHOD(HttpKeysFixture, "A key and a session each send only to the devices of their owner", "[http]")
 {
-    const std::string key = CreateKey(m_BobId, "caller", DEFINED_TOKEN_PERMISSIONS);
-    const std::string userId = GENERATE(as<std::string>{}, ALICE, "", "not-a-uuid");
-    CAPTURE(userId);
+    m_Kratos.AddSession(BOB_TOKEN, BOB);
+    m_Store->SeedDevice(m_BobId, PushDevice{ .DeviceName = "unknown", .DeviceToken = BOB_PHONE, .Platform = "android", .LastSeen = std::chrono::system_clock::now() });
+    const bool isKey = GENERATE(false, true);
+    const bool isBob = GENERATE(false, true);
+    CAPTURE(isKey, isBob);
+    const std::string session = isBob ? BOB_TOKEN : ALICE_TOKEN;
+    const std::string bearerToken = isKey ? CreateKey(isBob ? m_BobId : m_AliceId, "caller", std::to_underlying(TokenPermission::SendMessages)) : session;
 
-    const drogon::HttpResponsePtr response = Call(Route::Send, key, std::nullopt, userId);
+    const drogon::HttpResponsePtr response = Call(Route::Send, bearerToken);
 
-    CHECK(response->getStatusCode() == drogon::k401Unauthorized);
-    CHECK(ErrorText(response) == "the API key does not belong to userId");
-    CHECK(m_Transport->GetSends().empty());
-}
-
-TEST_CASE_METHOD(HttpKeysFixture, "A session cannot send with an empty user id in the path", "[http]")
-{
-    CHECK(Call(Route::Send, ALICE_TOKEN, std::nullopt, "")->getStatusCode() == drogon::k401Unauthorized);
-    CHECK(m_Transport->GetSends().empty());
-}
-
-TEST_CASE_METHOD(HttpKeysFixture, "A key sends when the user id in the path is in uppercase", "[http]")
-{
-    const std::string key = CreateKey(TokenPermission::SendMessages);
-
-    CHECK(Call(Route::Send, key, std::nullopt, "3D10043A-7658-4EAC-AED6-F72FD0067F4B")->getStatusCode() == drogon::k200OK);
-    CHECK(m_Transport->GetSends().size() == 1);
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(nlohmann::json::parse(response->getBody()).at("sent") == 1);
+    CHECK(m_Transport->GetSentDeviceTokens() == std::vector<std::string>{ isBob ? BOB_PHONE : PHONE });
 }
 
 TEST_CASE_METHOD(HttpKeysFixture, "A key in the body's session_token is refused without being looked up or forwarded", "[http]")
@@ -515,16 +509,6 @@ TEST_CASE_METHOD(HttpKeysFixture, "The permission is checked before the body", "
 
     CHECK(Call(endpoint.Id, lacking, "not json")->getStatusCode() == drogon::k403Forbidden);
     CHECK(Call(endpoint.Id, permitted, "not json")->getStatusCode() == drogon::k400BadRequest);
-}
-
-TEST_CASE_METHOD(HttpKeysFixture, "A send checks the permission, then the owner, then the body", "[http]")
-{
-    const std::string lacking = CreateKey(m_BobId, "lacking", 0);
-    const std::string permitted = CreateKey(m_BobId, "permitted", DEFINED_TOKEN_PERMISSIONS);
-
-    CHECK(Call(Route::Send, lacking, "not json", ALICE)->getStatusCode() == drogon::k403Forbidden);
-    CHECK(Call(Route::Send, permitted, "not json", ALICE)->getStatusCode() == drogon::k401Unauthorized);
-    CHECK(Call(Route::Send, permitted, "not json", BOB)->getStatusCode() == drogon::k400BadRequest);
 }
 
 TEST_CASE_METHOD(HttpKeysFixture, "A key reads and changes only its own user's devices and tokens", "[http]")
@@ -593,7 +577,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A session whose identity id is not a UUID get
     CAPTURE(endpoint.Name);
     m_Kratos.AddSession(LEGACY_TOKEN, "not-a-uuid");
 
-    const drogon::HttpResponsePtr response = Call(endpoint.Id, LEGACY_TOKEN, std::nullopt, "not-a-uuid");
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, LEGACY_TOKEN);
 
     CHECK(response->getStatusCode() == drogon::k500InternalServerError);
     CHECK(m_Kratos.HasSession(LEGACY_TOKEN));
@@ -624,7 +608,7 @@ std::string ExpectedTemplate(Route route)
     case Route::Unsubscribe:
         return "DELETE /v1/devices";
     case Route::Send:
-        return "POST /v1/users/{user-id}/messages";
+        return "POST /v1/messages";
     case Route::GetTokens:
         return "GET /v1/auth/tokens";
     case Route::CreateToken:
@@ -782,10 +766,10 @@ TEST_CASE_METHOD(HttpKeysFixture, "A call that is refused after authentication i
         credential = HashUserToken(key).value();
         response = Call(route, key);
     }
-    SECTION("another user id in the path")
+    SECTION("a send with the reserved field to")
     {
-        status = drogon::k401Unauthorized;
-        response = Call(route, ALICE_TOKEN, std::nullopt, BOB);
+        status = drogon::k400BadRequest;
+        response = Call(route, ALICE_TOKEN, SEND_TO_BODY);
     }
     SECTION("an unknown token id")
     {
@@ -1136,10 +1120,11 @@ TEST_CASE_METHOD(HttpKeysFixture, "A send that is refused before the message is 
         status = drogon::k401Unauthorized;
         response = Call(Route::Send, "", body);
     }
-    SECTION("another user id in the path")
+    SECTION("the reserved field to")
     {
-        status = drogon::k401Unauthorized;
-        response = Call(Route::Send, ALICE_TOKEN, body, BOB);
+        status = drogon::k400BadRequest;
+        response = Call(Route::Send, ALICE_TOKEN, wait ? SEND_TO_BODY : BACKGROUND_SEND_TO_BODY);
+        CHECK(ErrorText(response) == "to is reserved and not supported; a message goes only to the devices of the caller");
     }
     SECTION("a missing permission")
     {
@@ -1206,7 +1191,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A send goes on in its own event loop after it
 
     requestLoop->queueInLoop([&] {
         drogon::async_run([&]() -> drogon::Task<void> {
-            response = co_await m_Api.Send(CreateRequest(wait ? SEND_BODY : BACKGROUND_SEND_BODY, ALICE_TOKEN), ALICE);
+            response = co_await m_Api.Send(CreateRequest(wait ? SEND_BODY : BACKGROUND_SEND_BODY, ALICE_TOKEN));
             resumed.set_value(trantor::EventLoop::getEventLoopOfCurrentThread());
         });
     });

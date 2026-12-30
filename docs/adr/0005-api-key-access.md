@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-26.
+Proposed, 2026-12-26. ADR 0008 changes the send route and removes the owner step from the order of checks.
 
 ## Context
 

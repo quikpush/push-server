@@ -114,6 +114,21 @@ TEST_CASE("ParseSendRequest rejects invalid fields and data FCM would refuse", "
     CHECK_FALSE(ParseSendRequest(R"({"data":{"a":")" + largest + R"(x"}})").has_value());
 }
 
+TEST_CASE("ParseSendRequest rejects the reserved field to whatever its value", "[http]")
+{
+    for (const char* const value : { "null", "false", "0", R"("")", R"("SECRET-USER")", "[]", "{}" })
+    {
+        CAPTURE(value);
+        const std::expected<SendRequest, Error> request = ParseSendRequest(std::string(R"({"data":{"a":"b"},"to":)") + value + "}");
+        REQUIRE_FALSE(request.has_value());
+        CHECK(request.error().Message == "to is reserved and not supported; a message goes only to the devices of the caller");
+    }
+
+    // Only the field itself is reserved: the app may use the name in its data, and other unknown fields are ignored
+    CHECK(ParseSendRequest(R"({"data":{"to":"b"}})").has_value());
+    CHECK(ParseSendRequest(R"({"data":{"a":"b"},"To":"c","other":1})").has_value());
+}
+
 namespace
 {
 

@@ -34,9 +34,7 @@
 #include <stduuid/uuid.h>
 #include <trantor/net/EventLoop.h>
 
-#include <algorithm>
 #include <cassert>
-#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <exception>
@@ -486,7 +484,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto listDevices = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return ListDevices(std::move(request)); };
     auto subscribe = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Subscribe(std::move(request)); };
     auto unsubscribe = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Unsubscribe(std::move(request)); };
-    auto send = [this](drogon::HttpRequestPtr request, std::string userId) -> drogon::Task<drogon::HttpResponsePtr> { return Send(std::move(request), std::move(userId)); };
+    auto send = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Send(std::move(request)); };
     auto login = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Login(std::move(request)); };
     auto logout = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return Logout(std::move(request)); };
     auto registerUser = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return RegisterUser(std::move(request)); };
@@ -505,7 +503,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerHandler("/v1/devices", std::move(listDevices), { drogon::Get });
     app.registerHandler("/v1/devices", std::move(subscribe), { drogon::Put });
     app.registerHandler("/v1/devices", std::move(unsubscribe), { drogon::Delete });
-    app.registerHandler("/v1/users/{user-id}/messages", std::move(send), { drogon::Post });
+    app.registerHandler("/v1/messages", std::move(send), { drogon::Post });
     app.registerHandler("/v1/auth/login", std::move(login), { drogon::Post });
     app.registerHandler("/v1/auth/logout", std::move(logout), { drogon::Post });
     app.registerHandler("/v1/auth/register", std::move(registerUser), { drogon::Post });
@@ -572,7 +570,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Unsubscribe(drogon::HttpRequestPt
     co_return co_await ServeDeviceRequest<UnsubscribeRequest>(request, Route::Unsubscribe, &ParseUnsubscribeRequest, [this](const Caller& caller, UnsubscribeRequest body) { return UnsubscribeDevice(caller.Owner, std::move(body)); });
 }
 
-drogon::Task<drogon::HttpResponsePtr> HttpApi::Send(drogon::HttpRequestPtr request, std::string userIdText)
+drogon::Task<drogon::HttpResponsePtr> HttpApi::Send(drogon::HttpRequestPtr request)
 {
     std::optional<OperationLimiter::Slot> slot = m_Sends.TryStart();
     if (!slot.has_value())
@@ -580,9 +578,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Send(drogon::HttpRequestPtr reque
         co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the server is busy or shutting down");
     }
 
-    std::transform(userIdText.begin(), userIdText.end(), userIdText.begin(), ::tolower);
-
-    co_return co_await Serve(request, Route::Send, [this, &request, &userIdText, &slot](const Caller& caller) { return SendForCaller(request, caller, std::move(userIdText), std::move(*slot)); });
+    co_return co_await Serve(request, Route::Send, [this, &request, &slot](const Caller& caller) { return SendForCaller(request, caller, std::move(*slot)); });
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::Login(drogon::HttpRequestPtr request)
@@ -785,14 +781,9 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::UnsubscribeDevice(uuids::uuid own
     co_return CreateErrorResponse(drogon::k503ServiceUnavailable, "the device could not be removed; try again later");
 }
 
-drogon::Task<drogon::HttpResponsePtr> HttpApi::SendForCaller(drogon::HttpRequestPtr request, Caller caller, std::string userIdText, OperationLimiter::Slot slot)
+drogon::Task<drogon::HttpResponsePtr> HttpApi::SendForCaller(drogon::HttpRequestPtr request, Caller caller, OperationLimiter::Slot slot)
 {
     const uuids::uuid userId = caller.Owner;
-    if (uuids::to_string(userId) != userIdText)
-    {
-        const bool isKey = caller.Credential != SESSION_CREDENTIAL;
-        co_return CreateUnauthorizedResponse(isKey ? "the API key does not belong to userId" : "Session token doesn't match userId");
-    }
 
     std::expected<SendRequest, Error> body = ParseSendRequest(request->getBody());
     if (!body.has_value())

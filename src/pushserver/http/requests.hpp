@@ -69,7 +69,7 @@ struct UnsubscribeRequest final : public DeviceRequest
 };
 
 /**
- * @brief The body of POST /v1/users/{user-id}/messages.
+ * @brief The body of POST /v1/messages.
  */
 // Moving a std::map may throw with Visual Studio's standard library, and so may moving this struct
 struct SendRequest final // NOLINT(bugprone-exception-escape)
@@ -107,7 +107,8 @@ struct RegisterRequest final
  * @brief Parses and checks the body of a send; errors are as for ParseSubscribeRequest.
  *
  * Data that FCM would reject (too large, or a reserved key) is refused here, so the caller learns about it even when
- * it does not wait for the send.
+ * it does not wait for the send. A body with the reserved field "to" is refused whatever its value: ignoring it would
+ * send a message that is meant for somebody else to the caller's own devices.
  */
 [[nodiscard]] std::expected<SendRequest, Error> ParseSendRequest(std::string_view body);
 

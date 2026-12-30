@@ -113,6 +113,18 @@ TEST_CASE("The OpenAPI descriptions describe the token and usage endpoints", "[o
     }
 }
 
+TEST_CASE("The OpenAPI descriptions describe the send endpoint without a user id", "[openapi]")
+{
+    for (const std::string_view document : { OpenApiEnglish(), OpenApiFrench() })
+    {
+        const YAML::Node paths = YAML::Load(std::string{ document })["paths"];
+
+        CHECK(paths["/v1/messages"]["post"].IsDefined());
+        CHECK_FALSE(paths["/v1/messages"]["post"]["parameters"].IsDefined());
+        CHECK_FALSE(paths["/v1/users/{user-id}/messages"].IsDefined());
+    }
+}
+
 TEST_CASE("The OpenAPI descriptions say whether this server enforces the monthly call limit", "[openapi]")
 {
     const std::string englishOff = RenderOpenApi(OpenApiEnglish(), false);

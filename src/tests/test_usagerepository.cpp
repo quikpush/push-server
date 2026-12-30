@@ -47,7 +47,8 @@ namespace
 
 constexpr const char* SESSION = "session";
 constexpr const char* DEVICES = "GET /v1/devices";
-constexpr const char* SEND = "POST /v1/users/{user-id}/messages";
+constexpr const char* SEND = "POST /v1/messages";
+constexpr const char* OLD_SEND = "POST /v1/users/{user-id}/messages"; // the name before ADR 0008, still in the history
 
 /**
  * @brief The counters of a user's usage_limits row.
@@ -1100,6 +1101,28 @@ TEST_CASE_METHOD(UsageRepositoryFixture, "The report holds what was counted, for
         CHECK(Seconds(row.Start) == current);
         CHECK(row.Start == std::chrono::floor<std::chrono::seconds>(row.Start));
     }
+}
+
+TEST_CASE_METHOD(UsageRepositoryFixture, "History under the old name of the send route is returned and does not affect the limits", "[database]")
+{
+    const Retention retention = GENERATE(HOURS, DAYS, MONTHS);
+    INFO(retention.Unit);
+    uuids::uuid owner;
+    int64_t current = 0;
+    UsageReport report;
+    do
+    {
+        owner = NewUserId();
+        current = BucketStart(retention.Unit, 0);
+        InsertRecord(owner, retention.Unit, current, SESSION, OLD_SEND, FREE_LIMITS.CallsPerMonth, FREE_LIMITS.MessagesPerMonth);
+        CHECK_FALSE(Call(owner).Refusal.has_value());
+        CHECK_FALSE(Message(owner).Refusal.has_value());
+        report = Usage(owner, retention.Granularity);
+    } while (BucketStart(retention.Unit, 0) != current);
+
+    CHECK(report.Current.CallsThisMonth == 1);
+    CHECK(report.Current.MessagesThisMonth == 1);
+    CHECK(Lines(report.History) == std::vector<std::string>{ fmt::format("{} | {} | 1 | 1", SESSION, SEND), fmt::format("{} | {} | {} | {}", SESSION, OLD_SEND, FREE_LIMITS.CallsPerMonth, FREE_LIMITS.MessagesPerMonth) });
 }
 
 TEST_CASE_METHOD(UsageRepositoryFixture, "The history is ordered by start, then credential and route byte by byte", "[database]")

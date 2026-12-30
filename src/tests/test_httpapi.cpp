@@ -24,8 +24,6 @@
 #include <tests/support/fakeusagestore.hpp>
 #include <tests/support/signingkey.hpp>
 
-#include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -98,9 +96,9 @@ protected:
         return drogon::sync_wait(m_Api.Unsubscribe(CreateRequest(body, bearerToken)));
     }
 
-    [[nodiscard]] drogon::HttpResponsePtr Send(const std::string& body, const std::string& bearerToken = ALICE_TOKEN, const std::string& userId = ALICE)
+    [[nodiscard]] drogon::HttpResponsePtr Send(const std::string& body, const std::string& bearerToken = ALICE_TOKEN)
     {
-        return drogon::sync_wait(m_Api.Send(CreateRequest(body, bearerToken), userId));
+        return drogon::sync_wait(m_Api.Send(CreateRequest(body, bearerToken)));
     }
 
     void SeedPhone()
@@ -196,19 +194,17 @@ TEST_CASE_METHOD(HttpApiFixture, "DELETE devices maps outcomes to status codes",
     CHECK(Unsubscribe(UNSUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k404NotFound);
 }
 
-TEST_CASE_METHOD(HttpApiFixture, "POST messages needs the user's own session token", "[http]")
+TEST_CASE_METHOD(HttpApiFixture, "POST messages needs a valid session token", "[http]")
 {
     SeedPhone();
 
     CHECK(Send(SEND_AND_WAIT_BODY, "")->getStatusCode() == drogon::k401Unauthorized);
     CHECK(Send(SEND_AND_WAIT_BODY, "wrong")->getStatusCode() == drogon::k401Unauthorized);
-    CHECK(Send(SEND_AND_WAIT_BODY, BOB_TOKEN)->getStatusCode() == drogon::k401Unauthorized);
     CHECK(m_Transport->GetSends().empty());
 }
 
-TEST_CASE_METHOD(HttpApiFixture, "POST messages rejects another user id or an invalid body", "[http]")
+TEST_CASE_METHOD(HttpApiFixture, "POST messages rejects an invalid body", "[http]")
 {
-    CHECK(Send(SEND_BODY, ALICE_TOKEN, "not-a-uuid")->getStatusCode() == drogon::k401Unauthorized);
     CHECK(Send("{}")->getStatusCode() == drogon::k400BadRequest);
 }
 
@@ -312,7 +308,7 @@ protected:
 
     [[nodiscard]] drogon::HttpResponsePtr OfflineSend(const std::string& body, const std::string& bearerToken)
     {
-        return drogon::sync_wait(m_OfflineApi.Send(CreateRequest(body, bearerToken), ALICE));
+        return drogon::sync_wait(m_OfflineApi.Send(CreateRequest(body, bearerToken)));
     }
 
     void SeedDeviceFor(const uuids::uuid& userId, const std::string& deviceToken, const std::string& platform)
@@ -702,7 +698,7 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "DELETE devices adds WWW-Authenticate w
 
 // Send
 
-TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages goes only to the named user's devices", "[http]")
+TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages goes only to the devices of the session's user", "[http]")
 {
     SeedPhone();
     SeedDeviceFor(m_BobId, BOB_PHONE, "android");
@@ -712,6 +708,10 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages goes only to the named u
     REQUIRE(response->getStatusCode() == drogon::k200OK);
     CHECK(ParseBody(response).at("sent") == 1);
     CHECK(m_Transport->GetSentDeviceTokens() == std::vector<std::string>{ PHONE });
+
+    m_Transport->ClearRecords();
+    REQUIRE(Send(SEND_AND_WAIT_BODY, BOB_TOKEN)->getStatusCode() == drogon::k200OK);
+    CHECK(m_Transport->GetSentDeviceTokens() == std::vector<std::string>{ BOB_PHONE });
 }
 
 TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages leaves out the excluded device", "[http]")
@@ -766,18 +766,6 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages refuses the API key", "[
     CHECK(m_Transport->GetSends().empty());
 }
 
-TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages answers another user's session with 401, a challenge and a reason", "[http]")
-{
-    SeedPhone();
-
-    const drogon::HttpResponsePtr response = Send(SEND_AND_WAIT_BODY, BOB_TOKEN);
-
-    CHECK(response->getStatusCode() == drogon::k401Unauthorized);
-    CHECK(response->getHeader("WWW-Authenticate") == "Bearer");
-    CHECK(HasErrorReason(response));
-    CHECK(m_Transport->GetSends().empty());
-}
-
 TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages adds WWW-Authenticate when the auth service rejects the token", "[http]")
 {
     const drogon::HttpResponsePtr response = Send(SEND_AND_WAIT_BODY, "expired-session");
@@ -812,19 +800,6 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages answers 503 and sends no
     CHECK(m_Transport->GetSends().empty());
 }
 
-TEST_CASE_METHOD(HttpApiExtendedFixture, "POST messages accepts the user id in uppercase", "[http]")
-{
-    SeedPhone();
-    std::string upperCaseId = ALICE;
-    std::ranges::transform(upperCaseId, upperCaseId.begin(), [](char character) { return static_cast<char>(std::toupper(static_cast<unsigned char>(character))); });
-    REQUIRE(upperCaseId != ALICE);
-
-    const drogon::HttpResponsePtr response = Send(SEND_AND_WAIT_BODY, ALICE_TOKEN, upperCaseId);
-
-    CHECK(response->getStatusCode() == drogon::k200OK);
-    CHECK(m_Transport->GetSentDeviceTokens() == std::vector<std::string>{ PHONE });
-}
-
 TEST_CASE_METHOD(HttpApiExtendedFixture, "Refused sends free their slots", "[http]")
 {
     SeedPhone();
@@ -837,10 +812,6 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "Refused sends free their slots", "[htt
     {
         refused = [this]() { return Send(SEND_BODY, "expired-session"); };
     }
-    SECTION("another user's token")
-    {
-        refused = [this]() { return Send(SEND_BODY, BOB_TOKEN); };
-    }
     SECTION("a malformed header token")
     {
         refused = [this]() { return Send(SEND_BODY, std::string(BEARER_TOKEN_LIMIT + 1, 'a')); };
@@ -848,10 +819,6 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "Refused sends free their slots", "[htt
     SECTION("an invalid body")
     {
         refused = [this]() { return Send("{}"); };
-    }
-    SECTION("a user id that is not a UUID")
-    {
-        refused = [this]() { return Send(SEND_BODY, ALICE_TOKEN, "not-a-uuid"); };
     }
     SECTION("an unavailable auth service")
     {
