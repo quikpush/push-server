@@ -18,9 +18,12 @@ info:
       month, in calendar windows in UTC. All keys and sessions of a user share the limits. Every request that
       authenticates is a call, unless a call limit refuses it. The per-minute limit applies to every
       authenticated operation, the other limits only to sending.
-    - The monthly call limit is enforced only when the server is configured to do so, which it is not by
-      default. Otherwise calls are still counted, and the usage still shows the limit, but no request is
-      refused because of it. The other limits are always enforced.
+    <!-- if enforce_monthly_calls -->
+    - This server enforces all of these limits, including the monthly call limit.
+    <!-- else -->
+    - This server does not enforce the monthly call limit. Calls are still counted, and the usage still shows
+      the limit, but no request is refused because of it. The other limits are enforced.
+    <!-- end -->
     - The answer to a call that was counted, or that a limit refused, has the headers `X-RateLimit-Limit`,
       `X-RateLimit-Remaining` and `X-RateLimit-Reset`, which describe the per-minute limit. Answers that are
       given before the call is counted do not have them.
@@ -764,8 +767,12 @@ paths:
         "429":
           description: |
             A limit of the user's plan is reached, and no push is sent. `limit` says which one. A call that a
-            message limit refuses still counts as a call. `calls_per_month` is answered only when the server
-            enforces the monthly call limit.
+            message limit refuses still counts as a call.
+            <!-- if enforce_monthly_calls -->
+            This server enforces the monthly call limit, so `limit` can be `calls_per_month`.
+            <!-- else -->
+            This server does not enforce the monthly call limit, so `limit` is never `calls_per_month`.
+            <!-- end -->
           headers:
             X-RateLimit-Limit:
               $ref: "#/components/headers/RateLimitLimit"
@@ -1154,7 +1161,13 @@ components:
         limit:
           type: string
           enum: [calls_per_minute, calls_per_month, messages_per_day, messages_per_month]
-          description: The limit that was reached. `calls_per_month` occurs only when the server enforces that limit.
+          description: |
+            The limit that was reached.
+            <!-- if enforce_monthly_calls -->
+            `calls_per_month` can occur, because this server enforces that limit.
+            <!-- else -->
+            `calls_per_month` never occurs, because this server does not enforce that limit.
+            <!-- end -->
 
     IdentityId:
       type: string
@@ -1272,7 +1285,12 @@ components:
         calls_per_month:
           type: integer
           format: int64
-          description: The limit of the plan, also when the server does not enforce it.
+          description: |
+            <!-- if enforce_monthly_calls -->
+            The limit of the plan. This server enforces it.
+            <!-- else -->
+            The limit of the plan. This server does not enforce it.
+            <!-- end -->
         messages_per_day:
           type: [integer, "null"]
           format: int64

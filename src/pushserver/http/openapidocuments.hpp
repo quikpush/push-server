@@ -11,6 +11,7 @@ namespace QuikPush
 
 /**
  * @brief The text of docs/openapi.yaml. CMake compiles it into the server, so it always matches the running version.
+ *        It still has the markers that RenderOpenApi() resolves.
  */
 [[nodiscard]] std::string_view OpenApiEnglish();
 

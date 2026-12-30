@@ -70,6 +70,8 @@ set(PUSHSERVER_FILES
     src/pushserver/http/httpapi.cpp
     src/pushserver/http/httpapi.hpp
     src/pushserver/http/openapidocuments.hpp
+    src/pushserver/http/openapirenderer.cpp
+    src/pushserver/http/openapirenderer.hpp
     src/pushserver/http/requests.cpp
     src/pushserver/http/requests.hpp
     src/pushserver/http/routes.hpp
@@ -135,6 +137,7 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_kratosclient.cpp
     src/tests/test_kratosyamlconfig.cpp
     src/tests/test_openapidocuments.cpp
+    src/tests/test_openapirenderer.cpp
     src/tests/test_options.cpp
     src/tests/test_planlimits.cpp
     src/tests/test_pushdevicerepository.cpp

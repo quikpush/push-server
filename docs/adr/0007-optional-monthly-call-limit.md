@@ -17,13 +17,18 @@ want to be able to run the server without that refusal, and to turn it back on w
   apply.
 - Calls are counted either way, so that the usage and its history stay complete. When a call cannot be
   counted because of the database, the answer is still `503`.
-- The API looks the same either way. `GET /v1/users/me/usage` still shows `calls_per_month`, and the
+- The OpenAPI files that the server answers with say whether it enforces the quota. The files in `docs/`
+  have both texts between marker lines, and the server picks one at startup. Only descriptions differ:
+  the schemas and examples stay the same, so a generated client works with either configuration.
+- The answers have the same form either way. `GET /v1/users/me/usage` still shows `calls_per_month`, and the
   `X-RateLimit` headers describe the per-minute limit, which still applies.
 
 ## Consequences
 
 - A server that is upgraded without a change to its configuration stops enforcing the quota.
 - With the option off, a user can send past `calls_per_month`, up to the message limits of the plan.
-- A client cannot see from the API whether the quota is enforced.
+- People can read in the API reference whether the quota is enforced, but `GET /v1/users/me/usage` does
+  not say it, so a program cannot easily find out.
+- The files in `docs/` contain both texts, so a tool that reads them directly shows both.
 - Turning the option on applies to what was already counted this month, so a user who is over the quota
   by then is refused at once.

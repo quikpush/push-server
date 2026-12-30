@@ -21,10 +21,13 @@ info:
       partagent ces limites. Chaque requête authentifiée est un appel, sauf si une limite d'appels la
       refuse. La limite par minute s'applique à toutes les opérations authentifiées, les autres limites
       seulement à l'envoi.
-    - La limite d'appels par mois n'est appliquée que si le serveur est configuré pour le faire, ce qui
-      n'est pas le cas par défaut. Sinon, les appels sont tout de même comptés et l'utilisation indique
-      toujours la limite, mais aucune requête n'est refusée à cause d'elle. Les autres limites sont toujours
-      appliquées.
+    <!-- if enforce_monthly_calls -->
+    - Ce serveur applique toutes ces limites, y compris la limite d'appels par mois.
+    <!-- else -->
+    - Ce serveur n'applique pas la limite d'appels par mois. Les appels sont tout de même comptés et
+      l'utilisation indique toujours la limite, mais aucune requête n'est refusée à cause d'elle. Les autres
+      limites sont appliquées.
+    <!-- end -->
     - La réponse à un appel compté, ou refusé par une limite, a les en-têtes `X-RateLimit-Limit`,
       `X-RateLimit-Remaining` et `X-RateLimit-Reset`, qui décrivent la limite par minute. Les réponses
       données avant que l'appel soit compté ne les ont pas.
@@ -773,7 +776,11 @@ paths:
           description: |
             Une limite du forfait de l'utilisateur est atteinte, et aucune notification n'est envoyée. `limit`
             indique laquelle. Un appel refusé par une limite de messages compte tout de même comme un appel.
-            `calls_per_month` n'est renvoyé que si le serveur applique la limite d'appels par mois.
+            <!-- if enforce_monthly_calls -->
+            Ce serveur applique la limite d'appels par mois: `limit` peut donc être `calls_per_month`.
+            <!-- else -->
+            Ce serveur n'applique pas la limite d'appels par mois: `limit` n'est donc jamais `calls_per_month`.
+            <!-- end -->
           headers:
             X-RateLimit-Limit:
               $ref: "#/components/headers/RateLimitLimit"
@@ -1164,7 +1171,13 @@ components:
         limit:
           type: string
           enum: [calls_per_minute, calls_per_month, messages_per_day, messages_per_month]
-          description: La limite qui a été atteinte. `calls_per_month` n'apparaît que si le serveur applique cette limite.
+          description: |
+            La limite qui a été atteinte.
+            <!-- if enforce_monthly_calls -->
+            `calls_per_month` peut apparaître, car ce serveur applique cette limite.
+            <!-- else -->
+            `calls_per_month` n'apparaît jamais, car ce serveur n'applique pas cette limite.
+            <!-- end -->
 
     IdentityId:
       type: string
@@ -1282,7 +1295,12 @@ components:
         calls_per_month:
           type: integer
           format: int64
-          description: La limite du forfait, même si le serveur ne l'applique pas.
+          description: |
+            <!-- if enforce_monthly_calls -->
+            La limite du forfait. Ce serveur l'applique.
+            <!-- else -->
+            La limite du forfait. Ce serveur ne l'applique pas.
+            <!-- end -->
         messages_per_day:
           type: [integer, "null"]
           format: int64
