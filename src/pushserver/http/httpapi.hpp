@@ -109,9 +109,9 @@ public:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Unsubscribe(drogon::HttpRequestPtr request);
 
     /**
-     * @brief POST /v1/users/{user-id}/messages
+     * @brief POST /v1/messages. Sends to the devices of the caller.
      */
-    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Send(drogon::HttpRequestPtr request, std::string userIdText);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> Send(drogon::HttpRequestPtr request);
 
     /**
      * @brief POST /v1/auth/login
@@ -197,7 +197,7 @@ private:
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ListCallerDevices(Caller caller);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> SubscribeDevice(uuids::uuid owner, SubscribeRequest body);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> UnsubscribeDevice(uuids::uuid owner, UnsubscribeRequest body);
-    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> SendForCaller(drogon::HttpRequestPtr request, Caller caller, std::string userIdText, OperationLimiter::Slot slot);
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> SendForCaller(drogon::HttpRequestPtr request, Caller caller, OperationLimiter::Slot slot);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> RevokeCallerSession(Caller caller);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> ListCallerTokens(Caller caller);
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> CreateCallerToken(drogon::HttpRequestPtr request, Caller caller);

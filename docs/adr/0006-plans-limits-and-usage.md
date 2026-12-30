@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-27.
+Proposed, 2026-12-27. ADR 0008 changes the name of the send route.
 
 ## Context
 

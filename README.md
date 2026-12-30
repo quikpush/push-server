@@ -67,7 +67,7 @@ instead of a session token. The permissions of a key say what it may do:
 |------------|-----------|
 | `0x1` ReadAccount | `GET /v1/devices`, `GET /v1/auth/tokens`, `GET /v1/users/me/usage` |
 | `0x2` WriteAccount | `PUT /v1/devices`, `DELETE /v1/devices`, `POST /v1/auth/tokens`, `DELETE /v1/auth/tokens/<token id>`, `DELETE /v1/users/me` |
-| `0x4` SendMessages | `POST /v1/users/<user uuid>/messages` |
+| `0x4` SendMessages | `POST /v1/messages` |
 
 No permission includes another. A session has all of them. `POST /v1/auth/logout` and
 `POST /v1/auth/validate` take a session token only.
@@ -133,12 +133,11 @@ The answer is `204`, or `404` when the device is not registered for this user.
 
 ### Send a push
 
-Called with a session token or an API key of the user in the path, so users can only send to
-their own devices. A backend would use a key that has only SendMessages:
-`Authorization: Bearer qkp_...`.
+Sends to all devices of the caller, who is the owner of the session token or API key. A backend
+would use a key that has only SendMessages: `Authorization: Bearer qkp_...`.
 
 ```
-POST /v1/users/<user uuid>/messages
+POST /v1/messages
 Authorization: Bearer <session token or API key>
 
 {"data": {"type": "new_mail"}, "exclude_device_token": "<FCM token>", "wait": false}
@@ -149,6 +148,10 @@ Authorization: Bearer <session token or API key>
 | `data` | Required. Strings for the app, up to 4096 bytes in all. FCM reserves the keys `from`, `message_type`, `google.*` and `gcm.*`. |
 | `exclude_device_token` | Optional. A device that gets no push, such as the one that made the change. |
 | `wait` | Optional. `false` answers `202` right away. `true` answers `200` after sending, with the number of devices in each state: `{"sent": 1, "failed": 0, "removed": 0, "skipped": 0}`. |
+
+The field `to` is reserved for sending to other users, which is not possible yet. A body that
+contains it, whatever its value, is refused with `400`, so that a message meant for somebody else
+does not go to the caller's own devices. Other unknown fields are ignored.
 
 A failed device keeps its registration. A removed one had expired or is no longer known
 to FCM. A skipped one is an iOS device.
@@ -239,7 +242,7 @@ because a request was still in progress. Several server instances may share one 
 | Code | Meaning |
 |------|---------|
 | `400` | The body is invalid, or the username or password is wrong. |
-| `401` | The session token or API key is missing or invalid, or belongs to another user. Also a key on logout or validate, or in `session_token`. |
+| `401` | The session token or API key is missing or invalid. Also a key on logout or validate, or in `session_token`. |
 | `403` | The API key lacks the permission that the endpoint needs. |
 | `413` | The body is too large. |
 | `429` | A limit of the user's plan is reached (see "Plans and limits"). |

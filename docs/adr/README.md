@@ -15,3 +15,4 @@ Each ADR has these sections: Status, Context, Decision, Consequences.
 | [0005](0005-api-key-access.md) | API key access | Proposed |
 | [0006](0006-plans-limits-and-usage.md) | Plans, limits and usage | Proposed |
 | [0007](0007-optional-monthly-call-limit.md) | Optional monthly call limit | Proposed |
+| [0008](0008-send-to-caller.md) | Send to the caller's own devices | Proposed |

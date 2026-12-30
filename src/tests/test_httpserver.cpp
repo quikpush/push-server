@@ -59,6 +59,7 @@ namespace
 
 constexpr const char* API_KEY = "0123456789abcdef0123456789abcdef";
 constexpr const char* ALICE = "3d10043a-7658-4eac-aed6-f72fd0067f4b";
+constexpr const char* OLD_MESSAGES_PATH = "/v1/users/3d10043a-7658-4eac-aed6-f72fd0067f4b/messages"; // removed; Alice's id
 constexpr const char* ALICE_TOKEN = "alice-session";
 constexpr const char* LIMITED_USER = "7c2e9a4b-3d5f-4e6a-8b7c-9d0e1f2a3b02"; // has used up the calls of this minute
 constexpr const char* LIMITED_TOKEN = "limited-session";
@@ -280,14 +281,13 @@ bool IsErrorJson(const std::string& body)
 TEST_CASE("A device registers, gets a push and unregisters over HTTP", "[server]")
 {
     const uuids::uuid alice = uuids::uuid::from_string(ALICE).value();
-    const std::string messagesPath = std::string("/v1/users/") + ALICE + "/messages";
     const std::string sendBody = R"({"data":{"type":"ping"},"wait":true})";
 
     CHECK(SendRequestTo("/v1/devices", drogon::Put, R"({"device_token":"phone","platform":"android"})", ALICE_TOKEN).Status == 204);
     CHECK(TestServer::Instance().Store().FindDevice(alice, "phone").has_value());
 
     // The first send has no access token yet, so this covers the OAuth exchange too
-    const HttpResult sent = SendRequestTo(messagesPath, drogon::Post, sendBody, ALICE_TOKEN);
+    const HttpResult sent = SendRequestTo("/v1/messages", drogon::Post, sendBody, ALICE_TOKEN);
     CHECK(sent.Status == 200);
     CHECK(nlohmann::json::parse(sent.Body).at("sent") == 1);
 
@@ -298,13 +298,12 @@ TEST_CASE("A device registers, gets a push and unregisters over HTTP", "[server]
 
 TEST_CASE("A backend sends a push with an API key over HTTP", "[server]")
 {
-    const std::string messagesPath = std::string("/v1/users/") + ALICE + "/messages";
     const HttpResult created = SendRequestTo("/v1/auth/tokens", drogon::Post, R"({"name":"send-over-http","permissions":4})", ALICE_TOKEN);
     REQUIRE(created.Status == 201);
     const std::string key = nlohmann::json::parse(created.Body).at("token").get<std::string>();
     REQUIRE(SendRequestTo("/v1/devices", drogon::Put, R"({"device_token":"key-phone","platform":"android"})", ALICE_TOKEN).Status == 204);
 
-    const HttpResult sent = SendRequestTo(messagesPath, drogon::Post, R"({"data":{"type":"ping"},"wait":true})", key);
+    const HttpResult sent = SendRequestTo("/v1/messages", drogon::Post, R"({"data":{"type":"ping"},"wait":true})", key);
     CHECK(sent.Status == 200);
     CHECK(nlohmann::json::parse(sent.Body).at("sent") == 1);
 
@@ -312,6 +311,21 @@ TEST_CASE("A backend sends a push with an API key over HTTP", "[server]")
     CHECK(SendRequestTo("/v1/devices", drogon::Get, "", key).Status == 403);
 
     CHECK(SendRequestTo("/v1/devices", drogon::Delete, R"({"device_token":"key-phone"})", ALICE_TOKEN).Status == 204);
+}
+
+TEST_CASE("The old path of the send endpoint answers 404 like an unknown path", "[server]")
+{
+    const std::string sendBody = R"({"data":{"type":"ping"},"wait":true})";
+    const HttpResult unknown = SendRequestTo("/nope", drogon::Post, sendBody, ALICE_TOKEN);
+    REQUIRE(unknown.Status == 404);
+
+    for (const std::string& path : { std::string(OLD_MESSAGES_PATH), std::string("/v1/users/me/messages") })
+    {
+        INFO(path);
+        const HttpResult result = SendRequestTo(path, drogon::Post, sendBody, ALICE_TOKEN);
+        CHECK(result.Status == 404);
+        CHECK(result.Body == unknown.Body);
+    }
 }
 
 TEST_CASE("Errors raised before a handler runs are JSON too", "[server]")
@@ -454,6 +468,7 @@ TEST_CASE("The auth, account and health routes answer other methods with 405", "
         { "/v1/auth/logout", drogon::Put },
         { "/v1/auth/register", drogon::Get },
         { "/v1/auth/validate", drogon::Get },
+        { "/v1/messages", drogon::Get },
         { "/v1/users/me", drogon::Post },
         { "/v1/users/me", drogon::Get },
         { "/v1/users/me/usage", drogon::Post },
@@ -493,7 +508,7 @@ TEST_CASE("An allowed website can call the account and messages endpoints and li
         { "/v1/users/me", "DELETE" },
         { "/v1/users/me/usage", "GET" },
         { "/v1/devices", "GET" },
-        { std::string("/v1/users/") + ALICE + "/messages", "POST" },
+        { "/v1/messages", "POST" },
     };
 
     for (const auto& [path, method] : routes)
@@ -513,6 +528,10 @@ TEST_CASE("An allowed website can call the account and messages endpoints and li
     CHECK(refused->statusCode() == drogon::k401Unauthorized);
     CHECK(refused->getHeader("access-control-allow-origin") == WEBSITE);
     CHECK(refused->getHeader("vary") == "Origin");
+
+    const drogon::HttpResponsePtr refusedSend = SendFromWebsite("/v1/messages", drogon::Post, WEBSITE);
+    CHECK(refusedSend->statusCode() == drogon::k401Unauthorized);
+    CHECK(refusedSend->getHeader("access-control-allow-origin") == WEBSITE);
 }
 
 TEST_CASE("Other websites and other endpoints get no CORS headers", "[server]")
@@ -521,10 +540,9 @@ TEST_CASE("Other websites and other endpoints get no CORS headers", "[server]")
         { "/v1/auth/login", "https://other.example.com" },
         { "/v1/auth/login", "null" },
         { "/v1/devices", "https://other.example.com" },
-        { std::string("/v1/users/") + ALICE + "/messages", "https://other.example.com" },
-        { "/v1/users/messages", WEBSITE },
-        { "/v1/users//messages", WEBSITE },
-        { std::string("/v1/users/") + ALICE + "/other/messages", WEBSITE },
+        { "/v1/messages", "https://other.example.com" },
+        { "/v1/messages/", WEBSITE },
+        { OLD_MESSAGES_PATH, WEBSITE },
     };
 
     for (const auto& [path, origin] : refused)

@@ -1005,7 +1005,7 @@ TEST_CASE_METHOD(HttpTokensFixture, "The token endpoints work while the limit of
     m_Transport->SendGate().Close();
     for (size_t i = 0; i < MAX_PENDING_SENDS; ++i)
     {
-        REQUIRE(drogon::sync_wait(m_Api.Send(CreateBearerRequest(ALICE_TOKEN, R"({"data":{"a":"b"}})"), ALICE))->statusCode() == drogon::k202Accepted);
+        REQUIRE(drogon::sync_wait(m_Api.Send(CreateBearerRequest(ALICE_TOKEN, R"({"data":{"a":"b"}})")))->statusCode() == drogon::k202Accepted);
     }
 
     const drogon::HttpResponsePtr created = CreateToken(ALICE_TOKEN);
