@@ -32,6 +32,7 @@ struct Options
         uint32_t MaxPendingSends = 1000;
         std::vector<std::string> AllowedOrigins; // websites that may call the account endpoints
         bool RegistrationAllowed = false;
+        bool EnforceMonthlyCalls = false; // whether the monthly call quota refuses sends; calls are counted either way
     } Server;
 
     struct KratosConfig final

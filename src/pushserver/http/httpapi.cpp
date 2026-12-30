@@ -1100,7 +1100,8 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Serve(drogon::HttpRequestPtr requ
 
     // Before every other check, so that whatever an authenticated caller is answered with counts
     const RouteRule& rules = RulesOf(route);
-    const std::optional<CallCount> count = co_await AwaitAndReturnTo(requestLoop, m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, rules.EnforcesMonthlyCalls));
+    const bool enforcesMonthlyCalls = m_Options.Server.EnforceMonthlyCalls && rules.EnforcesMonthlyCalls;
+    const std::optional<CallCount> count = co_await AwaitAndReturnTo(requestLoop, m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, enforcesMonthlyCalls));
     if (!count.has_value())
     {
         co_return CreateLimitsUncheckedResponse();

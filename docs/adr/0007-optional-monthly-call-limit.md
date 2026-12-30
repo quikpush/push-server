@@ -1,0 +1,29 @@
+# 0007. Optional monthly call limit
+
+## Status
+
+Proposed, 2026-12-30. Changes one point of ADR 0006: the monthly call quota no longer always blocks.
+
+## Context
+
+ADR 0006 refuses a send with `429` once a user has used up the API calls per month of their plan. We
+want to be able to run the server without that refusal, and to turn it back on without a new release.
+
+## Decision
+
+- `enforce_monthly_calls` in the `[server]` section decides whether the monthly call quota refuses
+  sends. It is `false` by default. It is read at startup, so a change needs a restart.
+- Only the monthly call quota is optional. The per-minute call limit and both message limits always
+  apply.
+- Calls are counted either way, so that the usage and its history stay complete. When a call cannot be
+  counted because of the database, the answer is still `503`.
+- The API looks the same either way. `GET /v1/users/me/usage` still shows `calls_per_month`, and the
+  `X-RateLimit` headers describe the per-minute limit, which still applies.
+
+## Consequences
+
+- A server that is upgraded without a change to its configuration stops enforcing the quota.
+- With the option off, a user can send past `calls_per_month`, up to the message limits of the plan.
+- A client cannot see from the API whether the quota is enforced.
+- Turning the option on applies to what was already counted this month, so a user who is over the quota
+  by then is refused at once.

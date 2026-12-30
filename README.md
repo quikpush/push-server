@@ -167,7 +167,10 @@ valid send that was accepted; it counts once, however many devices it reaches an
 not FCM delivers it. Login, register, `/health` and the OpenAPI files are not counted.
 
 The per-minute limit blocks every authenticated endpoint. The other limits block only sending,
-so the other endpoints still work, and their calls are still counted. A blocked request is
+so the other endpoints still work, and their calls are still counted. The monthly call limit
+blocks only when `enforce_monthly_calls` is `true` in the `[server]` section of the
+configuration. It is `false` by default: calls are then still counted, and the usage still shows
+them and the limit, but sending goes on past it. A blocked request is
 answered with `429`, a `Retry-After` header with the seconds until the window of the limit
 ends, and the limit that was reached:
 
