@@ -37,8 +37,9 @@ The full description is in [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1),
 French version in [docs/openapi.fr.yaml](docs/openapi.fr.yaml). Change both together: a test
 checks that they have the same structure. The server also answers with them at
 `GET /openapi.yaml` and `GET /openapi.fr.yaml`, where the text says whether this server enforces
-the monthly call limit. In the files, both texts are between `<!-- if enforce_monthly_calls -->`,
-`<!-- else -->` and `<!-- end -->`, and the server picks one at startup.
+the monthly call limit. The files are [Mustache](https://mustache.github.io/) templates with
+both texts, in the sections `{{#enforce_monthly_calls}}` and `{{^enforce_monthly_calls}}`, and the
+server renders them at startup.
 
 Bodies are JSON, up to 64 KB. Errors are answered with `{"error": "<reason>"}`, except
 `413`, which has no body.

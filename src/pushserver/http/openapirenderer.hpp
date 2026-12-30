@@ -11,20 +11,13 @@ namespace QuikPush
 {
 
 /**
- * @brief Resolves the parts of an OpenAPI document that depend on the configuration, so that it describes this server.
- *
- * Such a part is written in the document as below, with each marker on a line of its own. It is meant for the text of
- * descriptions: the markers are Markdown comments there, so the document is valid with them too.
- *
- *     <!-- if enforce_monthly_calls -->
- *     text for a server that enforces the monthly call limit
- *     <!-- else -->
- *     text for a server that does not
- *     <!-- end -->
- *
- * @param document The document with the markers.
+ * @brief Renders an OpenAPI document, which is a Mustache template, so that it describes this server.
+ * @param document The template. The section enforce_monthly_calls is shown when the server enforces the monthly call
+ *                 limit, and its inverted section when it does not.
  * @param enforcesMonthlyCalls The server.enforce_monthly_calls option.
- * @return The document with the text that applies and without the markers. All other lines are unchanged.
+ * @return The document as text, without any escaping.
+ * @throws bustache::format_error When the template is malformed. The documents are compiled in and tested, so this is
+ *                                a mistake in docs/, and it stops the server at startup.
  */
 [[nodiscard]] std::string RenderOpenApi(std::string_view document, bool enforcesMonthlyCalls);
 

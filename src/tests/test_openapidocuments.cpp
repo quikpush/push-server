@@ -129,10 +129,11 @@ TEST_CASE("The OpenAPI descriptions say whether this server enforces the monthly
     CHECK(frenchOn.contains("Ce serveur applique toutes ces limites, y compris la limite d'appels par mois."));
     CHECK_FALSE(frenchOn.contains("serveur n'applique pas"));
 
-    // A misspelt marker would be left in the text
+    // Both texts of a pair are needed, and a tag must not be left in the text
     for (const std::string& document : { englishOff, englishOn, frenchOff, frenchOn })
     {
-        CHECK_FALSE(document.contains("<!--"));
+        CHECK_FALSE(document.contains("{{"));
+        CHECK_FALSE(document.contains("}}"));
     }
 }
 

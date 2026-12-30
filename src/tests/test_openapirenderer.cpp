@@ -4,6 +4,7 @@
 
 #include <pushserver/http/openapirenderer.hpp>
 
+#include <bustache/format.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <string_view>
@@ -13,32 +14,32 @@ namespace QuikPush::Tests
 
 TEST_CASE("RenderOpenApi keeps only the text that applies to the configuration", "[openapi]")
 {
-    constexpr std::string_view document = "a\n  <!-- if enforce_monthly_calls -->\n  on\n  <!-- else -->\n  off\n  <!-- end -->\nb\n";
+    constexpr std::string_view document = "a\n  {{#enforce_monthly_calls}}\n  on\n  {{/enforce_monthly_calls}}\n  {{^enforce_monthly_calls}}\n  off\n  {{/enforce_monthly_calls}}\nb\n";
 
     CHECK(RenderOpenApi(document, true) == "a\n  on\nb\n");
     CHECK(RenderOpenApi(document, false) == "a\n  off\nb\n");
 }
 
-TEST_CASE("RenderOpenApi resolves several parts, also without an else", "[openapi]")
+TEST_CASE("RenderOpenApi accepts CRLF line endings", "[openapi]")
 {
-    constexpr std::string_view document = "<!-- if enforce_monthly_calls -->\n1\n<!-- end -->\n2\n<!-- if enforce_monthly_calls -->\n3\n<!-- else -->\n4\n<!-- end -->\n";
-
-    CHECK(RenderOpenApi(document, true) == "1\n2\n3\n");
-    CHECK(RenderOpenApi(document, false) == "2\n4\n");
-}
-
-TEST_CASE("RenderOpenApi accepts CRLF line endings and a last line without one", "[openapi]")
-{
-    constexpr std::string_view document = "a\r\n<!-- if enforce_monthly_calls -->\r\non\r\n<!-- else -->\r\noff\r\n<!-- end -->\r\nb";
+    constexpr std::string_view document = "a\r\n{{#enforce_monthly_calls}}\r\non\r\n{{/enforce_monthly_calls}}\r\n{{^enforce_monthly_calls}}\r\noff\r\n{{/enforce_monthly_calls}}\r\nb";
 
     CHECK(RenderOpenApi(document, true) == "a\r\non\r\nb");
     CHECK(RenderOpenApi(document, false) == "a\r\noff\r\nb");
 }
 
-TEST_CASE("RenderOpenApi leaves a document without markers unchanged", "[openapi]")
+TEST_CASE("RenderOpenApi leaves all other text unchanged, without HTML escaping", "[openapi]")
 {
+    constexpr std::string_view document = "a: \"<b> & 'c'\"\n\n  /v1/users/{user-id}: \xC3\xA9\n";
+
     CHECK(RenderOpenApi("", true).empty());
-    CHECK(RenderOpenApi("a\n\n  b # <!-- end --> c\n", false) == "a\n\n  b # <!-- end --> c\n");
+    CHECK(RenderOpenApi(document, false) == document);
+}
+
+TEST_CASE("RenderOpenApi refuses a malformed template", "[openapi]")
+{
+    CHECK_THROWS_AS(RenderOpenApi("{{#enforce_monthly_calls}}\non\n{{/enforce_monthly_call}}\n", true), bustache::format_error);
+    CHECK_THROWS_AS(RenderOpenApi("{{#enforce_monthly_calls\n", true), bustache::format_error);
 }
 
 } // namespace QuikPush::Tests

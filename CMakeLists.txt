@@ -18,6 +18,7 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 
 find_package(asio CONFIG REQUIRED)
+find_package(bustache CONFIG REQUIRED)
 find_package(Catch2 CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
 find_package(Drogon CONFIG REQUIRED)
@@ -159,6 +160,7 @@ add_library(pushserver-core STATIC ${PUSHSERVER_FILES} ${OPENAPI_SOURCE})
 target_include_directories(pushserver-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(pushserver-core PUBLIC
     asio::asio
+    bustache::bustache
     Drogon::Drogon
     fmt::fmt
     nlohmann_json::nlohmann_json
