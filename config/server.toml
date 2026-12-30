@@ -27,6 +27,10 @@ allowed_origins = []
 # Whether POST /v1/auth/register creates accounts. When false it is refused with 503.
 registration_allowed = false
 
+# Whether sending is refused with 429 once a user has used up the API calls per month of their plan. When false, the
+# default, calls are still counted and shown in the usage. The other limits of a plan always apply.
+enforce_monthly_calls = false
+
 [kratos]
 # Ory Kratos holds the accounts and sessions. Both URLs must be plain HTTP. Keep the admin API on a private address,
 # because it has no access control of its own.

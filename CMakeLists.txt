@@ -18,6 +18,7 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 
 find_package(asio CONFIG REQUIRED)
+find_package(bustache CONFIG REQUIRED)
 find_package(Catch2 CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
 find_package(Drogon CONFIG REQUIRED)
@@ -70,6 +71,8 @@ set(PUSHSERVER_FILES
     src/pushserver/http/httpapi.cpp
     src/pushserver/http/httpapi.hpp
     src/pushserver/http/openapidocuments.hpp
+    src/pushserver/http/openapirenderer.cpp
+    src/pushserver/http/openapirenderer.hpp
     src/pushserver/http/requests.cpp
     src/pushserver/http/requests.hpp
     src/pushserver/http/routes.hpp
@@ -135,6 +138,7 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_kratosclient.cpp
     src/tests/test_kratosyamlconfig.cpp
     src/tests/test_openapidocuments.cpp
+    src/tests/test_openapirenderer.cpp
     src/tests/test_options.cpp
     src/tests/test_planlimits.cpp
     src/tests/test_pushdevicerepository.cpp
@@ -156,6 +160,7 @@ add_library(pushserver-core STATIC ${PUSHSERVER_FILES} ${OPENAPI_SOURCE})
 target_include_directories(pushserver-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(pushserver-core PUBLIC
     asio::asio
+    bustache::bustache
     Drogon::Drogon
     fmt::fmt
     nlohmann_json::nlohmann_json

@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 #include <pushserver/http/openapidocuments.hpp>
+#include <pushserver/http/openapirenderer.hpp>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <yaml-cpp/yaml.h>
 
@@ -82,8 +84,10 @@ void CheckSameStructure(const YAML::Node& english, const YAML::Node& french, con
 
 TEST_CASE("The French OpenAPI description has the same structure as the English one", "[openapi]")
 {
-    const YAML::Node english = YAML::Load(std::string{ OpenApiEnglish() });
-    const YAML::Node french = YAML::Load(std::string{ OpenApiFrench() });
+    const bool enforcesMonthlyCalls = GENERATE(false, true);
+    CAPTURE(enforcesMonthlyCalls);
+    const YAML::Node english = YAML::Load(RenderOpenApi(OpenApiEnglish(), enforcesMonthlyCalls));
+    const YAML::Node french = YAML::Load(RenderOpenApi(OpenApiFrench(), enforcesMonthlyCalls));
 
     REQUIRE(english["tags"].size() == french["tags"].size());
     TagNames tags;
@@ -106,6 +110,30 @@ TEST_CASE("The OpenAPI descriptions describe the token and usage endpoints", "[o
         CHECK(paths["/v1/auth/tokens"]["post"].IsDefined());
         CHECK(paths["/v1/auth/tokens/{token-id}"]["delete"].IsDefined());
         CHECK(paths["/v1/users/me/usage"]["get"].IsDefined());
+    }
+}
+
+TEST_CASE("The OpenAPI descriptions say whether this server enforces the monthly call limit", "[openapi]")
+{
+    const std::string englishOff = RenderOpenApi(OpenApiEnglish(), false);
+    const std::string englishOn = RenderOpenApi(OpenApiEnglish(), true);
+    CHECK(englishOff.contains("This server does not enforce the monthly call limit."));
+    CHECK_FALSE(englishOff.contains("This server enforces"));
+    CHECK(englishOn.contains("This server enforces all of these limits, including the monthly call limit."));
+    CHECK_FALSE(englishOn.contains("server does not enforce"));
+
+    const std::string frenchOff = RenderOpenApi(OpenApiFrench(), false);
+    const std::string frenchOn = RenderOpenApi(OpenApiFrench(), true);
+    CHECK(frenchOff.contains("Ce serveur n'applique pas la limite d'appels par mois."));
+    CHECK_FALSE(frenchOff.contains("Ce serveur applique"));
+    CHECK(frenchOn.contains("Ce serveur applique toutes ces limites, y compris la limite d'appels par mois."));
+    CHECK_FALSE(frenchOn.contains("serveur n'applique pas"));
+
+    // Both texts of a pair are needed, and a tag must not be left in the text
+    for (const std::string& document : { englishOff, englishOn, frenchOff, frenchOn })
+    {
+        CHECK_FALSE(document.contains("{{"));
+        CHECK_FALSE(document.contains("}}"));
     }
 }
 

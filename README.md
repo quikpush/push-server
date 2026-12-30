@@ -36,7 +36,10 @@ on Windows.
 The full description is in [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1), with a
 French version in [docs/openapi.fr.yaml](docs/openapi.fr.yaml). Change both together: a test
 checks that they have the same structure. The server also answers with them at
-`GET /openapi.yaml` and `GET /openapi.fr.yaml`.
+`GET /openapi.yaml` and `GET /openapi.fr.yaml`, where the text says whether this server enforces
+the monthly call limit. The files are [Mustache](https://mustache.github.io/) templates with
+both texts, in the sections `{{#enforce_monthly_calls}}` and `{{^enforce_monthly_calls}}`, and the
+server renders them at startup.
 
 Bodies are JSON, up to 64 KB. Errors are answered with `{"error": "<reason>"}`, except
 `413`, which has no body.
@@ -167,7 +170,10 @@ valid send that was accepted; it counts once, however many devices it reaches an
 not FCM delivers it. Login, register, `/health` and the OpenAPI files are not counted.
 
 The per-minute limit blocks every authenticated endpoint. The other limits block only sending,
-so the other endpoints still work, and their calls are still counted. A blocked request is
+so the other endpoints still work, and their calls are still counted. The monthly call limit
+blocks only when `enforce_monthly_calls` is `true` in the `[server]` section of the
+configuration. It is `false` by default: calls are then still counted, and the usage still shows
+them and the limit, but sending goes on past it. A blocked request is
 answered with `429`, a `Retry-After` header with the seconds until the window of the limit
 ends, and the limit that was reached:
 

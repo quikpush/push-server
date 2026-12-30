@@ -153,7 +153,14 @@ bool ReadTomlValue(const toml::table& table, const std::string& variable, T& val
         }
         else if constexpr (std::is_same_v<T, bool>)
         {
-            value = table.at(variable).as_boolean();
+            const toml::value& entry = table.at(variable);
+            if (!entry.is_boolean())
+            {
+                holder.Fail(section + "." + variable + " must be true or false");
+                return false;
+            }
+
+            value = entry.as_boolean();
             return true;
         }
         else if constexpr (std::is_same_v<T, std::chrono::seconds>)
@@ -242,6 +249,7 @@ void ReadServerOptions(const toml::value& data, Options::ServerConfig& options, 
         ReadTomlValue(server, "api_key", options.ApiKey, category, holder);
         ReadAllowedOrigins(server, options.AllowedOrigins, holder);
         ReadTomlValue(server, "registration_allowed", options.RegistrationAllowed, category, holder);
+        ReadTomlValue(server, "enforce_monthly_calls", options.EnforceMonthlyCalls, category, holder);
     }
 
     if (options.ApiKey.size() < MIN_API_KEY_LENGTH)

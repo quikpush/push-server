@@ -6,6 +6,7 @@
     "builtin-baseline": "2e873fa0a7685804126a8de40866dc8643f5a4aa",
     "dependencies": [
         "asio",
+        "bustache",
         "catch2",
         "cli11",
         {
@@ -20,5 +21,10 @@
         "stduuid",
         "toml11",
         "yaml-cpp"
-    ]
+    ],
+    "vcpkg-configuration": {
+        "overlay-ports": [
+            "cmake/ports"
+        ]
+    }
 }

@@ -11,6 +11,7 @@
 #include <pushserver/data/iusagestore.hpp>
 #include <pushserver/data/token.hpp>
 #include <pushserver/http/openapidocuments.hpp>
+#include <pushserver/http/openapirenderer.hpp>
 #include <pushserver/http/requests.hpp>
 #include <pushserver/http/routes.hpp>
 #include <pushserver/kratos/types.hpp>
@@ -496,8 +497,10 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto getUsage = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return GetUsage(std::move(request)); };
     auto deleteAccount = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteAccount(std::move(request)); };
     auto health = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateStatusResponse(drogon::k200OK, "ok")); };
-    auto openApiEnglish = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiEnglish())); };
-    auto openApiFrench = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(OpenApiFrench())); };
+    // Rendered once, because the options do not change while the server runs
+    const bool enforcesMonthlyCalls = m_Options.Server.EnforceMonthlyCalls;
+    auto openApiEnglish = [document = RenderOpenApi(OpenApiEnglish(), enforcesMonthlyCalls)](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(document)); };
+    auto openApiFrench = [document = RenderOpenApi(OpenApiFrench(), enforcesMonthlyCalls)](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(document)); };
 
     app.registerHandler("/v1/devices", std::move(listDevices), { drogon::Get });
     app.registerHandler("/v1/devices", std::move(subscribe), { drogon::Put });
@@ -1100,7 +1103,8 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::Serve(drogon::HttpRequestPtr requ
 
     // Before every other check, so that whatever an authenticated caller is answered with counts
     const RouteRule& rules = RulesOf(route);
-    const std::optional<CallCount> count = co_await AwaitAndReturnTo(requestLoop, m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, rules.EnforcesMonthlyCalls));
+    const bool enforcesMonthlyCalls = m_Options.Server.EnforceMonthlyCalls && rules.EnforcesMonthlyCalls;
+    const std::optional<CallCount> count = co_await AwaitAndReturnTo(requestLoop, m_UsageStore->CountCall(caller->Owner, caller->Credential, std::string{ rules.Name }, enforcesMonthlyCalls));
     if (!count.has_value())
     {
         co_return CreateLimitsUncheckedResponse();

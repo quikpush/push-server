@@ -9,6 +9,7 @@
 #include <pushserver/auth/isessionvalidator.hpp>
 #include <pushserver/http/httpapi.hpp>
 #include <pushserver/http/openapidocuments.hpp>
+#include <pushserver/http/openapirenderer.hpp>
 #include <pushserver/limits/planlimits.hpp>
 #include <pushserver/net/httpclientpool.hpp>
 #include <pushserver/net/url.hpp>
@@ -474,12 +475,12 @@ TEST_CASE("The OpenAPI descriptions can be read from any website", "[server]")
     CHECK(english->statusCode() == drogon::k200OK);
     CHECK(english->getHeader("access-control-allow-origin") == "*");
     CHECK(english->getHeader("content-type") == "application/yaml; charset=utf-8");
-    CHECK(english->getBody() == OpenApiEnglish());
+    CHECK(english->getBody() == RenderOpenApi(OpenApiEnglish(), false));
 
     const drogon::HttpResponsePtr french = SendFromWebsite("/openapi.fr.yaml", drogon::Get, "https://other.example.com");
     CHECK(french->statusCode() == drogon::k200OK);
     CHECK(french->getHeader("access-control-allow-origin") == "*");
-    CHECK(french->getBody() == OpenApiFrench());
+    CHECK(french->getBody() == RenderOpenApi(OpenApiFrench(), false));
 }
 
 TEST_CASE("An allowed website can call the account and messages endpoints and list devices", "[server]")

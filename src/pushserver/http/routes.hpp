@@ -47,7 +47,7 @@ struct RouteRule
     std::string_view Name;                     // a fixed template, never the path of a request
     std::optional<TokenPermission> Permission = std::nullopt; // the bit that a key needs; empty for a route that takes sessions only
     bool AcceptsKeys = false;
-    bool EnforcesMonthlyCalls = false; // whether the monthly call quota refuses the route
+    bool EnforcesMonthlyCalls = false; // whether the monthly call quota refuses the route when server.enforce_monthly_calls is on
 };
 
 // clang-format off: it would join the opening braces of the table to the line above.

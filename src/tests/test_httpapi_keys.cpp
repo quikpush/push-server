@@ -679,8 +679,36 @@ TEST_CASE_METHOD(HttpKeysFixture, "Every authenticated endpoint answers 429 at t
     CHECK(CountedCalls() == 0);
 }
 
-TEST_CASE_METHOD(HttpKeysFixture, "The monthly call quota refuses only the send, and the other calls are still counted", "[http]")
+TEST_CASE_METHOD(HttpKeysFixture, "The monthly call quota refuses nothing by default, and the calls are still counted", "[http]")
 {
+    const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
+    CAPTURE(endpoint.Name);
+    // Deleting the account would otherwise take the count with it
+    m_UsageStore->SetDeleteUsageFails(true);
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MonthCalls = FREE_LIMITS.CallsPerMonth });
+
+    const drogon::HttpResponsePtr response = Call(endpoint.Id, ALICE_TOKEN);
+
+    CHECK(response->getStatusCode() == endpoint.Success);
+    CHECK(HasCallHeaders(response));
+    CHECK(Header(response, "Retry-After").empty());
+    CHECK(CountedCalls() == FREE_LIMITS.CallsPerMonth + 1);
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The message limits refuse a send when the monthly call quota is not enforced", "[http]")
+{
+    m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MonthCalls = FREE_LIMITS.CallsPerMonth, .MonthMessages = FREE_LIMITS.MessagesPerMonth });
+
+    const drogon::HttpResponsePtr response = Call(Route::Send, ALICE_TOKEN);
+
+    REQUIRE(response->getStatusCode() == drogon::k429TooManyRequests);
+    CHECK(nlohmann::json::parse(response->getBody()).at("limit") == "messages_per_month");
+    CHECK(m_Transport->GetSends().empty());
+}
+
+TEST_CASE_METHOD(HttpKeysFixture, "The monthly call quota refuses only the send when it is enforced, and the other calls are still counted", "[http]")
+{
+    m_Options.Server.EnforceMonthlyCalls = true;
     const Endpoint endpoint = GENERATE(LIST_DEVICES, SUBSCRIBE, UNSUBSCRIBE, SEND, GET_TOKENS, CREATE_TOKEN, DELETE_TOKEN, GET_USAGE, DELETE_ACCOUNT, LOGOUT, VALIDATE);
     CAPTURE(endpoint.Name);
     // Deleting the account would otherwise take the count with it
@@ -1130,6 +1158,7 @@ TEST_CASE_METHOD(HttpKeysFixture, "A send that is refused before the message is 
     }
     SECTION("the monthly call quota")
     {
+        m_Options.Server.EnforceMonthlyCalls = true;
         m_UsageStore->SetCounters(m_AliceId, FakeUsageCounters{ .MonthCalls = FREE_LIMITS.CallsPerMonth });
         response = Call(Route::Send, ALICE_TOKEN, body);
     }

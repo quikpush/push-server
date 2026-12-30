@@ -39,7 +39,8 @@ should depend on what they pay for, and users should later be able to see what t
   stays counted when FCM does not deliver it or the send then fails.
 - The per-minute limit blocks every authenticated endpoint. The monthly call quota and both message
   limits block only `POST /v1/users/{user-id}/messages`, so that a user over them can still manage
-  devices and tokens and delete the account. A blocked request gets `429`.
+  devices and tokens and delete the account. A blocked request gets `429`. ADR 0007 makes the monthly
+  call quota optional, and off by default.
 - When two call limits, or two message limits, are reached at once, the one whose window ends last is
   reported, so that waiting for `Retry-After` is enough for it. Call limits are checked first.
 - Calls and messages are each checked and counted by one SQL statement, so that requests in parallel,

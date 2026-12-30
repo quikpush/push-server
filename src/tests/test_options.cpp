@@ -74,6 +74,8 @@ TEST_CASE("ParseOptions fills in defaults", "[options]")
     CHECK(options->Server.Threads == 0);
     CHECK(options->Server.MaxPendingSends == 1000);
     CHECK(options->Server.AllowedOrigins.empty());
+    CHECK_FALSE(options->Server.RegistrationAllowed);
+    CHECK_FALSE(options->Server.EnforceMonthlyCalls);
     CHECK(options->Kratos.PublicUrl == "https://auth.example.com/session");
     CHECK(options->Kratos.ConfigFile == "config/kratos/kratos.yml");
     CHECK(options->Push.ProjectId == "my-project");
@@ -88,7 +90,7 @@ TEST_CASE("ParseOptions fills in defaults", "[options]")
 
 TEST_CASE("ParseOptions reads every optional value", "[options]")
 {
-    std::string config = ConfigWith("[server]\n", "[server]\nbind_address = \"0.0.0.0\"\nport = 9000\nthreads = 3\nmax_pending_sends = 5\n");
+    std::string config = ConfigWith("[server]\n", "[server]\nbind_address = \"0.0.0.0\"\nport = 9000\nthreads = 3\nmax_pending_sends = 5\nregistration_allowed = true\nenforce_monthly_calls = true\n");
     config += "host = \"db\"\nport = 5433\npassword = \"pw\"\nconnections = 7\n[logging]\nlevel = \"debug\"\n";
     config.replace(config.find("[push]\n"), 7, "[push]\ndevice_expiry_days = 90\n");
 
@@ -98,6 +100,8 @@ TEST_CASE("ParseOptions reads every optional value", "[options]")
     CHECK(options->Server.Port == 9000);
     CHECK(options->Server.Threads == 3);
     CHECK(options->Server.MaxPendingSends == 5);
+    CHECK(options->Server.RegistrationAllowed);
+    CHECK(options->Server.EnforceMonthlyCalls);
     CHECK(options->Push.DeviceExpiryDays == 90);
     CHECK(options->Database.Host == "db");
     CHECK(options->Database.Port == 5433);
@@ -112,6 +116,8 @@ TEST_CASE("ParseOptions names the invalid option", "[options]")
     CHECK(ErrorFor(ConfigWith("0123456789abcdef0123456789abcdef", "short")).find("server.api_key") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("[server]\n", "[server]\nport = 70000\n")).find("server.port") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("[server]\n", "[server]\nport = \"80\"\n")).find("server.port") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("[server]\n", "[server]\nregistration_allowed = 1\n")).find("server.registration_allowed") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("[server]\n", "[server]\nenforce_monthly_calls = \"true\"\n")).find("server.enforce_monthly_calls") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("https://auth", "auth")).find("kratos.public_url") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("\"my-project\"", "\"a/../b\"")).find("push.project_id") != std::string::npos);
     CHECK(ErrorFor(ConfigWith("[push]\n", "[push]\ndevice_expiry_days = 0\n")).find("push.device_expiry_days") != std::string::npos);

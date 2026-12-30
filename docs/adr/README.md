@@ -14,3 +14,4 @@ Each ADR has these sections: Status, Context, Decision, Consequences.
 | [0004](0004-user-tokens.md) | User-generated tokens | Proposed |
 | [0005](0005-api-key-access.md) | API key access | Proposed |
 | [0006](0006-plans-limits-and-usage.md) | Plans, limits and usage | Proposed |
+| [0007](0007-optional-monthly-call-limit.md) | Optional monthly call limit | Proposed |
