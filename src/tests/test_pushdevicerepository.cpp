@@ -8,6 +8,7 @@
 #include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/data/pushdevicerepository.hpp>
 #include <pushserver/options.hpp>
+#include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/logger.hpp>
 
@@ -91,6 +92,12 @@ protected:
     std::unique_ptr<PushDeviceRepository> m_Repository;
 };
 
+// The repository stores what it is given, so these need not be real keys
+WebPushSubscription CreateSubscription(const std::string& name)
+{
+    return WebPushSubscription{ .Endpoint = "https://fcm.googleapis.com/fcm/send/" + name, .P256dh = name + "-p256dh", .Auth = name + "-auth" };
+}
+
 } // namespace
 
 TEST_CASE("BuildConnectionString quotes values so they cannot add settings", "[database]")
@@ -149,6 +156,77 @@ TEST_CASE_METHOD(RepositoryFixture, "Upserting a known device updates its platfo
     REQUIRE(devices.size() == 1);
     CHECK(devices.front().Platform == "android");
     CHECK(devices.front().LastSeen == seenAgain);
+}
+
+TEST_CASE_METHOD(RepositoryFixture, "The repository stores, replaces and clears a browser's subscription", "[database]")
+{
+    const uuids::uuid userId = NewUserId();
+    PushDevice browser = CreateDevice("browser", "firefox");
+    browser.Subscription = CreateSubscription("first");
+    REQUIRE(Upsert("unknown", userId, browser) == PushDeviceUpsertResult::Inserted);
+    REQUIRE(Upsert("unknown", userId, CreateDevice("phone")) == PushDeviceUpsertResult::Inserted);
+
+    std::vector<PushDevice> devices = Find(userId);
+    REQUIRE(devices.size() == 2);
+    CHECK(devices[0].Subscription == CreateSubscription("first"));
+    CHECK_FALSE(devices[1].Subscription.has_value());
+
+    browser.Subscription = CreateSubscription("second");
+    REQUIRE(Upsert("unknown", userId, browser) == PushDeviceUpsertResult::Updated);
+    CHECK(Find(userId).front().Subscription == CreateSubscription("second"));
+
+    browser.Subscription.reset();
+    REQUIRE(Upsert("unknown", userId, browser) == PushDeviceUpsertResult::Updated);
+    CHECK_FALSE(Find(userId).front().Subscription.has_value());
+}
+
+TEST_CASE_METHOD(RepositoryFixture, "The repository reads an incomplete subscription as none", "[database]")
+{
+    const uuids::uuid userId = NewUserId();
+    const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+    static_cast<void>(client->execSqlSync(
+        "INSERT INTO push_devices (identity_id, device_token, platform, last_seen, web_push_endpoint, web_push_p256dh, web_push_auth) VALUES "
+        "($1::uuid, 'a', 'chrome', now(), NULL, 'p256dh', 'auth'), ($1::uuid, 'b', 'chrome', now(), 'endpoint', NULL, 'auth'), ($1::uuid, 'c', 'chrome', now(), 'endpoint', 'p256dh', NULL)",
+        uuids::to_string(userId)));
+
+    const std::vector<PushDevice> devices = Find(userId);
+    REQUIRE(devices.size() == 3);
+    CHECK(std::ranges::none_of(devices, [](const PushDevice& device) { return device.Subscription.has_value(); }));
+}
+
+TEST_CASE_METHOD(RepositoryFixture, "CreateTable adds the subscription columns to an older table and keeps its rows", "[database]")
+{
+    // A database of its own, because the other tests need the table of the shared one
+    const drogon::orm::DbClientPtr admin = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+    const TemporaryDatabase database(admin, "UTC");
+    m_Options.Name = database.Name();
+    const uuids::uuid userId = NewUserId();
+    {
+        const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
+        static_cast<void>(client->execSqlSync(
+            "CREATE TABLE push_devices (identity_id UUID NOT NULL, device_token TEXT NOT NULL, platform TEXT NOT NULL, "
+            "last_seen TIMESTAMPTZ NOT NULL, device_name TEXT NOT NULL DEFAULT 'Unknown', PRIMARY KEY (identity_id, device_token))"));
+        static_cast<void>(client->execSqlSync("INSERT INTO push_devices (identity_id, device_token, platform, last_seen) VALUES ($1::uuid, 'browser', 'chrome', now())", uuids::to_string(userId)));
+        client->closeAll();
+    }
+
+    m_Repository = std::make_unique<PushDeviceRepository>(m_Options, m_Logger);
+    REQUIRE(m_Repository->CreateTable().has_value());
+    REQUIRE(m_Repository->CreateTable().has_value());
+
+    const std::vector<PushDevice> devices = Find(userId);
+    REQUIRE(devices.size() == 1);
+    CHECK(devices.front().DeviceToken == "browser");
+    CHECK(devices.front().Platform == "chrome");
+    CHECK_FALSE(devices.front().Subscription.has_value());
+
+    PushDevice renewed = CreateDevice("browser", "chrome");
+    renewed.Subscription = CreateSubscription("renewed");
+    REQUIRE(Upsert("unknown", userId, renewed) == PushDeviceUpsertResult::Updated);
+    CHECK(Find(userId).front().Subscription == CreateSubscription("renewed"));
+
+    // Before the database is dropped
+    m_Repository.reset();
 }
 
 TEST_CASE_METHOD(RepositoryFixture, "The repository keeps each user's devices apart", "[database]")

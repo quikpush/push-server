@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <pushserver/push/webpushsubscription.hpp>
+
 #include <drogon/utils/coroutine.h>
 #include <stduuid/uuid.h>
 
@@ -25,6 +27,7 @@ struct PushDevice
     std::string DeviceToken;
     std::string Platform;
     std::chrono::system_clock::time_point LastSeen{};
+    std::optional<WebPushSubscription> Subscription{}; // browsers only
 };
 
 /**
@@ -59,7 +62,7 @@ public:
     virtual ~IPushDeviceStore() = default;
 
     /**
-     * @brief Registers a device for a user, or replaces the platform and last-seen time of a registered one.
+     * @brief Registers a device for a user, or replaces what is stored of a registered one, the subscription too.
      *
      * The same device may be registered for several users; each registration is separate.
      */

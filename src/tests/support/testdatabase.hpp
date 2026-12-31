@@ -6,7 +6,10 @@
 
 #include <pushserver/options.hpp>
 
+#include <drogon/orm/DbClient.h>
 #include <stduuid/uuid.h>
+
+#include <string>
 
 namespace QuikPush::Tests
 {
@@ -20,5 +23,26 @@ namespace QuikPush::Tests
  * @brief A random user id, so that a test does not see the rows of other tests.
  */
 [[nodiscard]] uuids::uuid NewUserId();
+
+/**
+ * @brief A database of its own with its own time zone, dropped again on destruction.
+ */
+class TemporaryDatabase final
+{
+public:
+    TemporaryDatabase(drogon::orm::DbClientPtr admin, const std::string& timeZone);
+    ~TemporaryDatabase();
+
+    TemporaryDatabase(const TemporaryDatabase&) = delete;
+    TemporaryDatabase& operator=(const TemporaryDatabase&) = delete;
+    TemporaryDatabase(TemporaryDatabase&&) = delete;
+    TemporaryDatabase& operator=(TemporaryDatabase&&) = delete;
+
+    [[nodiscard]] const std::string& Name() const { return m_Name; }
+
+private:
+    drogon::orm::DbClientPtr m_Admin;
+    std::string m_Name;
+};
 
 } // namespace QuikPush::Tests

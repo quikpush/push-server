@@ -97,44 +97,6 @@ std::vector<std::string> Lines(const std::vector<UsageRow>& rows)
 }
 
 /**
- * @brief A database of its own with its own time zone, dropped again on destruction.
- */
-class TemporaryDatabase final
-{
-public:
-    TemporaryDatabase(drogon::orm::DbClientPtr admin, const std::string& timeZone)
-        : m_Admin(std::move(admin))
-        , m_Name("quikpush_test_" + uuids::to_string(NewUserId()).substr(0, 8))
-    {
-        static_cast<void>(m_Admin->execSqlSync(fmt::format("CREATE DATABASE {}", m_Name)));
-        static_cast<void>(m_Admin->execSqlSync(fmt::format("ALTER DATABASE {} SET timezone TO '{}'", m_Name, timeZone)));
-    }
-
-    ~TemporaryDatabase()
-    {
-        try
-        {
-            static_cast<void>(m_Admin->execSqlSync(fmt::format("DROP DATABASE {} WITH (FORCE)", m_Name)));
-        }
-        catch (const drogon::orm::DrogonDbException& e)
-        {
-            WARN("could not drop " << m_Name << ": " << e.base().what());
-        }
-    }
-
-    TemporaryDatabase(const TemporaryDatabase&) = delete;
-    TemporaryDatabase& operator=(const TemporaryDatabase&) = delete;
-    TemporaryDatabase(TemporaryDatabase&&) = delete;
-    TemporaryDatabase& operator=(TemporaryDatabase&&) = delete;
-
-    [[nodiscard]] const std::string& Name() const { return m_Name; }
-
-private:
-    drogon::orm::DbClientPtr m_Admin;
-    std::string m_Name;
-};
-
-/**
  * @brief Runs the cleanup batch by batch until nothing is left, as StorageCleanup does.
  */
 [[nodiscard]] bool RemoveAllExpired(UsageRepository& repository)
