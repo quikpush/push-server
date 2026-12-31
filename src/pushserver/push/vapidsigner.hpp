@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <map>
 #include <memory>
@@ -21,7 +22,8 @@ namespace QuikPush
 
 /**
  * @brief How many origins a VapidSigner keeps a token for. A wildcard host of a push service lets users make up origins,
- *        so the cache must have a bound.
+ *        so the cache must have a bound. The least recently used token is dropped, so that made-up origins do not push out
+ *        those in use, which would have them signed more often than push services like.
  */
 constexpr size_t MAX_CACHED_VAPID_TOKENS = 1000;
 
@@ -61,6 +63,7 @@ private:
     {
         std::string Authorization;
         std::chrono::sys_seconds ExpiresAt{};
+        uint64_t LastUse = 0; // the higher, the later; a count, so that the clock cannot confuse the order
     };
 
     [[nodiscard]] std::expected<std::string, Error> SignToken(const std::string& origin, std::chrono::sys_seconds expiresAt) const;
@@ -74,8 +77,9 @@ private:
     std::string m_PublicKey;
     std::string m_Subject;
 
-    std::mutex m_Lock; // guards m_Tokens
+    std::mutex m_Lock; // guards m_Tokens and m_Uses
     std::map<std::string, CachedToken> m_Tokens; // by origin
+    uint64_t m_Uses;
 };
 
 } // namespace QuikPush

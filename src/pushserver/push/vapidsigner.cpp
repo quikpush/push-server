@@ -116,6 +116,7 @@ VapidSigner::VapidSigner(EvpKey key, std::string publicKey, std::string subject)
     : m_Key(std::move(key))
     , m_PublicKey(std::move(publicKey))
     , m_Subject(std::move(subject))
+    , m_Uses(0)
 {
 }
 
@@ -128,6 +129,7 @@ std::expected<std::string, Error> VapidSigner::CreateAuthorization(const std::st
     const auto cached = m_Tokens.find(origin);
     if (cached != m_Tokens.end() && IsUsable(cached->second.ExpiresAt, seconds))
     {
+        cached->second.LastUse = ++m_Uses;
         return cached->second.Authorization;
     }
 
@@ -144,7 +146,7 @@ std::expected<std::string, Error> VapidSigner::CreateAuthorization(const std::st
     }
 
     std::string authorization = "vapid t=" + *token + ", k=" + m_PublicKey;
-    m_Tokens.insert_or_assign(origin, CachedToken{ .Authorization = authorization, .ExpiresAt = expiresAt });
+    m_Tokens.insert_or_assign(origin, CachedToken{ .Authorization = authorization, .ExpiresAt = expiresAt, .LastUse = ++m_Uses });
     return authorization;
 }
 
@@ -175,9 +177,8 @@ void VapidSigner::Evict(std::chrono::sys_seconds now)
         return;
     }
 
-    // All tokens live equally long, so the one that expires first is the oldest
-    const auto oldest = std::ranges::min_element(m_Tokens, {}, [](const auto& entry) { return entry.second.ExpiresAt; });
-    m_Tokens.erase(oldest);
+    const auto leastRecentlyUsed = std::ranges::min_element(m_Tokens, {}, [](const auto& entry) { return entry.second.LastUse; });
+    m_Tokens.erase(leastRecentlyUsed);
 }
 
 } // namespace QuikPush

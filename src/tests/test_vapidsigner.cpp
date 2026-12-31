@@ -183,7 +183,7 @@ TEST_CASE("VapidSigner signs for each origin", "[webpush]")
     CHECK(Authorization(*signer, ORIGIN, NOW) == google);
 }
 
-TEST_CASE("VapidSigner drops the oldest token when its cache is full", "[webpush]")
+TEST_CASE("VapidSigner drops the least recently used token when its cache is full", "[webpush]")
 {
     // Signatures are random, so a token that was signed again differs from the first one
     const std::unique_ptr<VapidSigner> signer = CreateSigner();
@@ -191,22 +191,39 @@ TEST_CASE("VapidSigner drops the oldest token when its cache is full", "[webpush
     tokens.reserve(MAX_CACHED_VAPID_TOKENS);
     for (size_t i = 0; i < MAX_CACHED_VAPID_TOKENS; ++i)
     {
-        tokens.push_back(Authorization(*signer, Origin(i), NOW + std::chrono::seconds(i)));
+        tokens.push_back(Authorization(*signer, Origin(i), NOW));
     }
-    const std::chrono::system_clock::time_point later = NOW + std::chrono::hours(1);
-    CHECK(Authorization(*signer, Origin(0), later) == tokens[0]);
+    CHECK(Authorization(*signer, Origin(0), NOW) == tokens[0]);
 
-    static_cast<void>(Authorization(*signer, Origin(MAX_CACHED_VAPID_TOKENS), later));
+    static_cast<void>(Authorization(*signer, Origin(MAX_CACHED_VAPID_TOKENS), NOW));
 
-    CHECK(Authorization(*signer, Origin(1), later) == tokens[1]);
-    CHECK(Authorization(*signer, Origin(MAX_CACHED_VAPID_TOKENS - 1), later) == tokens.back());
-    CHECK(Authorization(*signer, Origin(0), later) != tokens[0]);
+    CHECK(Authorization(*signer, Origin(0), NOW) == tokens[0]);
+    CHECK(Authorization(*signer, Origin(2), NOW) == tokens[2]);
+    CHECK(Authorization(*signer, Origin(1), NOW) != tokens[1]);
+}
+
+TEST_CASE("VapidSigner keeps a token in use however many origins are made up", "[webpush]")
+{
+    const std::unique_ptr<VapidSigner> signer = CreateSigner();
+    const std::string apple = "https://web.push.apple.com";
+    const std::string token = Authorization(*signer, apple, NOW);
+
+    for (size_t i = 0; i < 2 * MAX_CACHED_VAPID_TOKENS; ++i)
+    {
+        static_cast<void>(Authorization(*signer, Origin(i), NOW));
+        if (i % 100 == 0)
+        {
+            REQUIRE(Authorization(*signer, apple, NOW) == token);
+        }
+    }
+
+    CHECK(Authorization(*signer, apple, NOW) == token);
 }
 
 TEST_CASE("VapidSigner drops unusable tokens before usable ones", "[webpush]")
 {
     const std::unique_ptr<VapidSigner> signer = CreateSigner();
-    const std::string oldest = Authorization(*signer, Origin(0), NOW);
+    const std::string leastRecentlyUsed = Authorization(*signer, Origin(0), NOW);
     // Signed before the clock went back 20 hours, so it expires too far ahead to be used
     static_cast<void>(Authorization(*signer, Origin(1), NOW + std::chrono::hours(20)));
     for (size_t i = 2; i < MAX_CACHED_VAPID_TOKENS; ++i)
@@ -216,7 +233,7 @@ TEST_CASE("VapidSigner drops unusable tokens before usable ones", "[webpush]")
 
     static_cast<void>(Authorization(*signer, Origin(MAX_CACHED_VAPID_TOKENS), NOW + std::chrono::seconds(1)));
 
-    CHECK(Authorization(*signer, Origin(0), NOW + std::chrono::seconds(1)) == oldest);
+    CHECK(Authorization(*signer, Origin(0), NOW + std::chrono::seconds(1)) == leastRecentlyUsed);
 }
 
 TEST_CASE("VapidSigner can be used from several threads", "[webpush][threading]")
