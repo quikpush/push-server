@@ -14,6 +14,7 @@
 #include <pushserver/net/httpclientpool.hpp>
 #include <pushserver/net/url.hpp>
 #include <pushserver/push/httpfcmtransport.hpp>
+#include <pushserver/push/httpwebpushtransport.hpp>
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/logger.hpp>
 
@@ -40,11 +41,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -118,6 +122,75 @@ void AnswerFcmSend(const drogon::HttpRequestPtr& request, ResponseCallback&& cal
 }
 
 /**
+ * @brief One request to the mock push service, as it arrived.
+ */
+struct ReceivedPush
+{
+    drogon::HttpMethod Method = drogon::Invalid;
+    std::string Path;
+    std::string Query;
+    std::string Authorization;
+    std::string Ttl;
+    std::string Urgency;
+    std::string ContentEncoding;
+    std::string ContentType;
+    std::string Body;
+};
+
+/**
+ * @brief Plays the push service of a browser. It answers 201, but holds the answer to a path ending in "/held" until a
+ *        test gives it. Thread-safe.
+ */
+class MockPushService final
+{
+public:
+    void Receive(const drogon::HttpRequestPtr& request, ResponseCallback&& callback)
+    {
+        const std::string path = request->getOriginalPath();
+        {
+            const std::scoped_lock lock(m_Lock);
+            m_Requests.push_back(ReceivedPush{ .Method = request->method(), .Path = path, .Query = request->query(), .Authorization = request->getHeader("authorization"), .Ttl = request->getHeader("ttl"), .Urgency = request->getHeader("urgency"), .ContentEncoding = request->getHeader("content-encoding"), .ContentType = request->getHeader("content-type"), .Body = std::string(request->body()) });
+            if (path.ends_with("/held"))
+            {
+                m_Held.push_back(std::move(callback));
+                return;
+            }
+        }
+        callback(CreateMockResponse(drogon::k201Created, ""));
+    }
+
+    [[nodiscard]] std::vector<ReceivedPush> TakeRequests()
+    {
+        const std::scoped_lock lock(m_Lock);
+        return std::exchange(m_Requests, std::vector<ReceivedPush>());
+    }
+
+    [[nodiscard]] size_t HeldCount() const
+    {
+        const std::scoped_lock lock(m_Lock);
+        return m_Held.size();
+    }
+
+    void AnswerHeld()
+    {
+        std::vector<ResponseCallback> held;
+        {
+            const std::scoped_lock lock(m_Lock);
+            held.swap(m_Held);
+        }
+        for (const ResponseCallback& callback : held)
+        {
+            callback(CreateMockResponse(drogon::k201Created, ""));
+        }
+    }
+
+private:
+    mutable std::mutex m_Lock; // guards everything below
+    std::vector<ReceivedPush> m_Requests;
+    std::vector<ResponseCallback> m_Held;
+};
+
+/**
  * @brief Finds a port nothing listens on.
  */
 uint16_t FindFreePort()
@@ -160,6 +233,7 @@ public:
     [[nodiscard]] Logger& TestLogger() { return m_Logger; }
     [[nodiscard]] FakePushDeviceStore& Store() { return *m_Store; }
     [[nodiscard]] FakeUsageStore& UsageStore() { return *m_UsageStore; }
+    [[nodiscard]] MockPushService& PushService() { return m_PushService; }
 
 private:
     TestServer()
@@ -195,6 +269,7 @@ private:
         app.registerHandler("/mock/silent", [this](const drogon::HttpRequestPtr& /*request*/, ResponseCallback&& callback) { m_UnansweredRequests.push_back(std::move(callback)); }, { drogon::Post });
         app.registerHandler("/token", &AnswerTokenRequest, { drogon::Post });
         app.registerHandler("/v1/projects/{project-id}/messages:send", &AnswerFcmSend, { drogon::Post });
+        app.registerHandler("/mock/push/{name}", [this](const drogon::HttpRequestPtr& request, ResponseCallback&& callback, const std::string& /*name*/) { m_PushService.Receive(request, std::move(callback)); }, { drogon::Post });
         app.addListener("127.0.0.1", port);
         app.setThreadNum(1);
         app.setUploadPath((std::filesystem::temp_directory_path() / "quikpush-tests").string());
@@ -228,6 +303,7 @@ private:
     std::shared_ptr<FakeUsageStore> m_UsageStore;
     std::unique_ptr<HttpApi> m_Api;
     std::vector<ResponseCallback> m_UnansweredRequests; // used only on the server's one I/O thread
+    MockPushService m_PushService;
     std::thread m_Thread;
 };
 
@@ -277,6 +353,32 @@ drogon::HttpResponsePtr SendFromWebsite(const std::string& path, drogon::HttpMet
     const std::pair<drogon::ReqResult, drogon::HttpResponsePtr> result = client->sendRequest(request, 10.0);
     REQUIRE(result.first == drogon::ReqResult::Ok);
     return result.second;
+}
+
+/**
+ * @brief Starts a request to the mock push service and returns at once; the future gives the status.
+ */
+std::future<int32_t> StartPush(HttpWebPushTransport& transport, const std::string& origin, const std::string& path)
+{
+    const std::shared_ptr<std::promise<int32_t>> status = std::make_shared<std::promise<int32_t>>();
+    std::future<int32_t> result = status->get_future();
+    drogon::async_run([&transport, endpoint = Url{ .Origin = origin, .Path = path }, status]() -> drogon::Task<void> {
+        const HttpResult response = co_await transport.Send(endpoint, "vapid t=token, k=key", std::vector<uint8_t>{ 1, 2, 3 });
+        status->set_value(response.Status);
+    });
+    return result;
+}
+
+/**
+ * @brief Waits until the mock push service holds a request.
+ */
+void WaitUntilHeld()
+{
+    for (int attempt = 0; attempt < 500 && TestServer::Instance().PushService().HeldCount() == 0; ++attempt)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(TestServer::Instance().PushService().HeldCount() == 1);
 }
 
 bool IsErrorJson(const std::string& body)
@@ -671,6 +773,56 @@ TEST_CASE("A website can read the headers of a 429", "[server]")
 TEST_CASE("A body of exactly 64 KB is not refused as too large", "[server]")
 {
     CHECK(SendRequestTo("/v1/devices", drogon::Put, std::string(65536, 'a'), ALICE_TOKEN).Status == 400);
+}
+
+TEST_CASE("HttpWebPushTransport finishes a request whose origin was dropped while it waited", "[server][webpush]")
+{
+    TestServer& server = TestServer::Instance();
+    // The same server under a second name, so that it is another origin
+    const std::string otherOrigin = "http://localhost" + server.Origin().substr(server.Origin().rfind(':'));
+    HttpWebPushTransport transport(server.Loops(), 1);
+
+    std::future<int32_t> held = StartPush(transport, server.Origin(), "/mock/push/held");
+    WaitUntilHeld();
+    CHECK(StartPush(transport, otherOrigin, "/mock/push/ok").get() == 201);
+    server.PushService().AnswerHeld();
+
+    CHECK(held.get() == 201);
+}
+
+TEST_CASE("HttpWebPushTransport finishes a request that fails after its origin was dropped", "[server][webpush]")
+{
+    TestServer& server = TestServer::Instance();
+    const std::string otherOrigin = "http://localhost" + server.Origin().substr(server.Origin().rfind(':'));
+    HttpWebPushTransport transport(server.Loops(), 1, 1.0);
+
+    // A request that times out makes the clients of its origin replace one of them, after they were dropped
+    std::future<int32_t> held = StartPush(transport, server.Origin(), "/mock/push/held");
+    WaitUntilHeld();
+    CHECK(StartPush(transport, otherOrigin, "/mock/push/ok").get() == 201);
+
+    CHECK(held.get() == 0);
+    server.PushService().AnswerHeld(); // too late for the request, but the server is not left waiting
+}
+
+TEST_CASE("HttpWebPushTransport copes with origins that push each other out", "[server][webpush][threading]")
+{
+    TestServer& server = TestServer::Instance();
+    const std::string otherOrigin = "http://localhost" + server.Origin().substr(server.Origin().rfind(':'));
+    HttpWebPushTransport transport(server.Loops(), 1);
+
+    std::vector<std::future<int32_t>> statuses;
+    statuses.reserve(100);
+    for (int i = 0; i < 100; ++i)
+    {
+        statuses.push_back(StartPush(transport, i % 2 == 0 ? server.Origin() : otherOrigin, "/mock/push/ok"));
+    }
+
+    for (std::future<int32_t>& status : statuses)
+    {
+        CHECK(status.get() == 201);
+    }
+    static_cast<void>(server.PushService().TakeRequests());
 }
 
 } // namespace QuikPush::Tests

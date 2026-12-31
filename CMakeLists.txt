@@ -92,7 +92,10 @@ set(PUSHSERVER_FILES
     src/pushserver/push/devicetokenhash.hpp
     src/pushserver/push/httpfcmtransport.cpp
     src/pushserver/push/httpfcmtransport.hpp
+    src/pushserver/push/httpwebpushtransport.cpp
+    src/pushserver/push/httpwebpushtransport.hpp
     src/pushserver/push/ifcmtransport.hpp
+    src/pushserver/push/iwebpushtransport.hpp
     src/pushserver/push/p256.cpp
     src/pushserver/push/p256.hpp
     src/pushserver/push/pushserver.cpp
