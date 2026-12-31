@@ -5,23 +5,18 @@
 #include <pushserver/push/webpushsubscription.hpp>
 
 #include <pushserver/net/url.hpp>
+#include <pushserver/push/p256.hpp>
 #include <pushserver/utils/base64.hpp>
 #include <pushserver/utils/error.hpp>
 
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
-#include <openssl/core.h>
-#include <openssl/core_names.h>
-#include <openssl/err.h>
-#include <openssl/evp.h>
-#include <openssl/params.h>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -35,8 +30,6 @@ namespace
 {
 
 constexpr size_t MAX_ENDPOINT_LENGTH = 2048;
-constexpr size_t P256_PUBLIC_KEY_BYTES = 65; // 0x04, then the two coordinates of 32 bytes each
-constexpr uint8_t UNCOMPRESSED_POINT = 0x04;
 constexpr size_t AUTH_SECRET_BYTES = 16;
 constexpr std::string_view HTTPS_SCHEME = "https://";
 
@@ -69,39 +62,6 @@ bool IsPushServiceHost(std::string_view host)
     }
 
     return std::ranges::any_of(PUSH_SERVICE_DOMAINS, [host](std::string_view domain) { return host.size() > domain.size() && host.ends_with(domain); });
-}
-
-bool IsP256Point(const std::vector<uint8_t>& publicKey)
-{
-    if (publicKey.size() != P256_PUBLIC_KEY_BYTES || publicKey.front() != UNCOMPRESSED_POINT)
-    {
-        return false;
-    }
-
-    // OSSL_PARAM takes pointers to non-const data, although EVP_PKEY_fromdata only reads it
-    std::string group = "prime256v1";
-    std::vector<uint8_t> point = publicKey;
-    std::array<OSSL_PARAM, 3> parameters = {
-        OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, group.data(), 0),
-        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, point.data(), point.size()),
-        OSSL_PARAM_construct_end()
-    };
-
-    const std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> context(EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr), &EVP_PKEY_CTX_free);
-    EVP_PKEY* key = nullptr;
-    const bool isLoaded = context != nullptr && EVP_PKEY_fromdata_init(context.get()) == 1 && EVP_PKEY_fromdata(context.get(), &key, EVP_PKEY_PUBLIC_KEY, parameters.data()) == 1;
-    const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> owner(key, &EVP_PKEY_free);
-
-    bool isValid = false;
-    if (isLoaded)
-    {
-        const std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> check(EVP_PKEY_CTX_new_from_pkey(nullptr, owner.get(), nullptr), &EVP_PKEY_CTX_free);
-        isValid = check != nullptr && EVP_PKEY_public_check(check.get()) == 1;
-    }
-
-    // A refused key leaves errors in the thread's queue, which a later TLS call on this thread would read as its own
-    ERR_clear_error();
-    return isValid;
 }
 
 std::expected<std::vector<uint8_t>, Error> ReadKey(const nlohmann::json& keys, const char* const name)
@@ -186,7 +146,7 @@ std::expected<WebPushSubscription, Error> ParseWebPushSubscription(const nlohman
         return std::unexpected(p256dh.error());
     }
 
-    if (!IsP256Point(*p256dh))
+    if (!LoadP256PublicKey(*p256dh).has_value())
     {
         return std::unexpected(Error{ "extra.keys.p256dh must be an uncompressed P-256 public key of 65 bytes" });
     }
