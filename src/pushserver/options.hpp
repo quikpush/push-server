@@ -67,6 +67,12 @@ struct Options
     {
         LogLevel Level = LogLevel::Info;
     } Log;
+
+    struct VapidConfig
+    {
+        std::string PublicKey;
+        std::string PrivateKey;
+    } Vapid;
 };
 
 /**

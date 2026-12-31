@@ -86,12 +86,14 @@ TEST_CASE("ParseOptions fills in defaults", "[options]")
     CHECK(options->Database.Password.empty());
     CHECK(options->Database.Connections == 4);
     CHECK(options->Log.Level == LogLevel::Info);
+    CHECK(options->Vapid.PublicKey.empty());
+    CHECK(options->Vapid.PrivateKey.empty());
 }
 
 TEST_CASE("ParseOptions reads every optional value", "[options]")
 {
     std::string config = ConfigWith("[server]\n", "[server]\nbind_address = \"0.0.0.0\"\nport = 9000\nthreads = 3\nmax_pending_sends = 5\nregistration_allowed = true\nenforce_monthly_calls = true\n");
-    config += "host = \"db\"\nport = 5433\npassword = \"pw\"\nconnections = 7\n[logging]\nlevel = \"debug\"\n";
+    config += "host = \"db\"\nport = 5433\npassword = \"pw\"\nconnections = 7\n[logging]\nlevel = \"debug\"\n[vapid]\npublic_key = \"public\"\nprivate_key = \"private\"\n";
     config.replace(config.find("[push]\n"), 7, "[push]\ndevice_expiry_days = 90\n");
 
     const std::expected<Options, Error> options = ParseOptions(config);
@@ -108,6 +110,8 @@ TEST_CASE("ParseOptions reads every optional value", "[options]")
     CHECK(options->Database.Password == "pw");
     CHECK(options->Database.Connections == 7);
     CHECK(options->Log.Level == LogLevel::Debug);
+    CHECK(options->Vapid.PublicKey == "public");
+    CHECK(options->Vapid.PrivateKey == "private");
 }
 
 TEST_CASE("ParseOptions names the invalid option", "[options]")
@@ -138,10 +142,32 @@ TEST_CASE("ParseOptions reads the allowed origins", "[options]")
     }
 }
 
+TEST_CASE("ParseOptions requires both keys in the vapid section", "[options]")
+{
+    const std::string section = std::string(MINIMAL_CONFIG) + "[vapid]\n";
+
+    // Neither key
+    CHECK(ErrorFor(section).find("vapid.") != std::string::npos);
+    CHECK(ErrorFor(section + "public_key = \"\"\nprivate_key = \"\"\n").find("vapid.") != std::string::npos);
+
+    for (const char* const invalid : { "", "public_key = \"\"\n", "public_key = 7\n" })
+    {
+        INFO(invalid);
+        CHECK(ErrorFor(section + "private_key = \"private\"\n" + invalid).find("vapid.public_key") != std::string::npos);
+    }
+
+    for (const char* const invalid : { "", "private_key = \"\"\n", "private_key = 7\n" })
+    {
+        INFO(invalid);
+        CHECK(ErrorFor(section + "public_key = \"public\"\n" + invalid).find("vapid.private_key") != std::string::npos);
+    }
+}
+
 TEST_CASE("ParseOptions never quotes a configured value", "[options]")
 {
     CHECK(ErrorFor("[database]\npassword = \"SECRET\nx").find("SECRET") == std::string::npos);
     CHECK(ErrorFor(ConfigWith("0123456789abcdef0123456789abcdef", "SECRET")).find("SECRET") == std::string::npos);
+    CHECK(ErrorFor(std::string(MINIMAL_CONFIG) + "[vapid]\nprivate_key = \"SECRET\"\n").find("SECRET") == std::string::npos);
 }
 
 TEST_CASE("LoadOptions reports a missing file", "[options]")

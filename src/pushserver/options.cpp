@@ -354,6 +354,28 @@ void ReadLogOptions(const toml::value& data, Options::LogConfig& options, Failur
     }
 }
 
+void ReadVapidOptions(const toml::value& data, Options::VapidConfig& options, FailureHolder& holder)
+{
+    constexpr const char* category = "vapid";
+    if (data.contains(category) && data.at(category).is<toml::table>())
+    {
+        const std::string categoryStr{ category };
+        const toml::table& vapid = toml::find<toml::table>(data, categoryStr);
+
+        ReadTomlValue(vapid, "public_key", options.PublicKey, category, holder);
+        ReadTomlValue(vapid, "private_key", options.PrivateKey, category, holder);
+
+        if(options.PublicKey.empty())
+        {
+            holder.Fail("vapid.public_key must not be empty");
+        }
+        else if(options.PrivateKey.empty())
+        {
+            holder.Fail("vapid.private_key must not be empty");
+        }
+    }
+}
+
 } // namespace
 
 std::expected<Options, Error> ParseOptions(const std::string& text)
@@ -374,6 +396,7 @@ std::expected<Options, Error> ParseOptions(const std::string& text)
     ReadPushOptions(data, options.Push, holder);
     ReadDatabaseOptions(data, options.Database, holder);
     ReadLogOptions(data, options.Log, holder);
+    ReadVapidOptions(data, options.Vapid, holder);
 
     if (holder.FirstError().has_value())
     {
