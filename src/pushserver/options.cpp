@@ -240,7 +240,8 @@ void ReadServerOptions(const toml::value& data, Options::ServerConfig& options, 
     constexpr const char* category = "server";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table server = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& server = toml::find<toml::table>(data, categoryStr);
 
         ReadTomlValue(server, "bind_address", options.BindAddress, category, holder);
         ReadTomlValue(server, "port", options.Port, category, holder);
@@ -263,7 +264,8 @@ void ReadKratosOptions(const toml::value& data, Options::KratosConfig& options, 
     constexpr const char* category = "kratos";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table kratos = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& kratos = toml::find<toml::table>(data, categoryStr);
 
         ReadTomlValue(kratos, "admin_url", options.AdminUrl, category, holder);
         ReadTomlValue(kratos, "public_url", options.PublicUrl, category, holder);
@@ -292,7 +294,8 @@ void ReadPushOptions(const toml::value& data, Options::PushConfig& options, Fail
     constexpr const char* category = "push";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table push = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& push = toml::find<toml::table>(data, categoryStr);
 
         ReadTomlValue(push, "project_id", options.ProjectId, category, holder);
         ReadTomlValue(push, "client_email", options.ClientEmail, category, holder);
@@ -317,7 +320,8 @@ void ReadDatabaseOptions(const toml::value& data, Options::DatabaseConfig& optio
     constexpr const char* category = "database";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table server = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& server = toml::find<toml::table>(data, categoryStr);
 
         ReadTomlValue(server, "host", options.Host, category, holder);
         ReadTomlValue(server, "port", options.Port, category, holder);
@@ -333,7 +337,8 @@ void ReadLogOptions(const toml::value& data, Options::LogConfig& options, Failur
     constexpr const char* category = "logging";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table logging = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& logging = toml::find<toml::table>(data, categoryStr);
 
         std::string levelName = "info";
         ReadTomlValue(logging, "level", levelName, category, holder);
