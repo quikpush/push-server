@@ -248,7 +248,7 @@ HttpResult SendRequestTo(const std::string& path, drogon::HttpMethod method, con
 /**
  * @brief Sends a request the way a browser does for a page of the given origin, and returns the whole response.
  */
-drogon::HttpResponsePtr SendFromWebsite(const std::string& path, drogon::HttpMethod method, const std::string& origin, const std::string& bearerToken = std::string())
+drogon::HttpResponsePtr SendFromWebsite(const std::string& path, drogon::HttpMethod method, const std::string& origin, const std::string& bearerToken = std::string(), const std::string& body = std::string())
 {
     const drogon::HttpClientPtr client = drogon::HttpClient::newHttpClient(TestServer::Instance().Origin(), TestServer::Instance().Loops().getNextLoop());
     const drogon::HttpRequestPtr request = drogon::HttpRequest::newHttpRequest();
@@ -256,6 +256,11 @@ drogon::HttpResponsePtr SendFromWebsite(const std::string& path, drogon::HttpMet
     // A path may carry a query, which must go out as it is
     request->setPathEncode(false);
     request->setPath(path);
+    if (!body.empty())
+    {
+        request->setContentTypeCode(drogon::CT_APPLICATION_JSON);
+        request->setBody(body);
+    }
     if (!origin.empty())
     {
         request->addHeader("Origin", origin);
@@ -511,7 +516,7 @@ TEST_CASE("The OpenAPI descriptions can be read from any website", "[server]")
     CHECK(french->getBody() == RenderOpenApi(OpenApiFrench(), false));
 }
 
-TEST_CASE("An allowed website can call the account, messages and VAPID endpoints and list devices", "[server]")
+TEST_CASE("An allowed website can call the account, device, messages and VAPID endpoints", "[server]")
 {
     const std::vector<std::pair<std::string, std::string>> routes{
         { "/v1/auth/login", "POST" },
@@ -520,7 +525,9 @@ TEST_CASE("An allowed website can call the account, messages and VAPID endpoints
         { "/v1/auth/validate", "POST" },
         { "/v1/users/me", "DELETE" },
         { "/v1/users/me/usage", "GET" },
-        { "/v1/devices", "GET" },
+        { "/v1/devices", "GET, PUT, DELETE" },
+        { "/v1/auth/tokens", "GET, POST" },
+        { "/v1/auth/tokens/some-id", "DELETE" },
         { "/v1/messages", "POST" },
         { "/v1/vapid/public-key", "GET" },
     };
@@ -573,6 +580,36 @@ TEST_CASE("Other websites and other endpoints get no CORS headers", "[server]")
     }
 
     CHECK(SendFromWebsite("/v1/auth/validate", drogon::Post, "https://other.example.com")->getHeader("access-control-allow-origin").empty());
+}
+
+TEST_CASE("An allowed website can register and remove a browser", "[server]")
+{
+    const uuids::uuid alice = uuids::uuid::from_string(ALICE).value();
+    // The receiver's key and secret of the example in RFC 8291 section 5
+    const std::string subscribeBody = R"({"device_token":"web-browser","platform":"Firefox","extra":{"endpoint":"https://updates.push.services.mozilla.com/wpush/v2/abc","expirationTime":null,"keys":{"p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"}}})";
+
+    const drogon::HttpResponsePtr registered = SendFromWebsite("/v1/devices", drogon::Put, WEBSITE, ALICE_TOKEN, subscribeBody);
+    CHECK(registered->statusCode() == drogon::k204NoContent);
+    CHECK(registered->getHeader("access-control-allow-origin") == WEBSITE);
+    CHECK(TestServer::Instance().Store().FindDevice(alice, "web-browser").has_value());
+
+    const drogon::HttpResponsePtr removed = SendFromWebsite("/v1/devices", drogon::Delete, WEBSITE, ALICE_TOKEN, R"({"device_token":"web-browser"})");
+    CHECK(removed->statusCode() == drogon::k204NoContent);
+    CHECK(removed->getHeader("access-control-allow-origin") == WEBSITE);
+    CHECK_FALSE(TestServer::Instance().Store().FindDevice(alice, "web-browser").has_value());
+
+    // The website must be able to read why a request was refused
+    for (const drogon::HttpMethod method : { drogon::Put, drogon::Delete })
+    {
+        CAPTURE(method);
+        const drogon::HttpResponsePtr invalid = SendFromWebsite("/v1/devices", method, WEBSITE, ALICE_TOKEN, "{}");
+        CHECK(invalid->statusCode() == drogon::k400BadRequest);
+        CHECK(invalid->getHeader("access-control-allow-origin") == WEBSITE);
+
+        const drogon::HttpResponsePtr unauthorized = SendFromWebsite("/v1/devices", method, WEBSITE, "expired-session", R"({"device_token":"web-browser","platform":"android"})");
+        CHECK(unauthorized->statusCode() == drogon::k401Unauthorized);
+        CHECK(unauthorized->getHeader("access-control-allow-origin") == WEBSITE);
+    }
 }
 
 TEST_CASE("Only an allowed website is told that it may read the rate limit headers", "[server]")

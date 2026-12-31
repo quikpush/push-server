@@ -18,8 +18,8 @@ api_key = "replace-this-with-a-long-random-key"
 # and validate.
 max_pending_sends = 1000
 
-# Websites whose pages may call the account endpoints (/v1/auth/... and /v1/users/me), read the usage, list devices,
-# send messages and read the VAPID public key from a browser.
+# Websites whose pages may call the account endpoints (/v1/auth/... and /v1/users/me), read the usage, register, list and
+# remove devices, send messages and read the VAPID public key from a browser.
 # Each is an exact origin: scheme, host and optional port, without a path. Empty allows none.
 allowed_origins = []
 # allowed_origins = ["https://quikpu.sh"]
