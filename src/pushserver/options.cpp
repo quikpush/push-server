@@ -364,15 +364,15 @@ void ReadVapidOptions(const toml::value& data, Options::VapidConfig& options, Fa
 
         ReadTomlValue(vapid, "public_key", options.PublicKey, category, holder);
         ReadTomlValue(vapid, "private_key", options.PrivateKey, category, holder);
+    }
 
-        if(options.PublicKey.empty())
-        {
-            holder.Fail("vapid.public_key must not be empty");
-        }
-        else if(options.PrivateKey.empty())
-        {
-            holder.Fail("vapid.private_key must not be empty");
-        }
+    if (options.PublicKey.empty())
+    {
+        holder.Fail("vapid.public_key must not be empty");
+    }
+    else if (options.PrivateKey.empty())
+    {
+        holder.Fail("vapid.private_key must not be empty");
     }
 }
 

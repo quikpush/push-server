@@ -158,6 +158,11 @@ public:
      */
     [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> DeleteAccount(drogon::HttpRequestPtr request);
 
+    /**
+     * @brief GET /v1/vapid/public-key
+     */
+    [[nodiscard]] drogon::Task<drogon::HttpResponsePtr> GetVapidPublicKey(drogon::HttpRequestPtr request);
+
 private:
     /**
      * @brief Finds out who sent the request: an API key or session token in the Authorization header, or else a session

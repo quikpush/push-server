@@ -66,6 +66,8 @@ constexpr const char* LIMITED_TOKEN = "limited-session";
 constexpr const char* EXPOSED_HEADERS = "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After";
 constexpr const char* WEBSITE = "https://website.example.com";
 constexpr const char* ACCESS_TOKEN = "mock-access-token";
+constexpr const char* VAPID_PUBLIC_KEY = "vapid-public-key";
+constexpr const char* VAPID_PRIVATE_KEY = "vapid-private-key";
 
 using ResponseCallback = std::function<void(const drogon::HttpResponsePtr&)>;
 
@@ -176,6 +178,8 @@ private:
         m_Options.Kratos.PublicUrl = m_Kratos.Url();
         m_Options.Server.AllowedOrigins = { WEBSITE };
         m_Options.Server.RegistrationAllowed = true;
+        m_Options.Vapid.PublicKey = VAPID_PUBLIC_KEY;
+        m_Options.Vapid.PrivateKey = VAPID_PRIVATE_KEY;
 
         Options::PushConfig options;
         options.ProjectId = "quikpush-test";
@@ -390,6 +394,14 @@ TEST_CASE("GET /health answers 200 with status ok", "[server]")
     CHECK(nlohmann::json::parse(health.Body, nullptr, false) == nlohmann::json::parse(R"({"status":"ok"})"));
 }
 
+TEST_CASE("GET /v1/vapid/public-key answers 200 with the public key and needs no token", "[server]")
+{
+    const HttpResult result = SendRequestTo("/v1/vapid/public-key", drogon::Get, "", "");
+
+    CHECK(result.Status == 200);
+    CHECK(nlohmann::json::parse(result.Body, nullptr, false) == nlohmann::json{ { "public_key", VAPID_PUBLIC_KEY } });
+}
+
 TEST_CASE("The auth and account routes reach their handlers", "[server]")
 {
     const HttpResult login = SendRequestTo("/v1/auth/login", drogon::Post, "", "");
@@ -460,7 +472,7 @@ TEST_CASE("POST /v1/auth/validate answers 200 with the identity id of a valid se
     CHECK(json.value("identity_id", "") == ALICE);
 }
 
-TEST_CASE("The auth, account and health routes answer other methods with 405", "[server]")
+TEST_CASE("The auth, account, VAPID and health routes answer other methods with 405", "[server]")
 {
     const std::vector<std::pair<std::string, drogon::HttpMethod>> wrongMethods{
         { "/health", drogon::Post },
@@ -473,6 +485,7 @@ TEST_CASE("The auth, account and health routes answer other methods with 405", "
         { "/v1/users/me", drogon::Get },
         { "/v1/users/me/usage", drogon::Post },
         { "/v1/users/me/usage", drogon::Delete },
+        { "/v1/vapid/public-key", drogon::Post },
     };
 
     for (const auto& [path, method] : wrongMethods)
