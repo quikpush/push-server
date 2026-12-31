@@ -6,6 +6,7 @@
 #include <pushserver/net/httpclientpool.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/utils/base64.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/logger.hpp>
 
@@ -82,28 +83,6 @@ PushData PingData()
 int64_t ToEpochSeconds(std::chrono::system_clock::time_point timePoint)
 {
     return std::chrono::duration_cast<std::chrono::seconds>(timePoint.time_since_epoch()).count();
-}
-
-std::vector<uint8_t> DecodeBase64Url(std::string_view encoded)
-{
-    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-    std::vector<uint8_t> decoded;
-    uint32_t bits = 0;
-    uint32_t bitCount = 0;
-    for (const char character : encoded)
-    {
-        const size_t value = alphabet.find(character);
-        REQUIRE(value != std::string_view::npos);
-        bits = (bits << 6U) | static_cast<uint32_t>(value);
-        bitCount += 6;
-        if (bitCount >= 8)
-        {
-            bitCount -= 8;
-            decoded.push_back(static_cast<uint8_t>((bits >> bitCount) & 0xFFU));
-        }
-    }
-    return decoded;
 }
 
 /**
@@ -500,11 +479,11 @@ TEST_CASE_METHOD(PushFixture, "Login sends an RS256 service account JWT that the
     REQUIRE(firstDot != std::string::npos);
     REQUIRE(firstDot < lastDot);
 
-    const nlohmann::json header = nlohmann::json::parse(DecodeBase64Url(std::string_view(jwt).substr(0, firstDot)));
+    const nlohmann::json header = nlohmann::json::parse(DecodeBase64Url(std::string_view(jwt).substr(0, firstDot)).value());
     CHECK(header.at("alg") == "RS256");
     CHECK(header.at("typ") == "JWT");
 
-    const nlohmann::json claims = nlohmann::json::parse(DecodeBase64Url(std::string_view(jwt).substr(firstDot + 1, lastDot - firstDot - 1)));
+    const nlohmann::json claims = nlohmann::json::parse(DecodeBase64Url(std::string_view(jwt).substr(firstDot + 1, lastDot - firstDot - 1)).value());
     CHECK(claims.at("iss") == CLIENT_EMAIL);
     CHECK(claims.at("scope") == "https://www.googleapis.com/auth/firebase.messaging");
     CHECK(claims.at("aud") == "https://oauth2.googleapis.com/token");
@@ -513,7 +492,7 @@ TEST_CASE_METHOD(PushFixture, "Login sends an RS256 service account JWT that the
     CHECK(issuedAt <= after);
     CHECK(claims.at("exp").get<int64_t>() == issuedAt + 3600);
 
-    const std::vector<uint8_t> signature = DecodeBase64Url(std::string_view(jwt).substr(lastDot + 1));
+    const std::vector<uint8_t> signature = DecodeBase64Url(std::string_view(jwt).substr(lastDot + 1)).value();
     const std::string signedText = jwt.substr(0, lastDot);
     CHECK(signature.size() == 256);
     CHECK(SharedSigningKey().Verify(signedText, signature));

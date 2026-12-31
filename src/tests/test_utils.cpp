@@ -12,11 +12,13 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace QuikPush::Tests
 {
@@ -92,6 +94,32 @@ TEST_CASE("ParseUrl rejects URLs it would not handle", "[net]")
         CAPTURE(text);
         CHECK_FALSE(ParseUrl(text).has_value());
     }
+}
+
+TEST_CASE("DecodeBase64Url reads what EncodeBase64Url writes, with or without padding", "[utils]")
+{
+    for (const std::string_view text : { "", "f", "fo", "foo", "foob", "fooba", "foobar", "\xFB\xEF\xFF" })
+    {
+        CAPTURE(text);
+        const std::optional<std::vector<uint8_t>> decoded = DecodeBase64Url(EncodeBase64Url(text));
+        REQUIRE(decoded.has_value());
+        CHECK(std::string(decoded->begin(), decoded->end()) == text);
+    }
+
+    CHECK(DecodeBase64Url("Zg==") == std::vector<uint8_t>{ 'f' });
+    CHECK(DecodeBase64Url("Zm8=") == std::vector<uint8_t>{ 'f', 'o' });
+}
+
+TEST_CASE("DecodeBase64Url rejects what is not canonical URL-safe Base64", "[utils]")
+{
+    // Other alphabets and characters, impossible lengths, wrong padding and nonzero leftover bits
+    for (const std::string_view text : { "Zm9+", "Zm9/", "Zm 9", "Zm9v\n", "Z", "Zm9vY", "=", "====", "Zg=", "Zg===", "Zm8==", "Zm9v=", "Zm9v====", "Z=g=", "=Zg", "Zh", "Zm9", "Zg\xC3\xA9" })
+    {
+        CAPTURE(text);
+        CHECK_FALSE(DecodeBase64Url(text).has_value());
+    }
+
+    CHECK_FALSE(DecodeBase64Url(std::string_view("Zm9\0", 4)).has_value());
 }
 
 TEST_CASE("OperationLimiter caps running operations", "[utils]")
