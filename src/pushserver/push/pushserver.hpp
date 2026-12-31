@@ -34,6 +34,12 @@ class Logger;
 using PushData = std::map<std::string, std::string>;
 
 /**
+ * @brief The data as one JSON object, which is what a browser receives. The size limit of data is counted on it.
+ * @param data Keys and values in UTF-8.
+ */
+[[nodiscard]] std::string SerializePushData(const PushData& data);
+
+/**
  * @brief The outcome of PushServer::Subscribe.
  */
 enum class SubscribeResult : uint8_t

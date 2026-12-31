@@ -1625,8 +1625,9 @@ components:
         data:
           type: object
           description: |
-            Strings for the app. All keys and values together are at most 4096 bytes. FCM reserves the
-            keys `from`, `message_type`, `google.*` and `gcm.*`.
+            Strings for the app. Written as one JSON object in UTF-8 without whitespace, it is at most 3584
+            bytes, so quotes, braces and escapes count too. FCM reserves the keys `from`, `message_type`,
+            `google.*` and `gcm.*`.
           minProperties: 1
           propertyNames:
             minLength: 1

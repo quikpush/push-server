@@ -115,6 +115,11 @@ namespace
 
 } // namespace
 
+std::string SerializePushData(const PushData& data)
+{
+    return nlohmann::json(data).dump();
+}
+
 PushServer::PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger)
     : m_Options(options)
     , m_Transport(std::move(transport))

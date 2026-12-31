@@ -194,7 +194,7 @@ Authorization: Bearer <session token or API key>
 
 | Field | Meaning |
 |-------|---------|
-| `data` | Required. Strings for the app, up to 4096 bytes in all. FCM reserves the keys `from`, `message_type`, `google.*` and `gcm.*`. |
+| `data` | Required. Strings for the app, at most 3584 bytes, counted as one JSON object such as `{"type":"new_mail"}`, so quotes, braces and escapes count too. FCM reserves the keys `from`, `message_type`, `google.*` and `gcm.*`. |
 | `exclude_device_token` | Optional. A device that gets no push, such as the one that made the change. |
 | `wait` | Optional. `false` answers `202` right away. `true` answers `200` after sending, with the number of devices in each state: `{"sent": 1, "failed": 0, "removed": 0, "skipped": 0}`. |
 

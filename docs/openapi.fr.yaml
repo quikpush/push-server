@@ -1634,8 +1634,9 @@ components:
         data:
           type: object
           description: |
-            Des chaînes de caractères pour l'application. L'ensemble des clés et des valeurs fait au plus 4096
-            octets. FCM réserve les clés `from`, `message_type`, `google.*` et `gcm.*`.
+            Des chaînes de caractères pour l'application. Écrites comme un seul objet JSON en UTF-8 sans espaces,
+            elles font au plus 3584 octets : les guillemets, les accolades et les échappements comptent aussi. FCM
+            réserve les clés `from`, `message_type`, `google.*` et `gcm.*`.
           minProperties: 1
           propertyNames:
             minLength: 1

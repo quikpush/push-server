@@ -7,6 +7,7 @@
 #include <pushserver/auth/permissions.hpp>
 #include <pushserver/data/token.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/push/webpushencryption.hpp>
 #include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/json.hpp>
@@ -42,7 +43,10 @@ constexpr size_t MAX_DEVICE_NAME_BYTES = 2048;
 constexpr size_t MAX_TOKEN_NAME_BYTES = 2048; // shares an index entry with the user id too
 constexpr size_t MAX_TOKEN_DESCRIPTION_BYTES = 2048;
 constexpr size_t MAX_SESSION_TOKEN_LENGTH = 8192;
-constexpr size_t MAX_DATA_BYTES = 4096; // FCM's limit for a data message
+// Counted on the data as one JSON object, which is what a browser receives. It is under FCM's 4096 bytes and Web Push's
+// limit, so what is accepted can be sent to every device.
+constexpr size_t MAX_DATA_BYTES = 3584;
+static_assert(MAX_DATA_BYTES <= WEB_PUSH_MAX_PLAINTEXT_BYTES);
 
 bool HasControlCharacter(std::string_view text)
 {
@@ -145,7 +149,6 @@ std::expected<PushData, Error> ReadData(const nlohmann::json& body)
     }
 
     PushData data;
-    size_t totalBytes = 0;
     for (const auto& [key, value] : it->items())
     {
         if (key.empty() || IsReservedDataKey(key))
@@ -158,14 +161,12 @@ std::expected<PushData, Error> ReadData(const nlohmann::json& body)
             return std::unexpected(Error{ "data values must be strings" });
         }
 
-        const std::string& text = value.get_ref<const std::string&>();
-        totalBytes += key.size() + text.size();
-        data.emplace(key, text);
+        data.emplace(key, value.get_ref<const std::string&>());
     }
 
-    if (totalBytes > MAX_DATA_BYTES)
+    if (SerializePushData(data).size() > MAX_DATA_BYTES)
     {
-        return std::unexpected(Error{ "data must not be larger than 4096 bytes" });
+        return std::unexpected(Error{ "data must not be larger than 3584 bytes, counted as a JSON object" });
     }
 
     return data;
