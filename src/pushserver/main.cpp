@@ -11,7 +11,9 @@
 #include <pushserver/net/url.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/httpfcmtransport.hpp>
+#include <pushserver/push/httpwebpushtransport.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/push/vapidsigner.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/logger.hpp>
 
@@ -34,6 +36,7 @@
 #include <ostream>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace
 {
@@ -157,6 +160,13 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
         return EXIT_FAILURE;
     }
 
+    std::expected<std::unique_ptr<QuikPush::VapidSigner>, QuikPush::Error> vapidSigner = QuikPush::VapidSigner::Create(options->Vapid);
+    if (!vapidSigner.has_value())
+    {
+        logger.Fatal("Web Push cannot be used: {}", vapidSigner.error().Message);
+        return EXIT_FAILURE;
+    }
+
     // Declared before everything that sends requests on it, so it is destroyed last
     trantor::EventLoopThreadPool outboundLoops(OUTBOUND_THREADS, "Outbound");
     outboundLoops.start();
@@ -192,14 +202,15 @@ int RunServer(const std::filesystem::path& configPath, QuikPush::Logger& logger,
     }
 
     const std::shared_ptr<QuikPush::HttpFcmTransport> transport = std::make_shared<QuikPush::HttpFcmTransport>(QuikPush::HttpFcmTransport::GOOGLE_OAUTH_ORIGIN, QuikPush::HttpFcmTransport::GOOGLE_FCM_ORIGIN, outboundLoops);
+    const std::shared_ptr<QuikPush::HttpWebPushTransport> webPushTransport = std::make_shared<QuikPush::HttpWebPushTransport>(outboundLoops);
     const std::shared_ptr<QuikPush::HttpSessionValidator> sessionValidator = std::make_shared<QuikPush::HttpSessionValidator>(*authUrl, outboundLoops, logger);
-    const std::shared_ptr<QuikPush::PushServer> pushServer = std::make_shared<QuikPush::PushServer>(options->Push, transport, sessionValidator, deviceStore, logger);
+    const std::shared_ptr<QuikPush::PushServer> pushServer = std::make_shared<QuikPush::PushServer>(options->Push, transport, webPushTransport, std::move(*vapidSigner), sessionValidator, deviceStore, logger);
 
     // Devices can still register while Google is down, so a failed login does not stop the server; sends retry it
     const std::expected<void, QuikPush::Error> login = drogon::sync_wait(pushServer->Login());
     if (!login.has_value())
     {
-        logger.Error("FCM login failed, pushes fail until a send logs in: {}", login.error().Message);
+        logger.Error("FCM login failed, pushes to Android devices fail until a send logs in: {}", login.error().Message);
     }
 
     QuikPush::HttpApi api(pushServer, options->Server.ApiKey, options->Server.MaxPendingSends, deviceStore, tokenRepository, usageRepository, logger, options.value());

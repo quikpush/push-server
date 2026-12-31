@@ -20,7 +20,9 @@
 #include <tests/support/fakefcmtransport.hpp>
 #include <tests/support/fakepushdevicestore.hpp>
 #include <tests/support/fakesessionvalidator.hpp>
+#include <tests/support/fakewebpushtransport.hpp>
 #include <tests/support/signingkey.hpp>
+#include <tests/support/webpushkeys.hpp>
 #include <trantor/net/EventLoop.h>
 #include <trantor/net/EventLoopThread.h>
 
@@ -94,6 +96,7 @@ class PushFixture
 protected:
     PushFixture()
         : m_Transport(std::make_shared<FakeFcmTransport>())
+        , m_WebPush(std::make_shared<FakeWebPushTransport>())
         , m_Sessions(std::make_shared<FakeSessionValidator>())
         , m_Store(std::make_shared<FakePushDeviceStore>())
         , m_Logger(LogLevel::Fatal)
@@ -106,7 +109,7 @@ protected:
 
     [[nodiscard]] std::unique_ptr<PushServer> CreateServer()
     {
-        return std::make_unique<PushServer>(m_Options, m_Transport, m_Sessions, m_Store, m_Logger);
+        return std::make_unique<PushServer>(m_Options, m_Transport, m_WebPush, CreateTestVapidSigner(), m_Sessions, m_Store, m_Logger);
     }
 
     [[nodiscard]] SubscribeResult Subscribe(uuids::uuid userId, const std::string& deviceToken, const std::string& platform = "android")
@@ -149,6 +152,19 @@ protected:
         m_Store->SeedDevice(userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = deviceToken, .Platform = "android", .LastSeen = std::chrono::system_clock::now() - age });
     }
 
+    /**
+     * @brief Stores a browser whose identifier is the last part of its endpoint.
+     */
+    void SeedBrowser(const uuids::uuid& userId, const std::string& name, std::chrono::system_clock::duration age = std::chrono::seconds(0))
+    {
+        SeedSubscription(userId, name, TestSubscription("https://fcm.googleapis.com/fcm/send/" + name), age);
+    }
+
+    void SeedSubscription(const uuids::uuid& userId, const std::string& name, const WebPushSubscription& subscription, std::chrono::system_clock::duration age = std::chrono::seconds(0))
+    {
+        m_Store->SeedDevice(userId, PushDevice{ .DeviceName = "unknown", .DeviceToken = name, .Platform = "web", .LastSeen = std::chrono::system_clock::now() - age, .Subscription = subscription });
+    }
+
     [[nodiscard]] bool IsStored(const uuids::uuid& userId, const std::string& deviceToken) const
     {
         return m_Store->FindDevice(userId, deviceToken).has_value();
@@ -156,6 +172,7 @@ protected:
 
     Options::PushConfig m_Options;
     std::shared_ptr<FakeFcmTransport> m_Transport;
+    std::shared_ptr<FakeWebPushTransport> m_WebPush;
     std::shared_ptr<FakeSessionValidator> m_Sessions;
     std::shared_ptr<FakePushDeviceStore> m_Store;
     Logger m_Logger;
@@ -643,6 +660,174 @@ TEST_CASE_METHOD(PushFixture, "Subscribe and send can run in parallel", "[push][
     }
 
     CHECK(Send(AliceId()).Sent == threadCount * devicesPerThread);
+}
+
+// Web Push
+
+TEST_CASE_METHOD(PushFixture, "SendToUser reaches Android devices through FCM and browsers with Web Push", "[push][webpush]")
+{
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, IPHONE, "ios") == SubscribeResult::Subscribed);
+    REQUIRE(Subscribe(ALICE_USER_ID, "browser-without-subscription", "web") == SubscribeResult::Subscribed);
+    const WebPushSubscription subscription = TestSubscription("https://updates.push.services.mozilla.com/wpush/v2/one?x=%2F");
+    REQUIRE(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, "browser", "web", "Firefox", subscription)) == SubscribeResult::Subscribed);
+
+    const SendSummary summary = Send(AliceId());
+
+    CHECK(summary.Sent == 2);
+    CHECK(summary.Skipped == 2);
+    CHECK(summary.Failed == 0);
+    CHECK(summary.Removed == 0);
+    CHECK(m_Transport->GetSentDeviceTokens() == std::vector<std::string>{ PHONE });
+    const std::vector<RecordedWebPushSend> sends = m_WebPush->GetSends();
+    REQUIRE(sends.size() == 1);
+    CHECK(sends[0].Endpoint.Origin == "https://updates.push.services.mozilla.com");
+    CHECK(sends[0].Endpoint.Path == "/wpush/v2/one?x=%2F");
+    CHECK(sends[0].Authorization.starts_with("vapid t="));
+    CHECK(sends[0].Authorization.ends_with(std::string(", k=") + TEST_VAPID_PUBLIC_KEY));
+    CHECK(DecryptWebPushBody(sends[0].Body) == R"({"type":"ping"})");
+}
+
+TEST_CASE_METHOD(PushFixture, "SendToUser encrypts the message anew for every browser", "[push][webpush]")
+{
+    SeedBrowser(AliceId(), "one");
+    SeedBrowser(AliceId(), "two");
+
+    CHECK(Send(AliceId()).Sent == 2);
+
+    const std::vector<RecordedWebPushSend> sends = m_WebPush->GetSends();
+    REQUIRE(sends.size() == 2);
+    CHECK(sends[0].Body != sends[1].Body);
+    CHECK(DecryptWebPushBody(sends[0].Body) == R"({"type":"ping"})");
+    CHECK(DecryptWebPushBody(sends[1].Body) == R"({"type":"ping"})");
+}
+
+TEST_CASE_METHOD(PushFixture, "SendToUser counts a browser as sent when its push service answers 2xx", "[push][webpush]")
+{
+    for (const int32_t status : { 200, 201, 202, 204 })
+    {
+        CAPTURE(status);
+        SeedBrowser(AliceId(), "one");
+        m_WebPush->QueueSendResponse("/fcm/send/one", HttpResult{ .Status = status, .Body = std::string() });
+
+        const SendSummary summary = Send(AliceId());
+
+        CHECK(summary.Sent == 1);
+        CHECK(summary.Failed == 0);
+        CHECK(IsStored(AliceId(), "one"));
+    }
+}
+
+TEST_CASE_METHOD(PushFixture, "SendToUser removes a browser whose subscription the push service no longer knows", "[push][webpush]")
+{
+    for (const int32_t status : { 404, 410 })
+    {
+        CAPTURE(status);
+        SeedBrowser(AliceId(), "one");
+        m_WebPush->QueueSendResponse("/fcm/send/one", HttpResult{ .Status = status, .Body = std::string() });
+
+        const SendSummary summary = Send(AliceId());
+
+        CHECK(summary.Removed == 1);
+        CHECK(summary.Sent == 0);
+        CHECK(summary.Failed == 0);
+        CHECK_FALSE(IsStored(AliceId(), "one"));
+    }
+}
+
+TEST_CASE_METHOD(PushFixture, "SendToUser keeps a browser after any other answer of its push service", "[push][webpush]")
+{
+    // 0 is a request that got no response
+    for (const int32_t status : { 0, 301, 400, 401, 403, 413, 429, 500, 502, 503 })
+    {
+        CAPTURE(status);
+        SeedBrowser(AliceId(), "one");
+        m_WebPush->QueueSendResponse("/fcm/send/one", HttpResult{ .Status = status, .Body = std::string() });
+
+        const SendSummary summary = Send(AliceId());
+
+        CHECK(summary.Failed == 1);
+        CHECK(summary.Sent == 0);
+        CHECK(summary.Removed == 0);
+        CHECK(IsStored(AliceId(), "one"));
+    }
+}
+
+TEST_CASE_METHOD(PushFixture, "SendToUser removes expired browsers and leaves out an excluded one", "[push][webpush]")
+{
+    SeedBrowser(AliceId(), "old", std::chrono::days(400));
+    SeedBrowser(AliceId(), "excluded");
+    SeedBrowser(AliceId(), "other");
+
+    const SendSummary summary = Send(AliceId(), "excluded");
+
+    CHECK(summary.Sent == 1);
+    CHECK(summary.Removed == 1);
+    CHECK(summary.Skipped == 0);
+    CHECK(m_WebPush->GetSentPaths() == std::vector<std::string>{ "/fcm/send/other" });
+    CHECK_FALSE(IsStored(AliceId(), "old"));
+    CHECK(IsStored(AliceId(), "excluded"));
+}
+
+TEST_CASE_METHOD(PushFixture, "SendToUser sends nothing to a stored endpoint that is not on a known push service", "[push][webpush]")
+{
+    for (const char* const endpoint : { "https://attacker.example.com/a", "http://fcm.googleapis.com/a", "http://127.0.0.1:8000/a", "" })
+    {
+        CAPTURE(endpoint);
+        SeedSubscription(AliceId(), "one", TestSubscription(endpoint));
+
+        const SendSummary summary = Send(AliceId());
+
+        CHECK(summary.Failed == 1);
+        CHECK(m_WebPush->GetSends().empty());
+        CHECK(IsStored(AliceId(), "one"));
+    }
+}
+
+TEST_CASE_METHOD(PushFixture, "SendToUser keeps a browser whose keys cannot be used and sends it nothing", "[push][webpush]")
+{
+    WebPushSubscription subscription = TestSubscription("https://fcm.googleapis.com/fcm/send/one");
+    subscription.P256dh = "not a key";
+    SeedSubscription(AliceId(), "one", subscription);
+    SeedBrowser(AliceId(), "two");
+
+    const SendSummary summary = Send(AliceId());
+
+    CHECK(summary.Failed == 1);
+    CHECK(summary.Sent == 1);
+    CHECK(m_WebPush->GetSentPaths() == std::vector<std::string>{ "/fcm/send/two" });
+    CHECK(IsStored(AliceId(), "one"));
+}
+
+TEST_CASE_METHOD(PushFixture, "Web Push works when the FCM login fails", "[push][webpush]")
+{
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Subscribed);
+    SeedBrowser(AliceId(), "one");
+    // Not logged in yet: FCM refuses the send without a token, and the login that follows fails
+    m_Transport->RejectAccessToken(std::string());
+    m_Transport->QueueTokenResponse(HttpResult{ .Status = 500, .Body = "{}" });
+
+    const SendSummary summary = Send(AliceId());
+
+    CHECK(summary.Sent == 1);
+    CHECK(summary.Failed == 1);
+    CHECK(m_Transport->GetAssertions().size() == 1);
+    CHECK(m_WebPush->GetSentPaths() == std::vector<std::string>{ "/fcm/send/one" });
+    CHECK(IsStored(AliceId(), PHONE));
+}
+
+TEST_CASE_METHOD(PushFixture, "FCM works when the push service of a browser is down", "[push][webpush]")
+{
+    REQUIRE(Subscribe(ALICE_USER_ID, PHONE) == SubscribeResult::Subscribed);
+    SeedBrowser(AliceId(), "one");
+    m_WebPush->QueueSendResponse("/fcm/send/one", HttpResult{ .Status = 0, .Body = std::string() });
+
+    const SendSummary summary = Send(AliceId());
+
+    CHECK(summary.Sent == 1);
+    CHECK(summary.Failed == 1);
+    CHECK(m_Transport->GetSentDeviceTokens() == std::vector<std::string>{ PHONE });
+    CHECK(IsStored(AliceId(), "one"));
 }
 
 } // namespace QuikPush::Tests

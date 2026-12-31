@@ -1,5 +1,5 @@
 ## Project
-The QuikPush push server is the core server that receives push messages as JSON. Apps register devices over HTTP, backends send pushes to all devices of a user through Firebase Cloud Messaging (FCM), and devices are stored in Postgres; the API is in README.md and the design in docs/adr/0002-push-server.md. C++23, CMake, vcpkg (Drogon, nlohmann-json, OpenSSL, toml11, CLI11, stduuid, Catch2). Licensed under AGPL-3.0-only with an attribution term in NOTICE. Coding standards in docs/CodingStandards.md.
+The QuikPush push server is the core server that receives push messages as JSON. Apps register devices over HTTP, backends send pushes to all devices of a user, to Android through Firebase Cloud Messaging (FCM) and to browsers with Web Push, and devices are stored in Postgres; the API is in README.md and the design in docs/adr/0002-push-server.md. C++23, CMake, vcpkg (Drogon, nlohmann-json, OpenSSL, toml11, CLI11, stduuid, Catch2). Licensed under AGPL-3.0-only with an attribution term in NOTICE. Coding standards in docs/CodingStandards.md.
 
 ## Approach
 - Read existing files before writing. Don't re-read unless changed.

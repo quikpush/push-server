@@ -45,7 +45,15 @@ The limits and rules that matter here:
 - `vapid.subject`, a `mailto:` or `https://` address, is required. The server does not start without it, and
   it checks at startup that the private key belongs to the public key.
 - Messages are encrypted as RFC 8291 says, with `aes128gcm` in one record, and signed with an ES256 token
-  for the origin of the endpoint. OpenSSL does the cryptography.
+  for the origin of the endpoint. OpenSSL does the cryptography. A token is reused until it has under an
+  hour left.
+- The request asks the push service to keep the message for 28 days (`TTL`), as FCM does by default, with
+  `Urgency: high`. The endpoint is checked against the list again before every send, and one that fails
+  counts as a failed send with no request made.
+- Each origin has a small connection pool of its own. Only the most recently used origins are kept, and
+  only the most recently used tokens, because wildcard hosts let users make up origins.
+- FCM and Web Push are independent: a failed FCM login does not stop sends to browsers, and the other way
+  round.
 - A device on `android` goes to FCM, a device with a subscription goes to Web Push, and any other one is
   skipped. A push service that answers `404` or `410` no longer knows the subscription, so the device is
   removed. Any other failure keeps it, and nothing is retried, as for FCM (ADR 0002).

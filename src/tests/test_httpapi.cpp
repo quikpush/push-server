@@ -24,7 +24,9 @@
 #include <tests/support/fakesessionvalidator.hpp>
 #include <tests/support/faketokenstore.hpp>
 #include <tests/support/fakeusagestore.hpp>
+#include <tests/support/fakewebpushtransport.hpp>
 #include <tests/support/signingkey.hpp>
+#include <tests/support/webpushkeys.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -135,7 +137,7 @@ private:
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
-        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeWebPushTransport>(), CreateTestVapidSigner(), std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
     }
 };
 
@@ -375,7 +377,7 @@ private:
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
-        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeWebPushTransport>(), CreateTestVapidSigner(), std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
     }
 
     Options m_OfflineOptions;
@@ -1009,7 +1011,7 @@ private:
         pushOptions.ProjectId = "quikpush-test";
         pushOptions.ClientEmail = "push@example.com";
         pushOptions.FcmPrivateKeyPath = SharedSigningKey().Path();
-        std::shared_ptr<PushServer> pushServer = std::make_shared<PushServer>(pushOptions, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
+        std::shared_ptr<PushServer> pushServer = std::make_shared<PushServer>(pushOptions, m_Transport, std::make_shared<FakeWebPushTransport>(), CreateTestVapidSigner(), std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
         return std::make_unique<HttpApi>(std::move(pushServer), API_KEY, MAX_PENDING_SENDS, m_Store, std::make_shared<FakeTokenStore>(), std::make_shared<FakeUsageStore>(), m_Logger, m_OfflineListOptions);
     }
 

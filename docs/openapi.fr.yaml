@@ -6,8 +6,8 @@ info:
   summary: Enregistrez des appareils et envoyez des notifications push à tous les appareils d'un utilisateur.
   description: |
     Les applications enregistrent leurs appareils, et les notifications push sont envoyées à tous les
-    appareils d'un utilisateur par Firebase Cloud Messaging (FCM). Les comptes et les sessions sont gérés
-    par Ory Kratos.
+    appareils d'un utilisateur : aux appareils Android par Firebase Cloud Messaging (FCM) et aux navigateurs
+    par Web Push. Les comptes et les sessions sont gérés par Ory Kratos.
 
     - Le corps des requêtes est un objet JSON d'au plus 65536 octets et d'au plus 16 niveaux
       d'imbrication. Les champs inconnus sont ignorés, et l'en-tête `Content-Type` n'est pas vérifié.
@@ -811,7 +811,7 @@ paths:
       summary: Obtenir la clé publique pour Web Push
       description: |
         La clé publique VAPID de ce serveur, dont un navigateur a besoin pour s'abonner à Web Push. Elle est la
-        même pour tous les utilisateurs. Le serveur n'envoie pas encore de notifications push aux navigateurs.
+        même pour tous les utilisateurs.
       security: []
       responses:
         "200":
@@ -1197,7 +1197,7 @@ components:
       minLength: 1
       maxLength: 2048
       pattern: "^[!-~]+$"
-      description: Le jeton FCM de l'appareil, en caractères ASCII visibles.
+      description: "Le jeton FCM d'un appareil Android, ou l'identifiant d'un navigateur, en caractères ASCII visibles."
 
     BodySessionToken:
       type: string
@@ -1421,7 +1421,7 @@ components:
         extra:
           $ref: "#/components/schemas/WebPushSubscription"
           description: |
-            Obligatoire pour les plateformes de navigateur (`chrome`, `firefox`, `brave`, `opera`, `edge`, `safari` et `samsung internet`), et ignoré pour les autres. Le serveur n'envoie pas encore de notifications push aux navigateurs.
+            Obligatoire pour les plateformes de navigateur (`chrome`, `firefox`, `brave`, `opera`, `edge`, `safari` et `samsung internet`), et ignoré pour les autres. La notification atteint le navigateur par Web Push, et son service worker lit le message comme l'objet `data`.
 
             Pour un navigateur, `device_token` est un identifiant que le site web choisit, par exemple un UUID aléatoire, et qu'il conserve pour ce navigateur.
       examples:
@@ -1665,7 +1665,7 @@ components:
         sent:
           type: integer
           minimum: 0
-          description: FCM a accepté la notification push.
+          description: "FCM ou le service push du navigateur a accepté la notification."
         failed:
           type: integer
           minimum: 0
@@ -1673,11 +1673,11 @@ components:
         removed:
           type: integer
           minimum: 0
-          description: L'appareil avait expiré ou n'est plus connu de FCM, et il a été retiré.
+          description: "L'appareil avait expiré, ou FCM ou son service push ne le connaît plus (`404` ou `410` pour un navigateur), et il a été retiré."
         skipped:
           type: integer
           minimum: 0
-          description: L'appareil utilise une plateforme vers laquelle rien n'est encore envoyé (toute autre qu'Android).
+          description: "L'appareil utilise iOS ou une plateforme de bureau, vers lesquelles rien n'est encore envoyé, ou est un navigateur sans abonnement."
       examples:
         - sent: 1
           failed: 0

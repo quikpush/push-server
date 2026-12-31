@@ -7,10 +7,14 @@
 #include <pushserver/auth/isessionvalidator.hpp>
 #include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/net/httpclientpool.hpp>
+#include <pushserver/net/url.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/devicetokenhash.hpp>
 #include <pushserver/push/ifcmtransport.hpp>
+#include <pushserver/push/iwebpushtransport.hpp>
 #include <pushserver/push/serviceaccountjwt.hpp>
+#include <pushserver/push/vapidsigner.hpp>
+#include <pushserver/push/webpushencryption.hpp>
 #include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/json.hpp>
@@ -26,6 +30,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -120,9 +125,11 @@ std::string SerializePushData(const PushData& data)
     return nlohmann::json(data).dump();
 }
 
-PushServer::PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger)
+PushServer::PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<IWebPushTransport> webPushTransport, std::shared_ptr<VapidSigner> vapidSigner, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger)
     : m_Options(options)
     , m_Transport(std::move(transport))
+    , m_WebPushTransport(std::move(webPushTransport))
+    , m_VapidSigner(std::move(vapidSigner))
     , m_SessionValidator(std::move(sessionValidator))
     , m_DeviceStore(std::move(deviceStore))
     , m_Logger(logger)
@@ -187,6 +194,8 @@ drogon::Task<std::expected<SendSummary, Error>> PushServer::SendToUser(uuids::uu
     const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
     const std::chrono::days deviceExpiry(m_Options.DeviceExpiryDays);
 
+    const std::string message = SerializePushData(data); // what a browser receives
+
     SendSummary summary;
     for (const PushDevice& device : *devices)
     {
@@ -202,21 +211,30 @@ drogon::Task<std::expected<SendSummary, Error>> PushServer::SendToUser(uuids::uu
             m_Logger.Info("[push] Removing expired device {} of {}", deviceHash, identity);
             isGone = true;
         }
-        else if (device.Platform != "android")
+        else if (device.Platform != "android" && !device.Subscription.has_value())
         {
             ++summary.Skipped;
         }
         else
         {
-            const DeviceSendResult result = co_await SendToAndroidDevice(device.DeviceToken, data);
+            DeviceSendResult result = DeviceSendResult::Failed;
+            if (device.Platform == "android")
+            {
+                result = co_await SendToAndroidDevice(device.DeviceToken, data);
+            }
+            else
+            {
+                result = co_await SendToBrowser(*device.Subscription, message);
+            }
+
             switch (result)
             {
             case DeviceSendResult::Sent:
                 m_Logger.Debug("[push] Sent to device {} of {}", deviceHash, identity);
                 ++summary.Sent;
                 break;
-            case DeviceSendResult::Unregistered:
-                m_Logger.Info("[push] Removing device {} of {}, which FCM no longer knows", deviceHash, identity);
+            case DeviceSendResult::Gone:
+                m_Logger.Info("[push] Removing device {} of {}, which its push service no longer knows", deviceHash, identity);
                 isGone = true;
                 break;
             case DeviceSendResult::Failed:
@@ -302,11 +320,60 @@ drogon::Task<PushServer::DeviceSendResult> PushServer::SendToAndroidDevice(std::
 
     if (IsUnregisteredTokenError(response.Body))
     {
-        co_return DeviceSendResult::Unregistered;
+        co_return DeviceSendResult::Gone;
     }
 
     // The body is left out because FCM's error can quote the message
     m_Logger.Warn("[push] FCM answered HTTP {}", response.Status);
+    co_return DeviceSendResult::Failed;
+}
+
+drogon::Task<PushServer::DeviceSendResult> PushServer::SendToBrowser(WebPushSubscription subscription, std::string message)
+{
+    // Checked on every send, not only at registration: the server must never make a request to another host
+    const std::expected<Url, Error> endpoint = ParseWebPushEndpoint(subscription.Endpoint);
+    if (!endpoint.has_value())
+    {
+        m_Logger.Warn("[push] A stored endpoint is not on a known push service");
+        co_return DeviceSendResult::Failed;
+    }
+    const std::string host = endpoint->Origin.substr(endpoint->Origin.rfind('/') + 1);
+
+    std::expected<std::vector<uint8_t>, Error> body = EncryptWebPushMessage(subscription, message);
+    if (!body.has_value())
+    {
+        m_Logger.Warn("[push] Could not encrypt for {}: {}", host, body.error().Message);
+        co_return DeviceSendResult::Failed;
+    }
+
+    std::expected<std::string, Error> authorization = m_VapidSigner->CreateAuthorization(endpoint->Origin, std::chrono::system_clock::now());
+    if (!authorization.has_value())
+    {
+        m_Logger.Warn("[push] Could not sign for {}: {}", host, authorization.error().Message);
+        co_return DeviceSendResult::Failed;
+    }
+
+    const HttpResult response = co_await m_WebPushTransport->Send(*endpoint, std::move(*authorization), std::move(*body));
+    if (IsSuccess(response))
+    {
+        co_return DeviceSendResult::Sent;
+    }
+
+    // The only answers that say the subscription is gone (RFC 8030 section 7.3); anything else may work later
+    if (response.Status == 404 || response.Status == 410)
+    {
+        co_return DeviceSendResult::Gone;
+    }
+
+    // Only the status and the host: the path of an endpoint is its secret
+    if (response.Status == 0)
+    {
+        m_Logger.Warn("[push] The request to {} failed", host);
+    }
+    else
+    {
+        m_Logger.Warn("[push] {} answered HTTP {}", host, response.Status);
+    }
     co_return DeviceSendResult::Failed;
 }
 
