@@ -99,6 +99,8 @@ set(PUSHSERVER_FILES
     src/pushserver/push/pushserver.hpp
     src/pushserver/push/serviceaccountjwt.cpp
     src/pushserver/push/serviceaccountjwt.hpp
+    src/pushserver/push/webpushencryption.cpp
+    src/pushserver/push/webpushencryption.hpp
     src/pushserver/push/webpushsubscription.cpp
     src/pushserver/push/webpushsubscription.hpp
     src/pushserver/utils/base64.cpp
@@ -156,6 +158,7 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_usagerepository.cpp
     src/tests/test_usertoken.cpp
     src/tests/test_utils.cpp
+    src/tests/test_webpushencryption.cpp
     src/tests/test_webpushsubscription.cpp
 )
 
