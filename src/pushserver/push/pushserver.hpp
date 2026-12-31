@@ -85,7 +85,7 @@ public:
      * @brief Registers a device for the session's user, or refreshes its name, platform and last-seen time.
      * @param sessionToken The session token of the app's user.
      * @param deviceToken The device's FCM or APNs token.
-     * @param platform "android" or "ios"; only android devices are sent to for now.
+     * @param platform One of the platforms ParseSubscribeRequest accepts, in lowercase.
      * @param deviceName The name shown when the user lists their devices.
      */
     [[nodiscard]] drogon::Task<SubscribeResult> Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform, std::string deviceName);

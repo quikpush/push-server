@@ -39,6 +39,39 @@ TEST_CASE("ParseSubscribeRequest rejects invalid fields", "[http]")
     }
 }
 
+TEST_CASE("ParseSubscribeRequest accepts every supported platform", "[http]")
+{
+    for (const std::string platform : { "android", "ios", "windows", "linux", "macos", "chrome", "firefox", "brave", "opera", "edge", "safari", "samsung internet" })
+    {
+        CAPTURE(platform);
+        const std::expected<SubscribeRequest, Error> request = ParseSubscribeRequest(R"({"device_token":"phone","platform":")" + platform + R"("})");
+        REQUIRE(request.has_value());
+        CHECK(request->Platform == platform);
+    }
+}
+
+TEST_CASE("ParseSubscribeRequest turns the platform into lowercase", "[http]")
+{
+    const std::expected<SubscribeRequest, Error> android = ParseSubscribeRequest(R"({"device_token":"phone","platform":"Android"})");
+    REQUIRE(android.has_value());
+    CHECK(android->Platform == "android");
+
+    const std::expected<SubscribeRequest, Error> samsung = ParseSubscribeRequest(R"({"device_token":"phone","platform":"Samsung Internet"})");
+    REQUIRE(samsung.has_value());
+    CHECK(samsung->Platform == "samsung internet");
+}
+
+TEST_CASE("ParseSubscribeRequest rejects unknown platforms and names the accepted ones", "[http]")
+{
+    for (const std::string platform : { "", "web", "android ", "andro\u00efd" })
+    {
+        CAPTURE(platform);
+        const std::expected<SubscribeRequest, Error> request = ParseSubscribeRequest(R"({"device_token":"phone","platform":")" + platform + R"("})");
+        REQUIRE_FALSE(request.has_value());
+        CHECK(request.error().Message == "platform must be one of: android, ios, windows, linux, macos, chrome, firefox, brave, opera, edge, safari, samsung internet");
+    }
+}
+
 TEST_CASE("ParseSubscribeRequest reads an optional device name", "[http]")
 {
     const std::expected<SubscribeRequest, Error> unnamed = ParseSubscribeRequest(R"({"device_token":"phone","platform":"android"})");

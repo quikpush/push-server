@@ -6,8 +6,7 @@ Cloud Messaging (FCM). Accounts and sessions are held by [Ory Kratos](https://ww
 
 ## Status
 
-Early development. Pushes are sent to Android devices; iOS devices can register but
-are not sent to yet. The API may still change.
+Early development. Pushes are sent to Android devices. The API may still change.
 
 ## Run
 
@@ -118,7 +117,9 @@ Authorization: Bearer <session token or API key>
 {"device_token": "<FCM token>", "platform": "android", "device_name": "Pixel 8"}
 ```
 
-`platform` is `android` or `ios`. `device_name` is optional and defaults to `Unknown`.
+`platform` is one of `android`, `ios`, `windows`, `linux`, `macos`, `chrome`, `firefox`, `brave`,
+`opera`, `edge`, `safari` or `samsung internet`. Case is ignored, and it is stored in
+lowercase. `device_name` is optional and defaults to `Unknown`.
 The session token can also be sent in the body as `session_token`; the header wins when both are
 there. An API key is accepted in the header only. The answer is `204`.
 
@@ -156,7 +157,7 @@ contains it, whatever its value, is refused with `400`, so that a message meant 
 does not go to the caller's own devices. Other unknown fields are ignored.
 
 A failed device keeps its registration. A removed one had expired or is no longer known
-to FCM. A skipped one is an iOS device.
+to FCM. A skipped one is on a platform other than Android.
 
 ### Get the Web Push key
 
