@@ -802,6 +802,23 @@ paths:
         default:
           $ref: "#/components/responses/CountedError"
 
+  /v1/vapid/public-key:
+    get:
+      tags: [appareils]
+      operationId: getVapidPublicKey
+      summary: Obtenir la clé publique pour Web Push
+      description: |
+        La clé publique VAPID de ce serveur, dont un navigateur a besoin pour s'abonner à Web Push. Elle est la
+        même pour tous les utilisateurs. Le serveur n'envoie pas encore de notifications push aux navigateurs.
+      security: []
+      responses:
+        "200":
+          description: La clé publique.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VapidPublicKey"
+
   /health:
     get:
       tags: [état]
@@ -1642,3 +1659,12 @@ components:
         status:
           type: string
           const: ok
+
+    VapidPublicKey:
+      type: object
+      required: [public_key]
+      properties:
+        public_key:
+          type: string
+          minLength: 1
+          description: La clé publique VAPID, telle qu'elle figure dans la configuration du serveur.

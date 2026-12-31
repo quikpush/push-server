@@ -511,7 +511,7 @@ TEST_CASE("The OpenAPI descriptions can be read from any website", "[server]")
     CHECK(french->getBody() == RenderOpenApi(OpenApiFrench(), false));
 }
 
-TEST_CASE("An allowed website can call the account and messages endpoints and list devices", "[server]")
+TEST_CASE("An allowed website can call the account, messages and VAPID endpoints and list devices", "[server]")
 {
     const std::vector<std::pair<std::string, std::string>> routes{
         { "/v1/auth/login", "POST" },
@@ -522,6 +522,7 @@ TEST_CASE("An allowed website can call the account and messages endpoints and li
         { "/v1/users/me/usage", "GET" },
         { "/v1/devices", "GET" },
         { "/v1/messages", "POST" },
+        { "/v1/vapid/public-key", "GET" },
     };
 
     for (const auto& [path, method] : routes)
@@ -545,6 +546,10 @@ TEST_CASE("An allowed website can call the account and messages endpoints and li
     const drogon::HttpResponsePtr refusedSend = SendFromWebsite("/v1/messages", drogon::Post, WEBSITE);
     CHECK(refusedSend->statusCode() == drogon::k401Unauthorized);
     CHECK(refusedSend->getHeader("access-control-allow-origin") == WEBSITE);
+
+    const drogon::HttpResponsePtr vapidKey = SendFromWebsite("/v1/vapid/public-key", drogon::Get, WEBSITE);
+    CHECK(vapidKey->statusCode() == drogon::k200OK);
+    CHECK(vapidKey->getHeader("access-control-allow-origin") == WEBSITE);
 }
 
 TEST_CASE("Other websites and other endpoints get no CORS headers", "[server]")
@@ -554,6 +559,7 @@ TEST_CASE("Other websites and other endpoints get no CORS headers", "[server]")
         { "/v1/auth/login", "null" },
         { "/v1/devices", "https://other.example.com" },
         { "/v1/messages", "https://other.example.com" },
+        { "/v1/vapid/public-key", "https://other.example.com" },
         { "/v1/messages/", WEBSITE },
         { OLD_MESSAGES_PATH, WEBSITE },
     };

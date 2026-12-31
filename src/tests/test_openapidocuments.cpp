@@ -125,6 +125,18 @@ TEST_CASE("The OpenAPI descriptions describe the send endpoint without a user id
     }
 }
 
+TEST_CASE("The OpenAPI descriptions describe the VAPID public key endpoint as one that needs no token", "[openapi]")
+{
+    for (const std::string_view document : { OpenApiEnglish(), OpenApiFrench() })
+    {
+        const YAML::Node operation = YAML::Load(std::string{ document })["paths"]["/v1/vapid/public-key"]["get"];
+
+        REQUIRE(operation.IsDefined());
+        REQUIRE(operation["security"].IsSequence());
+        CHECK(operation["security"].size() == 0);
+    }
+}
+
 TEST_CASE("The OpenAPI descriptions say whether this server enforces the monthly call limit", "[openapi]")
 {
     const std::string englishOff = RenderOpenApi(OpenApiEnglish(), false);

@@ -15,6 +15,8 @@ You need:
 
 - A Postgres database. The server creates its tables, not the database.
 - A Firebase service account, for its project id, client email and private key.
+- A VAPID key pair for Web Push. Set `public_key` and `private_key` in the `[vapid]` section;
+  the server does not start without them.
 - An Ory Kratos server, reachable over plain HTTP. In the `[kratos]` section, set
   `public_url` and `admin_url` to its two APIs and `config` to the path of its
   configuration file, which the server reads too. See
@@ -156,6 +158,15 @@ does not go to the caller's own devices. Other unknown fields are ignored.
 A failed device keeps its registration. A removed one had expired or is no longer known
 to FCM. A skipped one is an iOS device.
 
+### Get the Web Push key
+
+```
+GET /v1/vapid/public-key
+```
+
+The answer is `200` with the VAPID public key from the configuration: `{"public_key": "..."}`. A
+browser needs it to subscribe to Web Push. No token is needed. The server does not send pushes to browsers yet.
+
 ### Plans and limits
 
 Every user has a plan, and all keys and sessions of the user share its limits:
@@ -170,7 +181,7 @@ Every user has a plan, and all keys and sessions of the user share its limits:
 Minutes, days and months are calendar ones in UTC. A call is every request that authenticated,
 whatever it is answered with afterwards, except one that a call limit refused. A message is a
 valid send that was accepted; it counts once, however many devices it reaches and whether or
-not FCM delivers it. Login, register, `/health` and the OpenAPI files are not counted.
+not FCM delivers it. Login, register, `/health`, `GET /v1/vapid/public-key` and the OpenAPI files are not counted.
 
 The per-minute limit blocks every authenticated endpoint. The other limits block only sending,
 so the other endpoints still work, and their calls are still counted. The monthly call limit
@@ -263,9 +274,7 @@ already taken.
 Browsers only let a website call the API when its origin is allowed. List the origins in
 `allowed_origins` in the `[server]` section, for example `["https://quikpu.sh"]`; it is
 empty by default. This covers sending messages, listing devices with `GET /v1/devices`,
-reading the usage with `GET /v1/users/me/usage` and the requests under "Accounts and sessions"
-and "Tokens", but not registering or removing devices. Allowed websites can read `Retry-After`
-and the `X-RateLimit` headers. The two OpenAPI files can be read from any website.
+reading the usage with `GET /v1/users/me/usage`, reading the Web Push key with `GET /v1/vapid/public-key` and the requests under "Accounts and sessions" and "Tokens", but not registering or removing devices. Allowed websites can read `Retry-After` and the `X-RateLimit` headers. The two OpenAPI files can be read from any website.
 
 ## Build
 
