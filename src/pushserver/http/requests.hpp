@@ -6,6 +6,7 @@
 
 #include <pushserver/data/token.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 
 #include <expected>
@@ -50,6 +51,7 @@ struct SubscribeRequest final : public DeviceRequest
 
     std::string Platform;
     std::optional<std::string> SessionToken;
+    std::optional<WebPushSubscription> Subscription{}; // set for the browser platforms only
 };
 
 /**
@@ -93,7 +95,8 @@ struct RegisterRequest final
 };
 
 /**
- * @brief Parses and checks the body of PUT /v1/devices.
+ * @brief Parses and checks the body of PUT /v1/devices. A browser platform needs its Web Push subscription in "extra",
+ *        which is ignored for the other platforms.
  * @return The request, or an Error to show the caller. It names the invalid field and never quotes its value.
  */
 [[nodiscard]] std::expected<SubscribeRequest, Error> ParseSubscribeRequest(std::string_view body);

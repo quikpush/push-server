@@ -762,7 +762,7 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::ListCallerDevices(Caller caller)
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::SubscribeDevice(uuids::uuid owner, SubscribeRequest body)
 {
-    const SubscribeResult result = co_await m_PushServer->Subscribe(owner, body.DeviceToken, body.Platform, body.DeviceName);
+    const SubscribeResult result = co_await m_PushServer->Subscribe(owner, body.DeviceToken, body.Platform, body.DeviceName, body.Subscription);
     switch (result)
     {
     case SubscribeResult::Subscribed:

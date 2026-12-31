@@ -8,6 +8,7 @@
 #include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/ifcmtransport.hpp>
+#include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 
 #include <drogon/utils/coroutine.h>
@@ -19,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace QuikPush
@@ -82,13 +84,14 @@ public:
     PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger);
 
     /**
-     * @brief Registers a device for the session's user, or refreshes its name, platform and last-seen time.
+     * @brief Registers a device for the session's user, or refreshes its name, platform, subscription and last-seen time.
      * @param sessionToken The session token of the app's user.
      * @param deviceToken The device's FCM or APNs token.
      * @param platform One of the platforms ParseSubscribeRequest accepts, in lowercase.
      * @param deviceName The name shown when the user lists their devices.
+     * @param subscription The Web Push subscription of a browser; std::nullopt for other devices, and clears a stored one.
      */
-    [[nodiscard]] drogon::Task<SubscribeResult> Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform, std::string deviceName);
+    [[nodiscard]] drogon::Task<SubscribeResult> Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform, std::string deviceName, std::optional<WebPushSubscription> subscription);
 
     /**
      * @brief Removes a device from the session's user. Other users registered on the same device keep it.

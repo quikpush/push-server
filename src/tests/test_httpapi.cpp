@@ -7,6 +7,7 @@
 #include <pushserver/net/httpclientpool.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/logger.hpp>
 
 #include <catch2/catch_message.hpp>
@@ -401,6 +402,22 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores a mixed-case platfo
     const std::optional<PushDevice> device = m_Store->FindDevice(m_AliceId, PHONE);
     REQUIRE(device.has_value());
     CHECK(device->Platform == "android");
+}
+
+TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores the subscription of a browser and refuses a browser without one", "[http]")
+{
+    CHECK(Subscribe(R"({"device_token":"fcm-token-phone","platform":"Chrome"})", ALICE_TOKEN)->getStatusCode() == drogon::k400BadRequest);
+    CHECK_FALSE(IsPhoneStored());
+
+    // The receiver's key and secret of the example in RFC 8291 section 5
+    const std::string body = R"({"device_token":"fcm-token-phone","platform":"Chrome","extra":{"endpoint":"https://fcm.googleapis.com/fcm/send/abc","expirationTime":null,"keys":{"p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"}}})";
+    CHECK(Subscribe(body, ALICE_TOKEN)->getStatusCode() == drogon::k204NoContent);
+
+    const std::optional<PushDevice> device = m_Store->FindDevice(m_AliceId, PHONE);
+    REQUIRE(device.has_value());
+    CHECK(device->Platform == "chrome");
+    REQUIRE(device->Subscription.has_value());
+    CHECK(device->Subscription->Endpoint == "https://fcm.googleapis.com/fcm/send/abc");
 }
 
 TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores the device name", "[http]")
@@ -1030,6 +1047,17 @@ TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices lists the caller's devi
     CHECK(tablet.at("name") == "Alice's tablet");
     CHECK(tablet.at("platform") == "ios");
     CHECK(tablet.at("last_seen") == TABLET_LAST_SEEN_MS);
+}
+
+TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices does not return the subscription of a browser", "[http]")
+{
+    m_Store->SeedDevice(m_AliceId, PushDevice{ .DeviceName = "laptop", .DeviceToken = PHONE, .Platform = "firefox", .LastSeen = std::chrono::system_clock::now(), .Subscription = WebPushSubscription{ .Endpoint = "https://fcm.googleapis.com/SECRET-ENDPOINT", .P256dh = "SECRET-KEY", .Auth = "SECRET-AUTH" } });
+
+    const drogon::HttpResponsePtr response = ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN);
+
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(ParseBody(response).at("num_devices") == 1);
+    CHECK_FALSE(std::string(response->body()).contains("SECRET"));
 }
 
 TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices answers 200 with an empty list when the user has no devices", "[http]")

@@ -4,6 +4,7 @@
 
 #include <pushserver/data/token.hpp>
 #include <pushserver/http/requests.hpp>
+#include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 
 #include <catch2/catch_message.hpp>
@@ -16,6 +17,14 @@
 
 namespace QuikPush::Tests
 {
+
+namespace
+{
+
+// The receiver's key and secret of the example in RFC 8291 section 5
+constexpr const char* SUBSCRIPTION = R"({"endpoint":"https://fcm.googleapis.com/fcm/send/abc","expirationTime":null,"keys":{"p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"}})";
+
+} // namespace
 
 TEST_CASE("ParseSubscribeRequest reads a device", "[http]")
 {
@@ -44,7 +53,7 @@ TEST_CASE("ParseSubscribeRequest accepts every supported platform", "[http]")
     for (const std::string platform : { "android", "ios", "windows", "linux", "macos", "chrome", "firefox", "brave", "opera", "edge", "safari", "samsung internet" })
     {
         CAPTURE(platform);
-        const std::expected<SubscribeRequest, Error> request = ParseSubscribeRequest(R"({"device_token":"phone","platform":")" + platform + R"("})");
+        const std::expected<SubscribeRequest, Error> request = ParseSubscribeRequest(R"({"device_token":"phone","platform":")" + platform + R"(","extra":)" + SUBSCRIPTION + "}");
         REQUIRE(request.has_value());
         CHECK(request->Platform == platform);
     }
@@ -56,9 +65,44 @@ TEST_CASE("ParseSubscribeRequest turns the platform into lowercase", "[http]")
     REQUIRE(android.has_value());
     CHECK(android->Platform == "android");
 
-    const std::expected<SubscribeRequest, Error> samsung = ParseSubscribeRequest(R"({"device_token":"phone","platform":"Samsung Internet"})");
+    const std::expected<SubscribeRequest, Error> samsung = ParseSubscribeRequest(std::string(R"({"device_token":"phone","platform":"Samsung Internet","extra":)") + SUBSCRIPTION + "}");
     REQUIRE(samsung.has_value());
     CHECK(samsung->Platform == "samsung internet");
+}
+
+TEST_CASE("ParseSubscribeRequest needs the subscription of a browser", "[http]")
+{
+    for (const std::string platform : { "chrome", "firefox", "brave", "opera", "edge", "safari", "samsung internet", "Chrome" })
+    {
+        CAPTURE(platform);
+        const std::string start = R"({"device_token":"phone","platform":")" + platform + "\"";
+        const std::expected<SubscribeRequest, Error> request = ParseSubscribeRequest(std::string(start).append(R"(,"extra":)").append(SUBSCRIPTION).append("}"));
+        REQUIRE(request.has_value());
+        REQUIRE(request->Subscription.has_value());
+        CHECK(request->Subscription->Endpoint == "https://fcm.googleapis.com/fcm/send/abc");
+
+        for (const char* const end : { "}", R"(,"extra":null})", R"(,"extra":"text"})", R"(,"extra":{}})" })
+        {
+            CAPTURE(end);
+            const std::expected<SubscribeRequest, Error> refused = ParseSubscribeRequest(start + end);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(refused.error().Message.starts_with("extra"));
+        }
+    }
+}
+
+TEST_CASE("ParseSubscribeRequest ignores extra for the other platforms", "[http]")
+{
+    for (const std::string platform : { "android", "ios", "windows", "linux", "macos" })
+    {
+        for (const std::string& extra : { std::string(SUBSCRIPTION), std::string("null"), std::string(R"("text")"), std::string(R"({"endpoint":7})") })
+        {
+            CAPTURE(platform, extra);
+            const std::expected<SubscribeRequest, Error> request = ParseSubscribeRequest(std::string(R"({"device_token":"phone","platform":")").append(platform).append(R"(","extra":)").append(extra).append("}"));
+            REQUIRE(request.has_value());
+            CHECK_FALSE(request->Subscription.has_value());
+        }
+    }
 }
 
 TEST_CASE("ParseSubscribeRequest rejects unknown platforms and names the accepted ones", "[http]")

@@ -6,6 +6,7 @@
 #include <pushserver/net/httpclientpool.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/base64.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/logger.hpp>
@@ -110,7 +111,7 @@ protected:
 
     [[nodiscard]] SubscribeResult Subscribe(uuids::uuid userId, const std::string& deviceToken, const std::string& platform = "android")
     {
-        return drogon::sync_wait(m_Server->Subscribe(userId, deviceToken, platform, "unknown"));
+        return drogon::sync_wait(m_Server->Subscribe(userId, deviceToken, platform, "unknown", std::nullopt));
     }
 
     [[nodiscard]] UnsubscribeResult Unsubscribe(uuids::uuid userId, const std::string& deviceToken)
@@ -201,6 +202,22 @@ TEST_CASE_METHOD(PushFixture, "Subscribe for a known device stores its new platf
     CHECK(SendAndCollect(AliceId()) == std::vector<std::string>{ PHONE });
 }
 
+TEST_CASE_METHOD(PushFixture, "Subscribe stores a browser's subscription, replaces it and clears it", "[push]")
+{
+    const WebPushSubscription first{ .Endpoint = "https://fcm.googleapis.com/fcm/send/first", .P256dh = "p256dh", .Auth = "auth" };
+    const WebPushSubscription second{ .Endpoint = "https://fcm.googleapis.com/fcm/send/second", .P256dh = "p256dh", .Auth = "auth" };
+
+    for (const std::optional<WebPushSubscription>& subscription : { std::optional(first), std::optional(second), std::optional<WebPushSubscription>() })
+    {
+        CAPTURE(subscription.has_value());
+        REQUIRE(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, PHONE, "chrome", "unknown", subscription)) == SubscribeResult::Subscribed);
+
+        const std::optional<PushDevice> device = m_Store->FindDevice(ALICE_USER_ID, PHONE);
+        REQUIRE(device.has_value());
+        CHECK(device->Subscription == subscription);
+    }
+}
+
 TEST_CASE_METHOD(PushFixture, "Subscribe reports a failed write", "[push]")
 {
     m_Store->SetUpsertFails(true);
@@ -249,7 +266,7 @@ TEST_CASE_METHOD(PushFixture, "Unsubscribe reports a failed delete", "[push]")
 TEST_CASE_METHOD(PushFixture, "Devices registered through one instance are reached by another on the same store", "[push]")
 {
     const std::unique_ptr<PushServer> otherInstance = CreateServer();
-    REQUIRE(drogon::sync_wait(otherInstance->Subscribe(ALICE_USER_ID, PHONE, "android", "unknown")) == SubscribeResult::Subscribed);
+    REQUIRE(drogon::sync_wait(otherInstance->Subscribe(ALICE_USER_ID, PHONE, "android", "unknown", std::nullopt)) == SubscribeResult::Subscribed);
 
     CHECK(SendAndCollect(AliceId()) == std::vector<std::string>{ PHONE });
 
@@ -613,7 +630,7 @@ TEST_CASE_METHOD(PushFixture, "Subscribe and send can run in parallel", "[push][
             threads.emplace_back([this, thread]() {
                 for (int i = 0; i < devicesPerThread; ++i)
                 {
-                    static_cast<void>(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, "device-" + std::to_string(thread) + "-" + std::to_string(i), "android", "unknown")));
+                    static_cast<void>(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, "device-" + std::to_string(thread) + "-" + std::to_string(i), "android", "unknown", std::nullopt)));
                 }
             });
         }

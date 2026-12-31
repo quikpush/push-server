@@ -11,6 +11,7 @@
 #include <pushserver/push/devicetokenhash.hpp>
 #include <pushserver/push/ifcmtransport.hpp>
 #include <pushserver/push/serviceaccountjwt.hpp>
+#include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/json.hpp>
 #include <pushserver/utils/logger.hpp>
@@ -123,11 +124,11 @@ PushServer::PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmT
 {
 }
 
-drogon::Task<SubscribeResult> PushServer::Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform, std::string deviceName)
+drogon::Task<SubscribeResult> PushServer::Subscribe(uuids::uuid userId, std::string deviceToken, std::string platform, std::string deviceName, std::optional<WebPushSubscription> subscription)
 {
     const std::string identity = uuids::to_string(userId);
     const std::string deviceHash = HashDeviceToken(deviceToken);
-    PushDevice device{ .DeviceName = deviceName, .DeviceToken = std::move(deviceToken), .Platform = std::move(platform), .LastSeen = std::chrono::system_clock::now() };
+    PushDevice device{ .DeviceName = deviceName, .DeviceToken = std::move(deviceToken), .Platform = std::move(platform), .LastSeen = std::chrono::system_clock::now(), .Subscription = std::move(subscription) };
     const PushDeviceUpsertResult result = co_await m_DeviceStore->UpsertDevice(deviceName, userId, std::move(device));
 
     switch (result)
