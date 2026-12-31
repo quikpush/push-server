@@ -188,6 +188,7 @@ TEST_CASE("VapidSigner drops the oldest token when its cache is full", "[webpush
     // Signatures are random, so a token that was signed again differs from the first one
     const std::unique_ptr<VapidSigner> signer = CreateSigner();
     std::vector<std::string> tokens;
+    tokens.reserve(MAX_CACHED_VAPID_TOKENS);
     for (size_t i = 0; i < MAX_CACHED_VAPID_TOKENS; ++i)
     {
         tokens.push_back(Authorization(*signer, Origin(i), NOW + std::chrono::seconds(i)));
