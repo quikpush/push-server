@@ -14,8 +14,9 @@ You need:
 
 - A Postgres database. The server creates its tables, not the database.
 - A Firebase service account, for its project id, client email and private key.
-- A VAPID key pair for Web Push. Set `public_key` and `private_key` in the `[vapid]` section;
-  the server does not start without them.
+- A VAPID key pair for Web Push. Set `public_key`, `private_key` and `subject` in the `[vapid]`
+  section; the server does not start without them, or when the two keys are not a pair. See
+  "VAPID keys" below.
 - An Ory Kratos server, reachable over plain HTTP. In the `[kratos]` section, set
   `public_url` and `admin_url` to its two APIs and `config` to the path of its
   configuration file, which the server reads too. See
@@ -31,6 +32,23 @@ pushserver --config server.toml
 
 Without `--config` it reads `/etc/quikpush/server.toml`, or `C:\.quikpush\server.toml`
 on Windows.
+
+### VAPID keys
+
+A push service knows the server by its VAPID key pair (RFC 8292). Both keys are in base64url:
+`private_key` is the 32 bytes of a P-256 private key, and `public_key` the 65 bytes of its
+uncompressed point. `subject` is a `mailto:` or `https://` address at which the push service can
+reach you. This generates a pair with OpenSSL:
+
+```
+openssl ecparam -name prime256v1 -genkey -noout -out vapid.pem
+openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | openssl base64 -A | tr '+/' '-_' | tr -d '='
+openssl ec -in vapid.pem -pubout -outform DER | tail -c 65 | openssl base64 -A | tr '+/' '-_' | tr -d '='
+```
+
+The second command prints `private_key` and the third `public_key`, each without a line break.
+Then delete `vapid.pem`. Keep the pair: browsers subscribe with the public key, so a new pair ends
+their subscriptions.
 
 ## API
 

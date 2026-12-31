@@ -16,6 +16,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace QuikPush::Tests
@@ -23,6 +24,10 @@ namespace QuikPush::Tests
 
 namespace
 {
+
+// The sender's key pair of the example in RFC 8291 section 5, which is public, so only fit for tests
+constexpr const char* PRIVATE_KEY = "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw";
+constexpr const char* PUBLIC_KEY = "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8";
 
 constexpr const char* MINIMAL_CONFIG = R"([server]
 api_key = "0123456789abcdef0123456789abcdef"
@@ -37,15 +42,16 @@ client_email = "push@my-project.iam.gserviceaccount.com"
 fcm_private_key = "/etc/quikpush/fcm-key.pem"
 
 [vapid]
-public_key = "public"
-private_key = "private"
+public_key = "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
+private_key = "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"
+subject = "mailto:push@example.com"
 
 [database]
 username = "quikpush"
 name = "quikpush"
 )";
 
-constexpr const char* VAPID_SECTION = "[vapid]\npublic_key = \"public\"\nprivate_key = \"private\"\n"; // as in MINIMAL_CONFIG
+constexpr const char* VAPID_SECTION = "[vapid]\npublic_key = \"BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8\"\nprivate_key = \"yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw\"\nsubject = \"mailto:push@example.com\"\n"; // as in MINIMAL_CONFIG
 
 /**
  * @brief MINIMAL_CONFIG with one piece of text replaced.
@@ -92,8 +98,9 @@ TEST_CASE("ParseOptions fills in defaults", "[options]")
     CHECK(options->Database.Password.empty());
     CHECK(options->Database.Connections == 4);
     CHECK(options->Log.Level == LogLevel::Info);
-    CHECK(options->Vapid.PublicKey == "public");
-    CHECK(options->Vapid.PrivateKey == "private");
+    CHECK(options->Vapid.PublicKey == PUBLIC_KEY);
+    CHECK(options->Vapid.PrivateKey == PRIVATE_KEY);
+    CHECK(options->Vapid.Subject == "mailto:push@example.com");
 }
 
 TEST_CASE("ParseOptions reads every optional value", "[options]")
@@ -164,13 +171,63 @@ TEST_CASE("ParseOptions requires both keys in the vapid section", "[options]")
     for (const char* const invalid : { "", "public_key = \"\"\n", "public_key = 7\n" })
     {
         INFO(invalid);
-        CHECK(ErrorFor(ConfigWith("public_key = \"public\"\n", invalid)).find("vapid.public_key") != std::string::npos);
+        CHECK(ErrorFor(ConfigWith(std::string("public_key = \"") + PUBLIC_KEY + "\"\n", invalid)).find("vapid.public_key") != std::string::npos);
     }
 
     for (const char* const invalid : { "", "private_key = \"\"\n", "private_key = 7\n" })
     {
         INFO(invalid);
-        CHECK(ErrorFor(ConfigWith("private_key = \"private\"\n", invalid)).find("vapid.private_key") != std::string::npos);
+        CHECK(ErrorFor(ConfigWith(std::string("private_key = \"") + PRIVATE_KEY + "\"\n", invalid)).find("vapid.private_key") != std::string::npos);
+    }
+}
+
+TEST_CASE("ParseOptions requires a mailto: or https:// vapid subject", "[options]")
+{
+    for (const std::string& subject : { std::string("mailto:a@example.com"), std::string("https://example.com/contact"), "mailto:" + std::string(505, 'a') })
+    {
+        CAPTURE(subject);
+        CHECK(ParseOptions(ConfigWith("mailto:push@example.com", subject)).has_value());
+    }
+
+    CHECK(ErrorFor(ConfigWith("subject = \"mailto:push@example.com\"\n", "")).find("vapid.subject") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith("\"mailto:push@example.com\"", "7")).find("vapid.subject") != std::string::npos);
+    for (const std::string& subject : { std::string(), std::string("mailto:"), std::string("https://"), std::string("http://example.com"), std::string("push@example.com"), std::string("MAILTO:a@example.com"), std::string("mailto:a b@example.com"), std::string("mailto:\u00e9@example.com"), std::string("mailto:a\\n@example.com"), "mailto:" + std::string(506, 'a') })
+    {
+        CAPTURE(subject);
+        CHECK(ErrorFor(ConfigWith("mailto:push@example.com", subject)).find("vapid.subject") != std::string::npos);
+    }
+}
+
+TEST_CASE("ParseOptions writes the vapid public key without padding", "[options]")
+{
+    const std::expected<Options, Error> options = ParseOptions(ConfigWith(PUBLIC_KEY, std::string(PUBLIC_KEY) + "="));
+    REQUIRE(options.has_value());
+    CHECK(options->Vapid.PublicKey == PUBLIC_KEY);
+}
+
+TEST_CASE("ParseOptions checks that the vapid keys are a pair of P-256 keys", "[options]")
+{
+    // Another private key (the receiver's of the same example), so the public key does not belong to it
+    const std::string otherPrivateKey = "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94";
+    CHECK(ErrorFor(ConfigWith(PRIVATE_KEY, otherPrivateKey)) == "vapid.public_key does not belong to vapid.private_key");
+
+    // Zero, the order of the curve, too short, too long and not base64url
+    for (const std::string& key : { std::string(43, 'A'), std::string("_____wAAAAD__________7zm-q2nF56E87nKwvxjJVE"), std::string("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oQ"), std::string(PRIVATE_KEY) + "AA", std::string("not base64url") })
+    {
+        CAPTURE(key);
+        const std::string error = ErrorFor(ConfigWith(PRIVATE_KEY, key));
+        CHECK(error.starts_with("vapid.private_key "));
+        CHECK(error.find(key) == std::string::npos);
+    }
+
+    // A point off the curve, the compressed form, a private key in its place and not base64url
+    const std::string publicKey = PUBLIC_KEY;
+    for (const std::string& key : { publicKey.substr(0, publicKey.size() - 1) + "9", std::string("Av4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIg"), std::string(PRIVATE_KEY), std::string("not base64url") })
+    {
+        CAPTURE(key);
+        const std::string error = ErrorFor(ConfigWith(PUBLIC_KEY, key));
+        CHECK(error.starts_with("vapid.public_key "));
+        CHECK(error.find(key) == std::string::npos);
     }
 }
 
@@ -197,6 +254,15 @@ TEST_CASE("The sample configuration is valid", "[options]")
     const size_t position = config.find(section);
     REQUIRE(position != std::string::npos);
     config.insert(position + section.size(), "\nconfig = \"config/kratos/kratos.yml\"");
+
+    // Its keys are placeholders, so that nobody runs a server with a key pair that everybody knows
+    CHECK(ErrorFor(config).starts_with("vapid."));
+    for (const auto& [placeholder, key] : { std::pair{ "replace-this-with-the-public-key", PUBLIC_KEY }, std::pair{ "replace-this-with-the-private-key", PRIVATE_KEY } })
+    {
+        const size_t found = config.find(placeholder);
+        REQUIRE(found != std::string::npos);
+        config.replace(found, std::string_view(placeholder).size(), key);
+    }
 
     const std::expected<Options, Error> options = ParseOptions(config);
     INFO((options.has_value() ? std::string() : options.error().Message));
