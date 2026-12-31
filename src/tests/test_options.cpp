@@ -36,10 +36,16 @@ project_id = "my-project"
 client_email = "push@my-project.iam.gserviceaccount.com"
 fcm_private_key = "/etc/quikpush/fcm-key.pem"
 
+[vapid]
+public_key = "public"
+private_key = "private"
+
 [database]
 username = "quikpush"
 name = "quikpush"
 )";
+
+constexpr const char* VAPID_SECTION = "[vapid]\npublic_key = \"public\"\nprivate_key = \"private\"\n"; // as in MINIMAL_CONFIG
 
 /**
  * @brief MINIMAL_CONFIG with one piece of text replaced.
@@ -86,6 +92,8 @@ TEST_CASE("ParseOptions fills in defaults", "[options]")
     CHECK(options->Database.Password.empty());
     CHECK(options->Database.Connections == 4);
     CHECK(options->Log.Level == LogLevel::Info);
+    CHECK(options->Vapid.PublicKey == "public");
+    CHECK(options->Vapid.PrivateKey == "private");
 }
 
 TEST_CASE("ParseOptions reads every optional value", "[options]")
@@ -138,10 +146,39 @@ TEST_CASE("ParseOptions reads the allowed origins", "[options]")
     }
 }
 
+TEST_CASE("ParseOptions requires the vapid section", "[options]")
+{
+    const std::string withoutSection = ConfigWith(VAPID_SECTION, "");
+
+    CHECK(ErrorFor(withoutSection).find("vapid.public_key") != std::string::npos);
+    // A value of that name is not a section
+    CHECK(ErrorFor("vapid = \"public\"\n" + withoutSection).find("vapid.public_key") != std::string::npos);
+}
+
+TEST_CASE("ParseOptions requires both keys in the vapid section", "[options]")
+{
+    // Neither key
+    CHECK(ErrorFor(ConfigWith(VAPID_SECTION, "[vapid]\n")).find("vapid.public_key") != std::string::npos);
+    CHECK(ErrorFor(ConfigWith(VAPID_SECTION, "[vapid]\npublic_key = \"\"\nprivate_key = \"\"\n")).find("vapid.public_key") != std::string::npos);
+
+    for (const char* const invalid : { "", "public_key = \"\"\n", "public_key = 7\n" })
+    {
+        INFO(invalid);
+        CHECK(ErrorFor(ConfigWith("public_key = \"public\"\n", invalid)).find("vapid.public_key") != std::string::npos);
+    }
+
+    for (const char* const invalid : { "", "private_key = \"\"\n", "private_key = 7\n" })
+    {
+        INFO(invalid);
+        CHECK(ErrorFor(ConfigWith("private_key = \"private\"\n", invalid)).find("vapid.private_key") != std::string::npos);
+    }
+}
+
 TEST_CASE("ParseOptions never quotes a configured value", "[options]")
 {
     CHECK(ErrorFor("[database]\npassword = \"SECRET\nx").find("SECRET") == std::string::npos);
     CHECK(ErrorFor(ConfigWith("0123456789abcdef0123456789abcdef", "SECRET")).find("SECRET") == std::string::npos);
+    CHECK(ErrorFor(ConfigWith(VAPID_SECTION, "[vapid]\nprivate_key = \"SECRET\"\n")).find("SECRET") == std::string::npos);
 }
 
 TEST_CASE("LoadOptions reports a missing file", "[options]")

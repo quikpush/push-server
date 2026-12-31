@@ -9,6 +9,7 @@
 #include <pushserver/push/pushserver.hpp>
 #include <pushserver/utils/logger.hpp>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <drogon/HttpRequest.h>
 #include <drogon/HttpResponse.h>
@@ -1277,6 +1278,54 @@ TEST_CASE_METHOD(HttpApiListDevicesFixture, "GET devices frees its slot whether 
     CHECK(ListDevices(SUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k200OK);
     CHECK(Subscribe(SUBSCRIBE_BODY, ALICE_TOKEN)->getStatusCode() == drogon::k204NoContent);
     CHECK(m_Api.ActiveCount() == 0);
+}
+
+namespace
+{
+
+constexpr const char* VAPID_PUBLIC_KEY = "vapid-public-key";
+constexpr const char* VAPID_PRIVATE_KEY = "vapid-private-key";
+
+/**
+ * @brief The extended fixture with VAPID keys in its options.
+ */
+class HttpApiVapidFixture : public HttpApiExtendedFixture
+{
+protected:
+    HttpApiVapidFixture()
+    {
+        m_Options.Vapid.PublicKey = VAPID_PUBLIC_KEY;
+        m_Options.Vapid.PrivateKey = VAPID_PRIVATE_KEY;
+    }
+
+    [[nodiscard]] drogon::HttpResponsePtr GetVapidPublicKey(const std::string& bearerToken = std::string())
+    {
+        return drogon::sync_wait(m_Api.GetVapidPublicKey(CreateRequest("", bearerToken)));
+    }
+};
+
+} // namespace
+
+TEST_CASE_METHOD(HttpApiVapidFixture, "GET vapid public-key answers 200 with only the configured public key", "[http]")
+{
+    const drogon::HttpResponsePtr response = GetVapidPublicKey();
+
+    REQUIRE(response->getStatusCode() == drogon::k200OK);
+    CHECK(response->getContentType() == drogon::CT_APPLICATION_JSON);
+    // The whole body is compared, so that the private key cannot be in it
+    CHECK(nlohmann::json::parse(response->getBody()) == nlohmann::json{ { "public_key", VAPID_PUBLIC_KEY } });
+}
+
+TEST_CASE_METHOD(HttpApiVapidFixture, "GET vapid public-key ignores the session token and makes no auth service request", "[http]")
+{
+    m_Kratos.SetUnavailable(true);
+
+    for (const std::string& token : { std::string(), std::string(ALICE_TOKEN), std::string("expired-session") })
+    {
+        INFO(token);
+        CHECK(GetVapidPublicKey(token)->getStatusCode() == drogon::k200OK);
+    }
+    CHECK(KratosRequestCount() == 0);
 }
 
 } // namespace QuikPush::Tests

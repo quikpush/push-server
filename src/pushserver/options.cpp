@@ -240,7 +240,8 @@ void ReadServerOptions(const toml::value& data, Options::ServerConfig& options, 
     constexpr const char* category = "server";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& server = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& server = toml::find<toml::table>(data, categoryStr);
 
         ReadTomlValue(server, "bind_address", options.BindAddress, category, holder);
         ReadTomlValue(server, "port", options.Port, category, holder);
@@ -263,7 +264,8 @@ void ReadKratosOptions(const toml::value& data, Options::KratosConfig& options, 
     constexpr const char* category = "kratos";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& kratos = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& kratos = toml::find<toml::table>(data, categoryStr);
 
         ReadTomlValue(kratos, "admin_url", options.AdminUrl, category, holder);
         ReadTomlValue(kratos, "public_url", options.PublicUrl, category, holder);
@@ -292,7 +294,8 @@ void ReadPushOptions(const toml::value& data, Options::PushConfig& options, Fail
     constexpr const char* category = "push";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& push = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& push = toml::find<toml::table>(data, categoryStr);
 
         ReadTomlValue(push, "project_id", options.ProjectId, category, holder);
         ReadTomlValue(push, "client_email", options.ClientEmail, category, holder);
@@ -317,7 +320,8 @@ void ReadDatabaseOptions(const toml::value& data, Options::DatabaseConfig& optio
     constexpr const char* category = "database";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& server = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& server = toml::find<toml::table>(data, categoryStr);
 
         ReadTomlValue(server, "host", options.Host, category, holder);
         ReadTomlValue(server, "port", options.Port, category, holder);
@@ -333,7 +337,8 @@ void ReadLogOptions(const toml::value& data, Options::LogConfig& options, Failur
     constexpr const char* category = "logging";
     if (data.contains(category) && data.at(category).is<toml::table>())
     {
-        const toml::table& logging = toml::find<toml::table>(data, category);
+        const std::string categoryStr{ category };
+        const toml::table& logging = toml::find<toml::table>(data, categoryStr);
 
         std::string levelName = "info";
         ReadTomlValue(logging, "level", levelName, category, holder);
@@ -346,6 +351,28 @@ void ReadLogOptions(const toml::value& data, Options::LogConfig& options, Failur
         }
 
         options.Level = *level;
+    }
+}
+
+void ReadVapidOptions(const toml::value& data, Options::VapidConfig& options, FailureHolder& holder)
+{
+    constexpr const char* category = "vapid";
+    if (data.contains(category) && data.at(category).is<toml::table>())
+    {
+        const std::string categoryStr{ category };
+        const toml::table& vapid = toml::find<toml::table>(data, categoryStr);
+
+        ReadTomlValue(vapid, "public_key", options.PublicKey, category, holder);
+        ReadTomlValue(vapid, "private_key", options.PrivateKey, category, holder);
+    }
+
+    if (options.PublicKey.empty())
+    {
+        holder.Fail("vapid.public_key must not be empty");
+    }
+    else if (options.PrivateKey.empty())
+    {
+        holder.Fail("vapid.private_key must not be empty");
     }
 }
 
@@ -369,6 +396,7 @@ std::expected<Options, Error> ParseOptions(const std::string& text)
     ReadPushOptions(data, options.Push, holder);
     ReadDatabaseOptions(data, options.Database, holder);
     ReadLogOptions(data, options.Log, holder);
+    ReadVapidOptions(data, options.Vapid, holder);
 
     if (holder.FirstError().has_value())
     {

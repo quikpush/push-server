@@ -495,6 +495,7 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     auto getUsage = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return GetUsage(std::move(request)); };
     auto deleteAccount = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return DeleteAccount(std::move(request)); };
     auto health = [](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateStatusResponse(drogon::k200OK, "ok")); };
+    auto vapidPubKey = [this](drogon::HttpRequestPtr request) -> drogon::Task<drogon::HttpResponsePtr> { return GetVapidPublicKey(std::move(request)); };
     // Rendered once, because the options do not change while the server runs
     const bool enforcesMonthlyCalls = m_Options.Server.EnforceMonthlyCalls;
     auto openApiEnglish = [document = RenderOpenApi(OpenApiEnglish(), enforcesMonthlyCalls)](const drogon::HttpRequestPtr& /*request*/, std::function<void(const drogon::HttpResponsePtr&)>&& callback) { callback(CreateOpenApiResponse(document)); };
@@ -503,19 +504,24 @@ void HttpApi::Register(drogon::HttpAppFramework& app)
     app.registerHandler("/v1/devices", std::move(listDevices), { drogon::Get });
     app.registerHandler("/v1/devices", std::move(subscribe), { drogon::Put });
     app.registerHandler("/v1/devices", std::move(unsubscribe), { drogon::Delete });
+
     app.registerHandler("/v1/messages", std::move(send), { drogon::Post });
+
     app.registerHandler("/v1/auth/login", std::move(login), { drogon::Post });
     app.registerHandler("/v1/auth/logout", std::move(logout), { drogon::Post });
     app.registerHandler("/v1/auth/register", std::move(registerUser), { drogon::Post });
     app.registerHandler("/v1/auth/validate", std::move(validate), { drogon::Post });
-
     app.registerHandler("/v1/auth/tokens", std::move(getTokens), { drogon::Get });
     app.registerHandler("/v1/auth/tokens", std::move(createToken), { drogon::Post });
     app.registerHandler("/v1/auth/tokens/{token-id}", std::move(deleteToken), { drogon::Delete });
 
     app.registerHandler("/v1/users/me/usage", std::move(getUsage), { drogon::Get });
     app.registerHandler("/v1/users/me", std::move(deleteAccount), { drogon::Delete });
+
     app.registerHandler("/health", std::move(health), { drogon::Get });
+
+    app.registerHandler("/v1/vapid/public-key", std::move(vapidPubKey), { drogon::Get });
+
     app.registerHandler("/openapi.yaml", std::move(openApiEnglish), { drogon::Get });
     app.registerHandler("/openapi.fr.yaml", std::move(openApiFrench), { drogon::Get });
 }
@@ -717,6 +723,13 @@ drogon::Task<drogon::HttpResponsePtr> HttpApi::DeleteAccount(drogon::HttpRequest
     }
 
     co_return co_await Serve(request, Route::DeleteAccount, [this](const Caller& caller) { return DeleteCallerAccount(caller); });
+}
+
+drogon::Task<drogon::HttpResponsePtr> HttpApi::GetVapidPublicKey([[maybe_unused]] drogon::HttpRequestPtr request)
+{
+    nlohmann::json resp;
+    resp["public_key"] = m_Options.Vapid.PublicKey;
+    co_return CreateJsonResponse(drogon::k200OK, resp);
 }
 
 drogon::Task<drogon::HttpResponsePtr> HttpApi::ListCallerDevices(Caller caller)
