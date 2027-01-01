@@ -30,10 +30,11 @@ The limits and rules that matter here:
   server send requests to internal addresses (SSRF).
 - The keys are checked at registration: `p256dh` must be an uncompressed point on the P-256 curve and
   `auth` 16 bytes.
-- The subscription is stored in three nullable columns of `push_devices`, added to an existing table at
-  startup. `GET /v1/devices` does not return it, and it is not logged, because an endpoint is a secret
-  address. The `device_token` of a browser stays an identifier that the website chooses, so removing a
-  device and `exclude_device_token` work as before.
+- The subscription is stored in three nullable columns of `push_devices`. The server only creates missing
+  tables and never alters an existing one, so the operator adds the columns to an older table by hand.
+  `GET /v1/devices` does not return the subscription, and it is not logged, because an endpoint is a
+  secret address. The `device_token` of a browser stays an identifier that the website chooses, so
+  removing a device and `exclude_device_token` work as before.
 
 ### Cross-origin requests
 
@@ -69,6 +70,8 @@ The limits and rules that matter here:
 - An allowed website that has the user's session token can register and remove devices of the user.
 - A configuration without `vapid.subject` stops the server, so it must be added before the upgrade that
   brings sending.
+- A `push_devices` table from an older version must get the new columns before the upgrade, with the SQL in
+  README.md. Without them, registering, listing and sending to devices fail.
 - Senders whose `data` is between 3585 and 4096 bytes get `400` once the new limit applies, and have to
   shorten their messages. The website and integrations have to follow.
 - A stored subscription is only as secret as the database.

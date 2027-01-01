@@ -194,41 +194,6 @@ TEST_CASE_METHOD(RepositoryFixture, "The repository reads an incomplete subscrip
     CHECK(std::ranges::none_of(devices, [](const PushDevice& device) { return device.Subscription.has_value(); }));
 }
 
-TEST_CASE_METHOD(RepositoryFixture, "CreateTable adds the subscription columns to an older table and keeps its rows", "[database]")
-{
-    // A database of its own, because the other tests need the table of the shared one
-    const drogon::orm::DbClientPtr admin = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
-    const TemporaryDatabase database(admin, "UTC");
-    m_Options.Name = database.Name();
-    const uuids::uuid userId = NewUserId();
-    {
-        const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(BuildConnectionString(m_Options), 1);
-        static_cast<void>(client->execSqlSync(
-            "CREATE TABLE push_devices (identity_id UUID NOT NULL, device_token TEXT NOT NULL, platform TEXT NOT NULL, "
-            "last_seen TIMESTAMPTZ NOT NULL, device_name TEXT NOT NULL DEFAULT 'Unknown', PRIMARY KEY (identity_id, device_token))"));
-        static_cast<void>(client->execSqlSync("INSERT INTO push_devices (identity_id, device_token, platform, last_seen) VALUES ($1::uuid, 'browser', 'chrome', now())", uuids::to_string(userId)));
-        client->closeAll();
-    }
-
-    m_Repository = std::make_unique<PushDeviceRepository>(m_Options, m_Logger);
-    REQUIRE(m_Repository->CreateTable().has_value());
-    REQUIRE(m_Repository->CreateTable().has_value());
-
-    const std::vector<PushDevice> devices = Find(userId);
-    REQUIRE(devices.size() == 1);
-    CHECK(devices.front().DeviceToken == "browser");
-    CHECK(devices.front().Platform == "chrome");
-    CHECK_FALSE(devices.front().Subscription.has_value());
-
-    PushDevice renewed = CreateDevice("browser", "chrome");
-    renewed.Subscription = CreateSubscription("renewed");
-    REQUIRE(Upsert("unknown", userId, renewed) == PushDeviceUpsertResult::Updated);
-    CHECK(Find(userId).front().Subscription == CreateSubscription("renewed"));
-
-    // Before the database is dropped
-    m_Repository.reset();
-}
-
 TEST_CASE_METHOD(RepositoryFixture, "The repository keeps each user's devices apart", "[database]")
 {
     const uuids::uuid alice = NewUserId();
