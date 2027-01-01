@@ -30,7 +30,7 @@ struct Options
         uint16_t Threads = 0; // 0 means one per CPU core
         std::string ApiKey;
         uint32_t MaxPendingSends = 1000;
-        std::vector<std::string> AllowedOrigins; // websites that may call the account endpoints
+        std::vector<std::string> AllowedOrigins; // websites that may call the API from a browser
         bool RegistrationAllowed = false;
         bool EnforceMonthlyCalls = false; // whether the monthly call quota refuses sends; calls are counted either way
     } Server;

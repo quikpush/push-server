@@ -302,8 +302,8 @@ already taken.
 
 Browsers only let a website call the API when its origin is allowed. List the origins in
 `allowed_origins` in the `[server]` section, for example `["https://quikpu.sh"]`; it is
-empty by default. This covers sending messages, listing devices with `GET /v1/devices`,
-reading the usage with `GET /v1/users/me/usage`, reading the Web Push key with `GET /v1/vapid/public-key` and the requests under "Accounts and sessions" and "Tokens", but not registering or removing devices. Allowed websites can read `Retry-After` and the `X-RateLimit` headers. The two OpenAPI files can be read from any website.
+empty by default. This covers sending messages, registering, listing and removing devices with
+`/v1/devices`, reading the usage with `GET /v1/users/me/usage`, reading the Web Push key with `GET /v1/vapid/public-key` and the requests under "Accounts and sessions" and "Tokens". Allowed websites can read `Retry-After` and the `X-RateLimit` headers. The two OpenAPI files can be read from any website.
 
 ## Build
 

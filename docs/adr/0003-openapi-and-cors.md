@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-19.
+Proposed, 2026-12-19. ADR 0009 changes which requests about devices websites can make.
 
 ## Context
 
