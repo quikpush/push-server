@@ -97,6 +97,8 @@ set(PUSHSERVER_FILES
     src/pushserver/push/pushserver.hpp
     src/pushserver/push/serviceaccountjwt.cpp
     src/pushserver/push/serviceaccountjwt.hpp
+    src/pushserver/push/webpushsubscription.cpp
+    src/pushserver/push/webpushsubscription.hpp
     src/pushserver/utils/base64.cpp
     src/pushserver/utils/base64.hpp
     src/pushserver/utils/error.hpp
@@ -151,6 +153,7 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_usagerepository.cpp
     src/tests/test_usertoken.cpp
     src/tests/test_utils.cpp
+    src/tests/test_webpushsubscription.cpp
 )
 
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/src FILES ${PUSHSERVER_FILES} ${PUSHSERVER_TEST_FILES})

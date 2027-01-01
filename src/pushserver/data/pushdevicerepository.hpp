@@ -50,7 +50,8 @@ public:
     PushDeviceRepository& operator=(PushDeviceRepository&&) = delete;
 
     /**
-     * @brief Creates the push_devices table if it does not exist. Blocks, so it is only for startup.
+     * @brief Creates the push_devices table if it does not exist, and adds the columns that an older one lacks. Blocks, so it
+     *        is only for startup.
      * @return An Error when the database cannot be reached within a few seconds or rejects the statement.
      */
     [[nodiscard]] std::expected<void, Error> CreateTable();

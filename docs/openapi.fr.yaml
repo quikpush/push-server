@@ -577,6 +577,9 @@ paths:
         Enregistre l'appareil pour l'utilisateur, ou l'actualise s'il est déjà enregistré. Les applications
         font cet appel à chaque démarrage, ce qui évite aussi l'expiration de l'appareil. Un appareil peut
         être enregistré pour plusieurs utilisateurs. Une clé d'API a besoin du droit d'accès WriteAccount.
+
+        Un navigateur est enregistré avec son abonnement Web Push dans `extra`. L'enregistrer de nouveau
+        remplace l'abonnement.
       security:
         - sessionToken: []
         - apiKey: []
@@ -1415,10 +1418,47 @@ components:
           description: Le nom de l'appareil, jusqu'à 2048 octets en UTF-8, sans caractères de contrôle.
         session_token:
           $ref: "#/components/schemas/BodySessionToken"
+        extra:
+          $ref: "#/components/schemas/WebPushSubscription"
+          description: |
+            Obligatoire pour les plateformes de navigateur (`chrome`, `firefox`, `brave`, `opera`, `edge`, `safari` et `samsung internet`), et ignoré pour les autres. Le serveur n'envoie pas encore de notifications push aux navigateurs.
+
+            Pour un navigateur, `device_token` est un identifiant que le site web choisit, par exemple un UUID aléatoire, et qu'il conserve pour ce navigateur.
       examples:
         - device_token: example-fcm-token
           platform: android
           device_name: Pixel 8
+        - device_token: 3f0c8f4e-6a57-4c1e-9d4b-2f7a1b9c5e10
+          platform: firefox
+          extra:
+            endpoint: https://updates.push.services.mozilla.com/wpush/v2/example
+            expirationTime: null
+            keys:
+              p256dh: BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4
+              auth: BTBZMqHH6r4Tts7J_aSIgg
+
+    WebPushSubscription:
+      type: object
+      description: "Un abonnement Web Push, tel que `PushSubscription.toJSON()` le donne dans le navigateur."
+      required: [endpoint, keys]
+      properties:
+        endpoint:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: "Le point de terminaison push du navigateur : une URL `https` sur `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` ou `*.notify.windows.com`, sans port, informations d'utilisateur ni fragment."
+        expirationTime:
+          description: Ignoré.
+        keys:
+          type: object
+          required: [p256dh, auth]
+          properties:
+            p256dh:
+              type: string
+              description: "La clé publique du navigateur : un point P-256 non compressé de 65 octets, en base64url."
+            auth:
+              type: string
+              description: "Le secret d'authentification du navigateur : 16 octets, en base64url."
 
     RemoveDeviceRequest:
       type: object

@@ -7,6 +7,7 @@
 #include <pushserver/auth/permissions.hpp>
 #include <pushserver/data/token.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/json.hpp>
 #include <pushserver/utils/secret.hpp>
@@ -170,9 +171,10 @@ std::expected<PushData, Error> ReadData(const nlohmann::json& body)
     return data;
 }
 
-} // namespace
-
 constexpr std::array<std::string_view, 12> ACCEPTED_PLATFORMS = { "android", "ios", "windows", "linux", "macos", "chrome", "firefox", "brave", "opera", "edge", "safari", "samsung internet" };
+
+// The platforms that are reached with Web Push
+constexpr std::array<std::string_view, 7> BROWSER_PLATFORMS = { "chrome", "firefox", "brave", "opera", "edge", "safari", "samsung internet" };
 
 std::string ToLowercase(std::string text)
 {
@@ -183,10 +185,15 @@ std::string ToLowercase(std::string text)
 
 bool IsAcceptablePlatform(std::string_view platform)
 {
-    const decltype(ACCEPTED_PLATFORMS)::const_iterator iter = std::find_if(ACCEPTED_PLATFORMS.begin(), ACCEPTED_PLATFORMS.end(), [platform](std::string_view rhs) { return platform == rhs; });
-
-    return iter != ACCEPTED_PLATFORMS.end();
+    return std::ranges::find(ACCEPTED_PLATFORMS, platform) != ACCEPTED_PLATFORMS.end();
 }
+
+bool IsBrowserPlatform(std::string_view platform)
+{
+    return std::ranges::find(BROWSER_PLATFORMS, platform) != BROWSER_PLATFORMS.end();
+}
+
+} // namespace
 
 std::expected<SubscribeRequest, Error> ParseSubscribeRequest(std::string_view body)
 {
@@ -215,7 +222,22 @@ std::expected<SubscribeRequest, Error> ParseSubscribeRequest(std::string_view bo
         return std::unexpected(Error{ fmt::format("platform must be one of: {}", fmt::join(ACCEPTED_PLATFORMS, ", ")) });
     }
 
-    return SubscribeRequest(std::move(device->DeviceName), std::move(device->DeviceToken), std::move(platform), std::move(*sessionToken));
+    std::optional<WebPushSubscription> subscription;
+    if (IsBrowserPlatform(platform))
+    {
+        // A missing "extra" is refused like any other value that is not an object
+        const auto extraIt = json->find("extra");
+        std::expected<WebPushSubscription, Error> parsed = ParseWebPushSubscription(extraIt != json->end() ? *extraIt : nlohmann::json());
+        if (!parsed.has_value())
+        {
+            return std::unexpected(parsed.error());
+        }
+        subscription = std::move(*parsed);
+    }
+
+    SubscribeRequest request(std::move(device->DeviceName), std::move(device->DeviceToken), std::move(platform), std::move(*sessionToken));
+    request.Subscription = std::move(subscription);
+    return request;
 }
 
 std::expected<UnsubscribeRequest, Error> ParseUnsubscribeRequest(std::string_view body)

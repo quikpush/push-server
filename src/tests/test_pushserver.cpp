@@ -6,6 +6,8 @@
 #include <pushserver/net/httpclientpool.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/pushserver.hpp>
+#include <pushserver/push/webpushsubscription.hpp>
+#include <pushserver/utils/base64.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/logger.hpp>
 
@@ -84,28 +86,6 @@ int64_t ToEpochSeconds(std::chrono::system_clock::time_point timePoint)
     return std::chrono::duration_cast<std::chrono::seconds>(timePoint.time_since_epoch()).count();
 }
 
-std::vector<uint8_t> DecodeBase64Url(std::string_view encoded)
-{
-    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-    std::vector<uint8_t> decoded;
-    uint32_t bits = 0;
-    uint32_t bitCount = 0;
-    for (const char character : encoded)
-    {
-        const size_t value = alphabet.find(character);
-        REQUIRE(value != std::string_view::npos);
-        bits = (bits << 6U) | static_cast<uint32_t>(value);
-        bitCount += 6;
-        if (bitCount >= 8)
-        {
-            bitCount -= 8;
-            decoded.push_back(static_cast<uint8_t>((bits >> bitCount) & 0xFFU));
-        }
-    }
-    return decoded;
-}
-
 /**
  * @brief A push server on fakes. It starts without logging in to FCM.
  */
@@ -131,7 +111,7 @@ protected:
 
     [[nodiscard]] SubscribeResult Subscribe(uuids::uuid userId, const std::string& deviceToken, const std::string& platform = "android")
     {
-        return drogon::sync_wait(m_Server->Subscribe(userId, deviceToken, platform, "unknown"));
+        return drogon::sync_wait(m_Server->Subscribe(userId, deviceToken, platform, "unknown", std::nullopt));
     }
 
     [[nodiscard]] UnsubscribeResult Unsubscribe(uuids::uuid userId, const std::string& deviceToken)
@@ -222,6 +202,22 @@ TEST_CASE_METHOD(PushFixture, "Subscribe for a known device stores its new platf
     CHECK(SendAndCollect(AliceId()) == std::vector<std::string>{ PHONE });
 }
 
+TEST_CASE_METHOD(PushFixture, "Subscribe stores a browser's subscription, replaces it and clears it", "[push]")
+{
+    const WebPushSubscription first{ .Endpoint = "https://fcm.googleapis.com/fcm/send/first", .P256dh = "p256dh", .Auth = "auth" };
+    const WebPushSubscription second{ .Endpoint = "https://fcm.googleapis.com/fcm/send/second", .P256dh = "p256dh", .Auth = "auth" };
+
+    for (const std::optional<WebPushSubscription>& subscription : { std::optional(first), std::optional(second), std::optional<WebPushSubscription>() })
+    {
+        CAPTURE(subscription.has_value());
+        REQUIRE(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, PHONE, "chrome", "unknown", subscription)) == SubscribeResult::Subscribed);
+
+        const std::optional<PushDevice> device = m_Store->FindDevice(ALICE_USER_ID, PHONE);
+        REQUIRE(device.has_value());
+        CHECK(device->Subscription == subscription);
+    }
+}
+
 TEST_CASE_METHOD(PushFixture, "Subscribe reports a failed write", "[push]")
 {
     m_Store->SetUpsertFails(true);
@@ -270,7 +266,7 @@ TEST_CASE_METHOD(PushFixture, "Unsubscribe reports a failed delete", "[push]")
 TEST_CASE_METHOD(PushFixture, "Devices registered through one instance are reached by another on the same store", "[push]")
 {
     const std::unique_ptr<PushServer> otherInstance = CreateServer();
-    REQUIRE(drogon::sync_wait(otherInstance->Subscribe(ALICE_USER_ID, PHONE, "android", "unknown")) == SubscribeResult::Subscribed);
+    REQUIRE(drogon::sync_wait(otherInstance->Subscribe(ALICE_USER_ID, PHONE, "android", "unknown", std::nullopt)) == SubscribeResult::Subscribed);
 
     CHECK(SendAndCollect(AliceId()) == std::vector<std::string>{ PHONE });
 
@@ -500,11 +496,11 @@ TEST_CASE_METHOD(PushFixture, "Login sends an RS256 service account JWT that the
     REQUIRE(firstDot != std::string::npos);
     REQUIRE(firstDot < lastDot);
 
-    const nlohmann::json header = nlohmann::json::parse(DecodeBase64Url(std::string_view(jwt).substr(0, firstDot)));
+    const nlohmann::json header = nlohmann::json::parse(DecodeBase64Url(std::string_view(jwt).substr(0, firstDot)).value());
     CHECK(header.at("alg") == "RS256");
     CHECK(header.at("typ") == "JWT");
 
-    const nlohmann::json claims = nlohmann::json::parse(DecodeBase64Url(std::string_view(jwt).substr(firstDot + 1, lastDot - firstDot - 1)));
+    const nlohmann::json claims = nlohmann::json::parse(DecodeBase64Url(std::string_view(jwt).substr(firstDot + 1, lastDot - firstDot - 1)).value());
     CHECK(claims.at("iss") == CLIENT_EMAIL);
     CHECK(claims.at("scope") == "https://www.googleapis.com/auth/firebase.messaging");
     CHECK(claims.at("aud") == "https://oauth2.googleapis.com/token");
@@ -513,7 +509,7 @@ TEST_CASE_METHOD(PushFixture, "Login sends an RS256 service account JWT that the
     CHECK(issuedAt <= after);
     CHECK(claims.at("exp").get<int64_t>() == issuedAt + 3600);
 
-    const std::vector<uint8_t> signature = DecodeBase64Url(std::string_view(jwt).substr(lastDot + 1));
+    const std::vector<uint8_t> signature = DecodeBase64Url(std::string_view(jwt).substr(lastDot + 1)).value();
     const std::string signedText = jwt.substr(0, lastDot);
     CHECK(signature.size() == 256);
     CHECK(SharedSigningKey().Verify(signedText, signature));
@@ -634,7 +630,7 @@ TEST_CASE_METHOD(PushFixture, "Subscribe and send can run in parallel", "[push][
             threads.emplace_back([this, thread]() {
                 for (int i = 0; i < devicesPerThread; ++i)
                 {
-                    static_cast<void>(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, "device-" + std::to_string(thread) + "-" + std::to_string(i), "android", "unknown")));
+                    static_cast<void>(drogon::sync_wait(m_Server->Subscribe(ALICE_USER_ID, "device-" + std::to_string(thread) + "-" + std::to_string(i), "android", "unknown", std::nullopt)));
                 }
             });
         }

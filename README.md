@@ -108,7 +108,8 @@ is malformed, unknown or belongs to another user.
 
 ### Register a device
 
-Called by the app at every start, which also keeps the device from expiring.
+Called by the app at every start, or by the website at every visit, which also keeps the device from
+expiring.
 
 ```
 PUT /v1/devices
@@ -122,6 +123,33 @@ Authorization: Bearer <session token or API key>
 lowercase. `device_name` is optional and defaults to `Unknown`.
 The session token can also be sent in the body as `session_token`; the header wins when both are
 there. An API key is accepted in the header only. The answer is `204`.
+
+A browser, which is one of `chrome`, `firefox`, `brave`, `opera`, `edge`, `safari` or
+`samsung internet`, also needs `extra`, its Web Push subscription as
+`PushSubscription.toJSON()` gives it. Its `device_token` is an identifier that the website
+chooses, such as a random UUID, and keeps for that browser.
+
+```
+{
+  "device_token": "<identifier of this browser>",
+  "platform": "firefox",
+  "extra": {
+    "endpoint": "https://updates.push.services.mozilla.com/wpush/v2/...",
+    "expirationTime": null,
+    "keys": { "p256dh": "<base64url>", "auth": "<base64url>" }
+  }
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `extra.endpoint` | An `https` URL of at most 2048 characters on `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` or `*.notify.windows.com`, without a port, user information or fragment. |
+| `extra.keys.p256dh` | The browser's public key: an uncompressed P-256 point of 65 bytes, in base64url. |
+| `extra.keys.auth` | The authentication secret: 16 bytes, in base64url. |
+
+A browser without a valid subscription is refused with `400`. `expirationTime` is ignored, and
+so is `extra` for the other platforms. Registering again replaces the subscription, and
+`GET /v1/devices` does not return it. The server does not send pushes to browsers yet.
 
 ### Remove a device
 

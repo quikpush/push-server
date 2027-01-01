@@ -570,6 +570,9 @@ paths:
         Registers the device for the user, or refreshes it when it is already registered. Apps call this at
         every start, which also keeps the device from expiring. A device can be registered for several
         users. An API key needs the WriteAccount permission.
+
+        A browser is registered with its Web Push subscription in `extra`. Registering it again replaces
+        the subscription.
       security:
         - sessionToken: []
         - apiKey: []
@@ -1406,10 +1409,47 @@ components:
           description: The name of the device, up to 2048 bytes in UTF-8, without control characters.
         session_token:
           $ref: "#/components/schemas/BodySessionToken"
+        extra:
+          $ref: "#/components/schemas/WebPushSubscription"
+          description: |
+            Required for the browser platforms (`chrome`, `firefox`, `brave`, `opera`, `edge`, `safari` and `samsung internet`), and ignored for the others. The server does not send pushes to browsers yet.
+
+            For a browser, `device_token` is an identifier that the website chooses, such as a random UUID, and keeps for that browser.
       examples:
         - device_token: example-fcm-token
           platform: android
           device_name: Pixel 8
+        - device_token: 3f0c8f4e-6a57-4c1e-9d4b-2f7a1b9c5e10
+          platform: firefox
+          extra:
+            endpoint: https://updates.push.services.mozilla.com/wpush/v2/example
+            expirationTime: null
+            keys:
+              p256dh: BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4
+              auth: BTBZMqHH6r4Tts7J_aSIgg
+
+    WebPushSubscription:
+      type: object
+      description: "A Web Push subscription, as `PushSubscription.toJSON()` gives it in the browser."
+      required: [endpoint, keys]
+      properties:
+        endpoint:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: "The push endpoint of the browser: an `https` URL on `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` or `*.notify.windows.com`, without a port, user information or fragment."
+        expirationTime:
+          description: Ignored.
+        keys:
+          type: object
+          required: [p256dh, auth]
+          properties:
+            p256dh:
+              type: string
+              description: "The public key of the browser: an uncompressed P-256 point of 65 bytes, in base64url."
+            auth:
+              type: string
+              description: "The authentication secret of the browser: 16 bytes, in base64url."
 
     RemoveDeviceRequest:
       type: object

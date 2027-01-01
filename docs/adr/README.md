@@ -16,3 +16,4 @@ Each ADR has these sections: Status, Context, Decision, Consequences.
 | [0006](0006-plans-limits-and-usage.md) | Plans, limits and usage | Proposed |
 | [0007](0007-optional-monthly-call-limit.md) | Optional monthly call limit | Proposed |
 | [0008](0008-send-to-caller.md) | Send to the caller's own devices | Proposed |
+| [0009](0009-web-push.md) | Web Push delivery to browsers | Proposed |
