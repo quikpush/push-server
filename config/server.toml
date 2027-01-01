@@ -50,10 +50,18 @@ fcm_private_key = "/etc/quikpush/fcm-key.pem"
 device_expiry_days = 30
 
 [vapid]
-# The key pair for Web Push. Both keys are required. GET /v1/vapid/public-key gives the public key to anyone; keep the
-# private key secret.
+# The key pair for Web Push (RFC 8292), both in base64url: the private key is the 32 bytes of a P-256 private key, the
+# public key the 65 bytes of its uncompressed point. GET /v1/vapid/public-key gives the public key to anyone; keep the
+# private key secret. Changing the keys ends every browser's subscription. To generate a pair:
+#   openssl ecparam -name prime256v1 -genkey -noout -out vapid.pem
+#   openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | openssl base64 -A | tr '+/' '-_' | tr -d '='
+#   openssl ec -in vapid.pem -pubout -outform DER | tail -c 65 | openssl base64 -A | tr '+/' '-_' | tr -d '='
+# The second command prints the private key and the third the public key. Then delete vapid.pem.
 public_key = "replace-this-with-the-public-key"
 private_key = "replace-this-with-the-private-key"
+
+# Where a push service can reach you about your pushes: a mailto: or https:// address. Required.
+subject = "mailto:admin@example.com"
 
 [database]
 # Postgres. The database must exist; the server creates its table.

@@ -70,8 +70,9 @@ struct Options
 
     struct VapidConfig
     {
-        std::string PublicKey;
-        std::string PrivateKey;
+        std::string PublicKey;  // unpadded base64url of the uncompressed point, as a browser takes it
+        std::string PrivateKey; // base64url of the 32 bytes
+        std::string Subject;    // a mailto: or https:// address at which a push service can reach the operator
     } Vapid;
 };
 

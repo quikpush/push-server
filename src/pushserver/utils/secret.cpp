@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -20,6 +22,11 @@ void SecureZero(std::string& secret)
 {
     OPENSSL_cleanse(secret.data(), secret.size());
     secret.clear();
+}
+
+void SecureZero(std::span<uint8_t> secret)
+{
+    OPENSSL_cleanse(secret.data(), secret.size());
 }
 
 bool SecretsEqual(std::string_view left, std::string_view right)

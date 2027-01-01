@@ -5,8 +5,11 @@
 #include <pushserver/options.hpp>
 
 #include <pushserver/net/url.hpp>
+#include <pushserver/push/p256.hpp>
+#include <pushserver/utils/base64.hpp>
 #include <pushserver/utils/error.hpp>
 #include <pushserver/utils/logger.hpp>
+#include <pushserver/utils/secret.hpp>
 
 #include <fmt/format.h>
 #include <toml.hpp>
@@ -22,7 +25,9 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -37,6 +42,7 @@ constexpr uint16_t MAX_THREADS = 1024;
 constexpr uint32_t MAX_PENDING_SENDS_LIMIT = 100000;
 constexpr uint32_t MAX_DEVICE_EXPIRY_DAYS = 3650;
 constexpr uint16_t MAX_DATABASE_CONNECTIONS = 100;
+constexpr size_t MAX_VAPID_SUBJECT_LENGTH = 512; // it goes into every token, which is a request header
 
 /**
  * @brief Reads typed values from a TOML document and keeps the first error.
@@ -354,6 +360,50 @@ void ReadLogOptions(const toml::value& data, Options::LogConfig& options, Failur
     }
 }
 
+bool IsVapidSubject(std::string_view subject)
+{
+    constexpr std::string_view mail = "mailto:";
+    constexpr std::string_view web = "https://";
+    const bool hasAddress = (subject.starts_with(mail) && subject.size() > mail.size()) || (subject.starts_with(web) && subject.size() > web.size());
+    return hasAddress && subject.size() <= MAX_VAPID_SUBJECT_LENGTH && std::ranges::all_of(subject, [](char character) { return character > ' ' && character <= '~'; });
+}
+
+/**
+ * @brief Checks that the two keys are a pair, or every push would be refused only when it is sent, and writes the public
+ *        key the way browsers take it.
+ */
+void CheckVapidKeys(Options::VapidConfig& options, FailureHolder& holder)
+{
+    std::optional<std::vector<uint8_t>> scalar = DecodeBase64Url(options.PrivateKey);
+    std::expected<EvpKey, Error> privateKey = LoadP256PrivateKey(scalar.has_value() ? std::span<const uint8_t>(*scalar) : std::span<const uint8_t>());
+    if (scalar.has_value())
+    {
+        SecureZero(*scalar);
+    }
+
+    if (!privateKey.has_value())
+    {
+        holder.Fail("vapid.private_key must be a P-256 private key: 32 bytes in base64url");
+        return;
+    }
+
+    const std::optional<std::vector<uint8_t>> point = DecodeBase64Url(options.PublicKey);
+    if (!point.has_value() || !LoadP256PublicKey(*point).has_value())
+    {
+        holder.Fail("vapid.public_key must be a P-256 public key: the uncompressed point of 65 bytes in base64url");
+        return;
+    }
+
+    const std::expected<P256PublicKey, Error> derived = GetP256PublicKey(privateKey->get());
+    if (!derived.has_value() || !std::ranges::equal(*derived, *point))
+    {
+        holder.Fail("vapid.public_key does not belong to vapid.private_key");
+        return;
+    }
+
+    options.PublicKey = EncodeBase64Url(*derived);
+}
+
 void ReadVapidOptions(const toml::value& data, Options::VapidConfig& options, FailureHolder& holder)
 {
     constexpr const char* category = "vapid";
@@ -364,6 +414,7 @@ void ReadVapidOptions(const toml::value& data, Options::VapidConfig& options, Fa
 
         ReadTomlValue(vapid, "public_key", options.PublicKey, category, holder);
         ReadTomlValue(vapid, "private_key", options.PrivateKey, category, holder);
+        ReadTomlValue(vapid, "subject", options.Subject, category, holder);
     }
 
     if (options.PublicKey.empty())
@@ -373,6 +424,14 @@ void ReadVapidOptions(const toml::value& data, Options::VapidConfig& options, Fa
     else if (options.PrivateKey.empty())
     {
         holder.Fail("vapid.private_key must not be empty");
+    }
+    else if (!IsVapidSubject(options.Subject))
+    {
+        holder.Fail("vapid.subject must be a mailto: or https:// address of at most 512 visible ASCII characters");
+    }
+    else
+    {
+        CheckVapidKeys(options, holder);
     }
 }
 

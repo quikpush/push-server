@@ -4,6 +4,10 @@
 
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -14,6 +18,28 @@ namespace QuikPush
  * @brief Overwrites a secret in a way the compiler cannot remove, then empties the string.
  */
 void SecureZero(std::string& secret);
+
+/**
+ * @brief Overwrites secret bytes in a way the compiler cannot remove.
+ */
+void SecureZero(std::span<uint8_t> secret);
+
+/**
+ * @brief A secret of a fixed size, such as a key, which is overwritten when it goes out of scope.
+ */
+template <size_t Size>
+struct SecretBytes final
+{
+    SecretBytes() = default;
+    ~SecretBytes() { SecureZero(Bytes); }
+
+    SecretBytes(const SecretBytes&) = delete;
+    SecretBytes& operator=(const SecretBytes&) = delete;
+    SecretBytes(SecretBytes&&) = delete;
+    SecretBytes& operator=(SecretBytes&&) = delete;
+
+    std::array<uint8_t, Size> Bytes{};
+};
 
 /**
  * @brief Compares two secrets in a time that does not depend on where, or whether, they differ.

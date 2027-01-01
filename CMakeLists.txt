@@ -93,10 +93,16 @@ set(PUSHSERVER_FILES
     src/pushserver/push/httpfcmtransport.cpp
     src/pushserver/push/httpfcmtransport.hpp
     src/pushserver/push/ifcmtransport.hpp
+    src/pushserver/push/p256.cpp
+    src/pushserver/push/p256.hpp
     src/pushserver/push/pushserver.cpp
     src/pushserver/push/pushserver.hpp
     src/pushserver/push/serviceaccountjwt.cpp
     src/pushserver/push/serviceaccountjwt.hpp
+    src/pushserver/push/vapidsigner.cpp
+    src/pushserver/push/vapidsigner.hpp
+    src/pushserver/push/webpushencryption.cpp
+    src/pushserver/push/webpushencryption.hpp
     src/pushserver/push/webpushsubscription.cpp
     src/pushserver/push/webpushsubscription.hpp
     src/pushserver/utils/base64.cpp
@@ -142,6 +148,7 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_openapidocuments.cpp
     src/tests/test_openapirenderer.cpp
     src/tests/test_options.cpp
+    src/tests/test_p256.cpp
     src/tests/test_planlimits.cpp
     src/tests/test_pushdevicerepository.cpp
     src/tests/test_pushserver.cpp
@@ -153,6 +160,8 @@ set(PUSHSERVER_TEST_FILES
     src/tests/test_usagerepository.cpp
     src/tests/test_usertoken.cpp
     src/tests/test_utils.cpp
+    src/tests/test_vapidsigner.cpp
+    src/tests/test_webpushencryption.cpp
     src/tests/test_webpushsubscription.cpp
 )
 
