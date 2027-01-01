@@ -99,24 +99,19 @@ std::expected<void, Error> PushDeviceRepository::CreateTable()
         "platform TEXT NOT NULL, "
         "last_seen TIMESTAMPTZ NOT NULL, "
         "device_name TEXT NOT NULL DEFAULT 'Unknown', "
+        "web_push_endpoint TEXT, "
+        "web_push_p256dh TEXT, "
+        "web_push_auth TEXT, "
         "PRIMARY KEY (identity_id, device_token))";
-
-    // Added after the table, so a table from an older version has to get them too
-    const std::string addColumnsSql =
-        "ALTER TABLE push_devices "
-        "ADD COLUMN IF NOT EXISTS web_push_endpoint TEXT, "
-        "ADD COLUMN IF NOT EXISTS web_push_p256dh TEXT, "
-        "ADD COLUMN IF NOT EXISTS web_push_auth TEXT";
 
     try
     {
         static_cast<void>(m_Client->execSqlSync(createSql));
-        static_cast<void>(m_Client->execSqlSync(addColumnsSql));
         return {};
     }
     catch (const drogon::orm::DrogonDbException& e)
     {
-        return std::unexpected(Error{ fmt::format("could not create or update the push_devices table: {}", e.base().what()) });
+        return std::unexpected(Error{ fmt::format("could not create the push_devices table: {}", e.base().what()) });
     }
 }
 

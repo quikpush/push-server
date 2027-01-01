@@ -33,6 +33,20 @@ pushserver --config server.toml
 Without `--config` it reads `/etc/quikpush/server.toml`, or `C:\.quikpush\server.toml`
 on Windows.
 
+### Upgrading the database
+
+The server creates missing tables at startup but never changes an existing one. Run these changes
+by hand, before starting the new version.
+
+A `push_devices` table from before Web Push needs the columns for the subscription of a browser:
+
+```sql
+ALTER TABLE push_devices
+    ADD COLUMN web_push_endpoint TEXT,
+    ADD COLUMN web_push_p256dh TEXT,
+    ADD COLUMN web_push_auth TEXT;
+```
+
 ### VAPID keys
 
 A push service knows the server by its VAPID key pair (RFC 8292). Both keys are in base64url:
