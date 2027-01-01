@@ -675,8 +675,7 @@ paths:
       summary: Envoyer une notification push à tous vos appareils
       description: |
         Envoie à tous les appareils de l'appelant, c'est-à-dire l'utilisateur à qui appartient la session ou la
-        clé d'API. Une clé d'API a besoin du droit d'accès SendMessages. L'envoi se fait seulement aux
-        appareils Android; les appareils iOS sont ignorés.
+        clé d'API. Une clé d'API a besoin du droit d'accès SendMessages.
 
         Le champ `to` est réservé à l'envoi à d'autres utilisateurs, qui n'est pas encore possible. Un corps
         qui le contient est refusé avec `400`, quelle que soit sa valeur.
@@ -1406,8 +1405,8 @@ components:
           $ref: "#/components/schemas/DeviceToken"
         platform:
           type: string
-          enum: [android, ios]
-          description: Les appareils iOS peuvent s'enregistrer, mais rien ne leur est encore envoyé.
+          enum: [android, ios, windows, linux, macos, chrome, firefox, brave, opera, edge, safari, samsung internet]
+          description: La plateforme de l'appareil. La casse est ignorée, et la valeur est enregistrée en minuscules.
         device_name:
           type: string
           minLength: 1
@@ -1447,7 +1446,7 @@ components:
           description: Le dernier enregistrement de l'appareil, en millisecondes depuis le 1970-01-01 UTC.
         platform:
           type: string
-          enum: [android, ios]
+          enum: [android, ios, windows, linux, macos, chrome, firefox, brave, opera, edge, safari, samsung internet]
 
     DeviceList:
       type: object
@@ -1637,7 +1636,7 @@ components:
         skipped:
           type: integer
           minimum: 0
-          description: L'appareil utilise une plateforme vers laquelle rien n'est encore envoyé (iOS).
+          description: L'appareil utilise une plateforme vers laquelle rien n'est encore envoyé (toute autre qu'Android).
       examples:
         - sent: 1
           failed: 0

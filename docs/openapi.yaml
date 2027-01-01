@@ -668,7 +668,7 @@ paths:
       summary: Send a push to all of your devices
       description: |
         Sends to all devices of the caller, who is the owner of the session or API key. An API key needs the
-        SendMessages permission. Only Android devices are sent to; iOS devices are skipped.
+        SendMessages permission.
 
         The field `to` is reserved for sending to other users, which is not possible yet. A body that contains
         it is refused with `400`, whatever its value.
@@ -1396,8 +1396,8 @@ components:
           $ref: "#/components/schemas/DeviceToken"
         platform:
           type: string
-          enum: [android, ios]
-          description: iOS devices can register but are not sent to yet.
+          enum: [android, ios, windows, linux, macos, chrome, firefox, brave, opera, edge, safari, samsung internet]
+          description: The platform of the device. Case is ignored, and it is stored in lowercase.
         device_name:
           type: string
           minLength: 1
@@ -1437,7 +1437,7 @@ components:
           description: When the device last registered, in milliseconds since 1970-01-01 UTC.
         platform:
           type: string
-          enum: [android, ios]
+          enum: [android, ios, windows, linux, macos, chrome, firefox, brave, opera, edge, safari, samsung internet]
 
     DeviceList:
       type: object
@@ -1627,7 +1627,7 @@ components:
         skipped:
           type: integer
           minimum: 0
-          description: The device is on a platform that is not sent to yet (iOS).
+          description: The device is on a platform that is not sent to yet (any other than Android).
       examples:
         - sent: 1
           failed: 0

@@ -394,6 +394,15 @@ TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores the iOS platform", 
     CHECK(device->Platform == "ios");
 }
 
+TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores a mixed-case platform in lowercase", "[http]")
+{
+    CHECK(Subscribe(R"({"device_token":"fcm-token-phone","platform":"Android"})", ALICE_TOKEN)->getStatusCode() == drogon::k204NoContent);
+
+    const std::optional<PushDevice> device = m_Store->FindDevice(m_AliceId, PHONE);
+    REQUIRE(device.has_value());
+    CHECK(device->Platform == "android");
+}
+
 TEST_CASE_METHOD(HttpApiExtendedFixture, "PUT devices stores the device name", "[http]")
 {
     CHECK(Subscribe(R"({"device_token":"fcm-token-phone","platform":"android","device_name":"Pixel 8"})", ALICE_TOKEN)->getStatusCode() == drogon::k204NoContent);

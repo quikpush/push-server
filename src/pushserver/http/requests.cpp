@@ -12,10 +12,12 @@
 #include <pushserver/utils/secret.hpp>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstddef>
@@ -170,6 +172,22 @@ std::expected<PushData, Error> ReadData(const nlohmann::json& body)
 
 } // namespace
 
+constexpr std::array<std::string_view, 12> ACCEPTED_PLATFORMS = { "android", "ios", "windows", "linux", "macos", "chrome", "firefox", "brave", "opera", "edge", "safari", "samsung internet" };
+
+std::string ToLowercase(std::string text)
+{
+    // std::tolower is undefined for a negative char, which UTF-8 text can contain
+    std::ranges::transform(text, text.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    return text;
+}
+
+bool IsAcceptablePlatform(std::string_view platform)
+{
+    const decltype(ACCEPTED_PLATFORMS)::const_iterator iter = std::find_if(ACCEPTED_PLATFORMS.begin(), ACCEPTED_PLATFORMS.end(), [platform](std::string_view rhs) { return platform == rhs; });
+
+    return iter != ACCEPTED_PLATFORMS.end();
+}
+
 std::expected<SubscribeRequest, Error> ParseSubscribeRequest(std::string_view body)
 {
     const std::expected<nlohmann::json, Error> json = ParseJsonObject(body);
@@ -191,12 +209,13 @@ std::expected<SubscribeRequest, Error> ParseSubscribeRequest(std::string_view bo
     }
 
     const auto platformIt = json->find("platform");
-    if (platformIt == json->end() || (*platformIt != "android" && *platformIt != "ios"))
+    std::string platform = platformIt != json->end() && platformIt->is_string() ? ToLowercase(platformIt->get<std::string>()) : std::string();
+    if (!IsAcceptablePlatform(platform))
     {
-        return std::unexpected(Error{ "platform must be \"android\" or \"ios\"" });
+        return std::unexpected(Error{ fmt::format("platform must be one of: {}", fmt::join(ACCEPTED_PLATFORMS, ", ")) });
     }
 
-    return SubscribeRequest(std::move(device->DeviceName), std::move(device->DeviceToken), platformIt->get<std::string>(), std::move(*sessionToken));
+    return SubscribeRequest(std::move(device->DeviceName), std::move(device->DeviceToken), std::move(platform), std::move(*sessionToken));
 }
 
 std::expected<UnsubscribeRequest, Error> ParseUnsubscribeRequest(std::string_view body)
