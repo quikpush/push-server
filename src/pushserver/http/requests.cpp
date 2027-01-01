@@ -27,6 +27,7 @@
 #include <expected>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -172,10 +173,14 @@ std::expected<PushData, Error> ReadData(const nlohmann::json& body)
     return data;
 }
 
+// The browsers come last, because BROWSER_PLATFORMS is the end of this list: add a browser at the end, and any other
+// platform before "chrome"
 constexpr std::array<std::string_view, 12> ACCEPTED_PLATFORMS = { "android", "ios", "windows", "linux", "macos", "chrome", "firefox", "brave", "opera", "edge", "safari", "samsung internet" };
 
 // The platforms that are reached with Web Push
-constexpr std::array<std::string_view, 7> BROWSER_PLATFORMS = { "chrome", "firefox", "brave", "opera", "edge", "safari", "samsung internet" };
+constexpr size_t FIRST_BROWSER_PLATFORM = 5;
+constexpr std::span<const std::string_view> BROWSER_PLATFORMS = std::span(ACCEPTED_PLATFORMS).subspan(FIRST_BROWSER_PLATFORM);
+static_assert(BROWSER_PLATFORMS.front() == "chrome", "FIRST_BROWSER_PLATFORM must be the index of the first browser");
 
 std::string ToLowercase(std::string text)
 {
