@@ -92,7 +92,10 @@ set(PUSHSERVER_FILES
     src/pushserver/push/devicetokenhash.hpp
     src/pushserver/push/httpfcmtransport.cpp
     src/pushserver/push/httpfcmtransport.hpp
+    src/pushserver/push/httpwebpushtransport.cpp
+    src/pushserver/push/httpwebpushtransport.hpp
     src/pushserver/push/ifcmtransport.hpp
+    src/pushserver/push/iwebpushtransport.hpp
     src/pushserver/push/p256.cpp
     src/pushserver/push/p256.hpp
     src/pushserver/push/pushserver.cpp
@@ -132,12 +135,16 @@ set(PUSHSERVER_TEST_FILES
     src/tests/support/faketokenstore.hpp
     src/tests/support/fakeusagestore.cpp
     src/tests/support/fakeusagestore.hpp
+    src/tests/support/fakewebpushtransport.cpp
+    src/tests/support/fakewebpushtransport.hpp
     src/tests/support/gate.cpp
     src/tests/support/gate.hpp
     src/tests/support/signingkey.cpp
     src/tests/support/signingkey.hpp
     src/tests/support/testdatabase.cpp
     src/tests/support/testdatabase.hpp
+    src/tests/support/webpushkeys.cpp
+    src/tests/support/webpushkeys.hpp
     src/tests/test_devicetokenhash.cpp
     src/tests/test_httpapi.cpp
     src/tests/test_httpapi_auth.cpp

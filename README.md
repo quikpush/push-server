@@ -1,12 +1,12 @@
 # QuikPush Push Server
 
 The core push server for QuikPush. Apps register their devices with it, and push
-messages are sent as JSON to all devices of a user. Delivery goes through Firebase
-Cloud Messaging (FCM). Accounts and sessions are held by [Ory Kratos](https://www.ory.sh/kratos/).
+messages are sent as JSON to all devices of a user. Android devices are reached through
+Firebase Cloud Messaging (FCM), and browsers with Web Push. Accounts and sessions are held by [Ory Kratos](https://www.ory.sh/kratos/).
 
 ## Status
 
-Early development. Pushes are sent to Android devices. The API may still change.
+Early development. Pushes are sent to Android devices and to browsers; iOS and desktop devices can register but get nothing yet. The API may still change.
 
 ## Run
 
@@ -167,7 +167,7 @@ chooses, such as a random UUID, and keeps for that browser.
 
 A browser without a valid subscription is refused with `400`. `expirationTime` is ignored, and
 so is `extra` for the other platforms. Registering again replaces the subscription, and
-`GET /v1/devices` does not return it. The server does not send pushes to browsers yet.
+`GET /v1/devices` does not return it.
 
 ### Remove a device
 
@@ -189,21 +189,28 @@ would use a key that has only SendMessages: `Authorization: Bearer qkp_...`.
 POST /v1/messages
 Authorization: Bearer <session token or API key>
 
-{"data": {"type": "new_mail"}, "exclude_device_token": "<FCM token>", "wait": false}
+{"data": {"type": "new_mail"}, "exclude_device_token": "<device token>", "wait": false}
 ```
 
 | Field | Meaning |
 |-------|---------|
-| `data` | Required. Strings for the app, up to 4096 bytes in all. FCM reserves the keys `from`, `message_type`, `google.*` and `gcm.*`. |
-| `exclude_device_token` | Optional. A device that gets no push, such as the one that made the change. |
+| `data` | Required. Strings for the app, at most 3584 bytes, counted as one JSON object such as `{"type":"new_mail"}`, so quotes, braces and escapes count too. FCM reserves the keys `from`, `message_type`, `google.*` and `gcm.*`. |
+| `exclude_device_token` | Optional. A device that gets no push, such as the one that made the change. For a browser it is the identifier it registered with. |
 | `wait` | Optional. `false` answers `202` right away. `true` answers `200` after sending, with the number of devices in each state: `{"sent": 1, "failed": 0, "removed": 0, "skipped": 0}`. |
 
 The field `to` is reserved for sending to other users, which is not possible yet. A body that
 contains it, whatever its value, is refused with `400`, so that a message meant for somebody else
 does not go to the caller's own devices. Other unknown fields are ignored.
 
-A failed device keeps its registration. A removed one had expired or is no longer known
-to FCM. A skipped one is on a platform other than Android.
+A sent device is one whose message FCM or the browser's push service accepted. A failed device
+keeps its registration. A removed one had expired, or FCM or its push service no longer knows it
+(`404` or `410` for a browser). A skipped one is on iOS or a desktop platform, which is not sent to
+yet, or is a browser that registered without a subscription.
+
+A browser gets the message encrypted for it alone (RFC 8291), and its service worker reads it as
+the `data` object: `event.data.json()`. The push service keeps it for up to 28 days while the
+browser is offline. The server therefore needs outgoing HTTPS to the push services listed under
+[Register a device](#register-a-device) as well as to FCM.
 
 ### Get the Web Push key
 
@@ -212,7 +219,7 @@ GET /v1/vapid/public-key
 ```
 
 The answer is `200` with the VAPID public key from the configuration: `{"public_key": "..."}`. A
-browser needs it to subscribe to Web Push. No token is needed. The server does not send pushes to browsers yet.
+browser needs it to subscribe to Web Push. No token is needed.
 
 ### Plans and limits
 
@@ -228,7 +235,7 @@ Every user has a plan, and all keys and sessions of the user share its limits:
 Minutes, days and months are calendar ones in UTC. A call is every request that authenticated,
 whatever it is answered with afterwards, except one that a call limit refused. A message is a
 valid send that was accepted; it counts once, however many devices it reaches and whether or
-not FCM delivers it. Login, register, `/health`, `GET /v1/vapid/public-key` and the OpenAPI files are not counted.
+not it is delivered. Login, register, `/health`, `GET /v1/vapid/public-key` and the OpenAPI files are not counted.
 
 The per-minute limit blocks every authenticated endpoint. The other limits block only sending,
 so the other endpoints still work, and their calls are still counted. The monthly call limit

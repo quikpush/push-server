@@ -16,7 +16,7 @@ namespace QuikPush
  * first 8 hex characters of the token's SHA-256: stable, so log lines about one device can be correlated, but it
  * reveals nothing of the token.
  *
- * @param deviceToken The FCM or APNs device token.
+ * @param deviceToken The FCM or APNs device token, or the identifier of a browser.
  * @return 8 lowercase hex characters, or an empty string when hashing fails.
  */
 [[nodiscard]] std::string HashDeviceToken(const std::string& deviceToken);

@@ -32,7 +32,9 @@
 #include <tests/support/fakesessionvalidator.hpp>
 #include <tests/support/faketokenstore.hpp>
 #include <tests/support/fakeusagestore.hpp>
+#include <tests/support/fakewebpushtransport.hpp>
 #include <tests/support/signingkey.hpp>
+#include <tests/support/webpushkeys.hpp>
 #include <trantor/net/EventLoop.h>
 #include <trantor/net/EventLoopThreadPool.h>
 
@@ -356,7 +358,7 @@ private:
         options.ProjectId = "quikpush-test";
         options.ClientEmail = "push@example.com";
         options.FcmPrivateKeyPath = SharedSigningKey().Path();
-        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
+        return std::make_shared<PushServer>(options, m_Transport, std::make_shared<FakeWebPushTransport>(), CreateTestVapidSigner(), std::make_shared<FakeSessionValidator>(), m_Store, m_Logger);
     }
 };
 

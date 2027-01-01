@@ -4,6 +4,7 @@
 
 #include <pushserver/data/token.hpp>
 #include <pushserver/http/requests.hpp>
+#include <pushserver/push/pushserver.hpp>
 #include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 
@@ -185,10 +186,71 @@ TEST_CASE("ParseSendRequest rejects invalid fields and data FCM would refuse", "
         CAPTURE(body);
         CHECK_FALSE(ParseSendRequest(body).has_value());
     }
+}
 
-    const std::string largest(4095, 'x');
-    CHECK(ParseSendRequest(R"({"data":{"a":")" + largest + R"("}})").has_value());
-    CHECK_FALSE(ParseSendRequest(R"({"data":{"a":")" + largest + R"(x"}})").has_value());
+namespace
+{
+
+/**
+ * @brief Whether a send with this data is accepted; the data is given to the parser as the JSON that it is measured as.
+ */
+bool IsAccepted(const PushData& data)
+{
+    return ParseSendRequest(R"({"data":)" + SerializePushData(data) + "}").has_value();
+}
+
+} // namespace
+
+TEST_CASE("ParseSendRequest limits data to 3584 bytes of JSON", "[http]")
+{
+    // {"a":""} takes 8 bytes
+    const std::string largest(3576, 'x');
+    CHECK(SerializePushData({ { "a", largest } }).size() == 3584);
+    CHECK(IsAccepted({ { "a", largest } }));
+    CHECK_FALSE(IsAccepted({ { "a", largest + "x" } }));
+
+    const std::expected<SendRequest, Error> tooLarge = ParseSendRequest(R"({"data":{"a":")" + largest + R"(x"}})");
+    REQUIRE_FALSE(tooLarge.has_value());
+    CHECK(tooLarge.error().Message == "data must not be larger than 3584 bytes, counted as a JSON object");
+
+    // Whitespace of the request is not counted
+    CHECK(ParseSendRequest("{ \"data\" : { \"a\" : \"" + largest + "\" } }").has_value());
+}
+
+TEST_CASE("The size limit of data counts escapes", "[http]")
+{
+    // A quote is written as two bytes
+    const std::string rest(3574, 'x');
+    CHECK(IsAccepted({ { "a", rest + "\"" } }));
+    CHECK_FALSE(IsAccepted({ { "a", rest + "x\"" } }));
+}
+
+TEST_CASE("The size limit of data counts what surrounds keys and values", "[http]")
+{
+    // 357 members like "k100":"" and their commas take 3570 bytes; ,"z":"" and the braces take 8
+    PushData data;
+    for (int number = 100; number < 457; ++number)
+    {
+        data.emplace("k" + std::to_string(number), "");
+    }
+    data.emplace("z", std::string(6, 'x'));
+    CHECK(SerializePushData(data).size() == 3584);
+    CHECK(IsAccepted(data));
+
+    data.at("z") += "x";
+    CHECK_FALSE(IsAccepted(data));
+}
+
+TEST_CASE("The size limit of data counts the bytes of UTF-8", "[http]")
+{
+    std::string accented; // 1788 characters of two bytes each
+    for (int i = 0; i < 1788; ++i)
+    {
+        accented += "\xC3\xA9";
+    }
+    CHECK(SerializePushData({ { "a", accented } }).size() == 3584);
+    CHECK(IsAccepted({ { "a", accented } }));
+    CHECK_FALSE(IsAccepted({ { "a", accented + "x" } }));
 }
 
 TEST_CASE("ParseSendRequest rejects the reserved field to whatever its value", "[http]")

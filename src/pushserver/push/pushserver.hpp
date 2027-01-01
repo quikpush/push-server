@@ -8,6 +8,8 @@
 #include <pushserver/data/ipushdevicestore.hpp>
 #include <pushserver/options.hpp>
 #include <pushserver/push/ifcmtransport.hpp>
+#include <pushserver/push/iwebpushtransport.hpp>
+#include <pushserver/push/vapidsigner.hpp>
 #include <pushserver/push/webpushsubscription.hpp>
 #include <pushserver/utils/error.hpp>
 
@@ -32,6 +34,12 @@ class Logger;
  * @brief The custom key/value pairs a push carries to the app.
  */
 using PushData = std::map<std::string, std::string>;
+
+/**
+ * @brief The data as one JSON object, which is what a browser receives. The size limit of data is counted on it.
+ * @param data Keys and values in UTF-8.
+ */
+[[nodiscard]] std::string SerializePushData(const PushData& data);
 
 /**
  * @brief The outcome of PushServer::Subscribe.
@@ -59,14 +67,15 @@ enum class UnsubscribeResult : uint8_t
  */
 struct SendSummary
 {
-    uint32_t Sent = 0;    // FCM accepted the message
-    uint32_t Failed = 0;  // network, login or FCM error; the device is kept and a later send may work
-    uint32_t Removed = 0; // expired, or FCM no longer knows the device token
-    uint32_t Skipped = 0; // on a platform the server cannot send to yet
+    uint32_t Sent = 0;    // FCM or the browser's push service accepted the message
+    uint32_t Failed = 0;  // network, login or push service error; the device is kept and a later send may work
+    uint32_t Removed = 0; // expired, or FCM or the push service no longer knows the device
+    uint32_t Skipped = 0; // neither Android nor a browser with a subscription, which the server cannot send to yet
 };
 
 /**
- * @brief Registers devices for users and sends pushes to them through FCM. Thread-safe.
+ * @brief Registers devices for users and sends pushes to them, to Android devices through FCM and to browsers with Web
+ *        Push. Thread-safe.
  *
  * It must stay alive until every returned task has finished.
  */
@@ -77,16 +86,18 @@ public:
      * @brief Creates the server without logging in to FCM. A send that gets a 401 logs in by itself.
      * @param options The push settings; they are copied.
      * @param transport Carries the OAuth and FCM HTTP calls.
+     * @param webPushTransport Carries the requests to the push services of browsers.
+     * @param vapidSigner Identifies the server to those push services.
      * @param sessionValidator Resolves subscribe and unsubscribe session tokens to users.
      * @param deviceStore Holds the registered devices; every send reads them from it.
      * @param logger Must outlive the server.
      */
-    PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger);
+    PushServer(const Options::PushConfig& options, std::shared_ptr<IFcmTransport> transport, std::shared_ptr<IWebPushTransport> webPushTransport, std::shared_ptr<VapidSigner> vapidSigner, std::shared_ptr<ISessionValidator> sessionValidator, std::shared_ptr<IPushDeviceStore> deviceStore, Logger& logger);
 
     /**
      * @brief Registers a device for the session's user, or refreshes its name, platform, subscription and last-seen time.
      * @param sessionToken The session token of the app's user.
-     * @param deviceToken The device's FCM or APNs token.
+     * @param deviceToken The device's FCM or APNs token, or the identifier that a website chose for a browser.
      * @param platform One of the platforms ParseSubscribeRequest accepts, in lowercase.
      * @param deviceName The name shown when the user lists their devices.
      * @param subscription The Web Push subscription of a browser; std::nullopt for other devices, and clears a stored one.
@@ -118,7 +129,7 @@ private:
     enum class DeviceSendResult : uint8_t
     {
         Sent,
-        Unregistered, // FCM reported the device token as no longer valid
+        Gone, // FCM or the push service no longer knows the device
         Failed
     };
 
@@ -126,6 +137,12 @@ private:
      * @brief Sends to one Android device, logging in again and retrying once on a 401.
      */
     [[nodiscard]] drogon::Task<DeviceSendResult> SendToAndroidDevice(std::string deviceToken, PushData data);
+
+    /**
+     * @brief Encrypts a message for one browser and sends it to its push service.
+     * @param message The data, serialized.
+     */
+    [[nodiscard]] drogon::Task<DeviceSendResult> SendToBrowser(WebPushSubscription subscription, std::string message);
 
     /**
      * @brief Logs in again after FCM rejected an access token, unless another send already did.
@@ -138,6 +155,8 @@ private:
 
     Options::PushConfig m_Options;
     std::shared_ptr<IFcmTransport> m_Transport;
+    std::shared_ptr<IWebPushTransport> m_WebPushTransport;
+    std::shared_ptr<VapidSigner> m_VapidSigner;
     std::shared_ptr<ISessionValidator> m_SessionValidator;
     std::shared_ptr<IPushDeviceStore> m_DeviceStore;
     Logger& m_Logger;
